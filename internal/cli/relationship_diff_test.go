@@ -2,7 +2,9 @@ package cli
 
 import (
 	"bytes"
+	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -168,7 +170,7 @@ func TestRelationshipDiffExplainsUncertainty(t *testing.T) {
 				t.Errorf("plain report exposed explanation details:\n%s", plain)
 			}
 
-			partial := run(exitParse, "--include", pkg, "--explain")
+			partial := run(exitParse, "--explain")
 			failures := []string{`before failed to parse "` + beforeBroken + `"`, `after failed to parse "` + afterBroken + `"`}
 			header, _, _ := strings.Cut(partial, "uncertain "+pkg+".Certain")
 			if header == partial || !strings.Contains(header, "Parse failures affecting the entire comparison:") {
@@ -179,13 +181,139 @@ func TestRelationshipDiffExplainsUncertainty(t *testing.T) {
 					t.Errorf("expected %q once, above the edges:\n%s", want, partial)
 				}
 			}
-			if got := run(exitParse, "--include", pkg); strings.Contains(got, beforeBroken) || strings.Contains(got, afterBroken) {
+			if got := run(exitParse); strings.Contains(got, beforeBroken) || strings.Contains(got, afterBroken) {
 				t.Errorf("plain report exposed failure paths:\n%s", got)
 			}
 			unusable := run(exitParse, "broken", "--explain")
 			for _, want := range append(failures, "No comparison:") {
 				if !strings.Contains(unusable, want) {
 					t.Errorf("missing %q for all-failed comparison:\n%s", want, unusable)
+				}
+			}
+		})
+	}
+}
+
+func TestRelationshipDiffScopesParseFailuresByDeclaredPackage(t *testing.T) {
+	for _, variant := range []string{"java", "go-module", "go-no-module"} {
+		t.Run(variant, func(t *testing.T) {
+			language := "go"
+			if variant == "java" {
+				language = "java"
+			}
+			root := packageDiffRepo(t, language)
+			write := func(path, source string) {
+				t.Helper()
+				packageCLIWrite(t, filepath.Join(root, path), source)
+			}
+			type failure struct {
+				path, source string
+			}
+			pkg := "chosen"
+			var source, oldDeclaration, newDeclaration string
+			var beforeOutside, afterOutside failure
+			var blocking []failure
+			if language == "java" {
+				source = "chosen/Owner.java"
+				oldDeclaration = "package chosen;\nclass Target {}\nclass Owner {}\n"
+				newDeclaration = "package chosen;\nclass Target {}\nclass Owner {\n    Target added;\n}\n"
+				beforeOutside = failure{"chosen/Before.java", "/* package chosen; */\npackage chosenSuffix;\nclass Broken {\n"}
+				afterOutside = failure{"chosen/After.java", "@Marker package outside /* comment */ . qualified;\nclass Broken {\n"}
+				blocking = []failure{
+					{"outside/Selected.java", "package chosen;\nclass Broken {\n"},
+					{"outside/Missing.java", "// package outside;\nclass Broken {\n"},
+					{"outside/Malformed.java", "package outside\nclass Broken {\n"},
+					{"outside/Ambiguous.java", "package outside;\npackage chosen;\nclass Broken {\n"},
+				}
+			} else {
+				source = "chosen/owner.go"
+				oldDeclaration = "package chosen\ntype Target struct{}\ntype Owner struct{}\n"
+				newDeclaration = "package chosen\ntype Target struct{}\ntype Owner struct {\n    Added Target\n}\n"
+				outsideName, selectedName, selectedDir := "chosen", "different", "chosen"
+				if variant == "go-module" {
+					pkg = "example.test/diff/chosen"
+				} else {
+					if err := os.Remove(filepath.Join(root, "go.mod")); err != nil {
+						t.Fatal(err)
+					}
+					outsideName, selectedName, selectedDir = "chosenSuffix", "chosen", "outside"
+				}
+				beforeOutside = failure{"outside/before.go", "// package chosen\npackage " + outsideName + "\ntype Broken struct {\n"}
+				afterOutside = failure{"outside/after.go", "package " + outsideName + "; type Broken struct {\n"}
+				blocking = []failure{
+					{selectedDir + "/selected.go", "package " + selectedName + "\ntype Broken struct {\n"},
+					{"outside/missing.go", "// package outside\ntype Broken struct {\n"},
+					{"outside/malformed.go", "package outside.extra\ntype Broken struct {\n"},
+					{"outside/blank.go", "package _\ntype Broken struct {\n"},
+				}
+			}
+			write(source, oldDeclaration)
+			write(beforeOutside.path, beforeOutside.source)
+			base := packageDiffCommit(t, root, "before with outside failure")
+			runGit(t, root, "rm", "--", beforeOutside.path)
+			write(source, newDeclaration)
+			write(afterOutside.path, afterOutside.source)
+			head := packageDiffCommit(t, root, "after with outside failure")
+			revisions := make([]string, len(blocking))
+			for i, bad := range blocking {
+				if i > 0 {
+					runGit(t, root, "rm", "--", blocking[i-1].path)
+				}
+				write(bad.path, bad.source)
+				revisions[i] = packageDiffCommit(t, root, bad.path)
+			}
+			// Mutating the worktree must not affect either the package clause or
+			// module identity used to classify committed failures.
+			write(afterOutside.path, "worktree only, with no package clause")
+			if language == "go" {
+				write("go.mod", "module example.test/dirty\n")
+				write("outside/go.mod", "module "+pkg+"\n")
+			}
+
+			run := func(right string, wantCode int, explain bool) string {
+				t.Helper()
+				args := []string{"diff", base + ".." + right, "--report", "relationships", "--language", language, "--include", pkg, "--relations", "field"}
+				if explain {
+					args = append(args, "--explain")
+				}
+				code, err, report, stderr := runRelationshipCLI(args...)
+				if code != wantCode || (err != nil) != (wantCode != exitOK) {
+					t.Fatalf("exit=%d error=%v, want exit=%d\n%s\n%s", code, err, wantCode, report, stderr)
+				}
+				for _, path := range []string{beforeOutside.path, afterOutside.path} {
+					if !strings.Contains(stderr, strconv.Quote(filepath.Join(root, path))) {
+						t.Errorf("missing stderr diagnostic for %s:\n%s", path, stderr)
+					}
+				}
+				return report
+			}
+			wantOutside := "Parse failures outside the package selection: before=1, after=1."
+			wantBefore := `before failed to parse "` + beforeOutside.path + `"`
+			wantAfter := `after failed to parse "` + afterOutside.path + `"`
+			edge := pkg + ".Owner -> " + pkg + ".Target [field]"
+			explained := run(head, exitOK, true)
+			for _, want := range []string{wantOutside, wantBefore, wantAfter, "added " + edge} {
+				if !strings.Contains(explained, want) {
+					t.Errorf("missing %q:\n%s", want, explained)
+				}
+			}
+			if strings.Contains(explained, root) || strings.Contains(explained, "Incomplete analysis:") {
+				t.Errorf("outside failures made the report incomplete or leaked absolute paths:\n%s", explained)
+			}
+			plain := run(head, exitOK, false)
+			if !strings.Contains(plain, "added "+edge) || !strings.Contains(plain, wantOutside) ||
+				strings.Contains(plain, beforeOutside.path) || strings.Contains(plain, afterOutside.path) || strings.Contains(plain, " | ") {
+				t.Errorf("unexpected plain report:\n%s", plain)
+			}
+			for i, right := range revisions {
+				mixed := run(right, exitParse, true)
+				global, outside, _ := strings.Cut(mixed, wantOutside)
+				wantBlocking := `after failed to parse "` + blocking[i].path + `"`
+				if !strings.Contains(global, "Parse failures affecting the entire comparison:") ||
+					!strings.Contains(global, wantBlocking) || strings.Contains(global, wantBefore) ||
+					!strings.Contains(outside, wantBefore) || !strings.Contains(outside, wantAfter) ||
+					strings.Contains(outside, wantBlocking) || !strings.Contains(mixed, "uncertain "+edge) {
+					t.Errorf("incorrectly scoped failures or confidence for %s:\n%s", blocking[i].path, mixed)
 				}
 			}
 		})
