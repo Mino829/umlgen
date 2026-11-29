@@ -2,6 +2,8 @@ package language
 
 import (
 	"fmt"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,6 +40,21 @@ func ForName(name string) (Parser, error) {
 	default:
 		return nil, fmt.Errorf("unsupported language %q; supported languages: auto, java, go", name)
 	}
+}
+
+// RecoverDeclaredPackage independently verifies a package declaration when a
+// full parse fails. An empty result means the package cannot be identified.
+func RecoverDeclaredPackage(name, path string, source []byte) string {
+	switch name {
+	case "java":
+		return java.RecoverDeclaredPackage(source)
+	case "go":
+		file, err := parser.ParseFile(token.NewFileSet(), path, source, parser.PackageClauseOnly|parser.DeclarationErrors)
+		if err == nil {
+			return file.Name.Name
+		}
+	}
+	return ""
 }
 
 func Select(configured string, targets, excludes, changedPaths []string) (Parser, error) {

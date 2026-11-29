@@ -12,6 +12,7 @@ import (
 
 	"github.com/Mino829/umlgen/internal/config"
 	"github.com/Mino829/umlgen/internal/gitsnapshot"
+	"github.com/Mino829/umlgen/internal/language"
 	"github.com/Mino829/umlgen/internal/model"
 	"github.com/Mino829/umlgen/internal/relations"
 )
@@ -113,12 +114,14 @@ type relationshipProof struct {
 }
 
 type relationshipSide struct {
-	edges      map[relationshipEdge][]relationshipProof
-	unresolved map[relationshipOwner][]relations.ReferenceDiagnostic // key presence affects confidence; values are kept only for --explain
-	sources    map[string][]byte
-	parsed     int
-	failed     int
-	failures   []string
+	edges           map[relationshipEdge][]relationshipProof
+	unresolved      map[relationshipOwner][]relations.ReferenceDiagnostic // key presence affects confidence; values are kept only for --explain
+	sources         map[string][]byte
+	parsed          int
+	failed          int
+	failures        []string
+	outsideFailed   int
+	outsideFailures []string
 }
 
 func relationshipSnapshot(snapshot gitsnapshot.Snapshot, analysis *sourceAnalysis, include string, excludes []string, enabled map[relations.Kind]bool, details bool, stderr io.Writer) (relationshipSide, error) {
@@ -135,9 +138,16 @@ func relationshipSnapshot(snapshot gitsnapshot.Snapshot, analysis *sourceAnalysi
 		}
 		parsed := analysis.parseSnapshotSource(file.Path, file.Content)
 		if parsed.Err != nil {
-			result.failed++
-			if details {
-				result.failures = append(result.failures, file.Path)
+			if relationshipFailureOutside(snapshot, file, analysis.parser.Name(), include, excludes) {
+				result.outsideFailed++
+				if details {
+					result.outsideFailures = append(result.outsideFailures, file.Path)
+				}
+			} else {
+				result.failed++
+				if details {
+					result.failures = append(result.failures, file.Path)
+				}
 			}
 			fmt.Fprintf(stderr, "Warning: failed to parse %q (Git %s): %v\n", file.Path, snapshot.Revision, parsed.Err)
 			continue
@@ -193,6 +203,19 @@ func relationshipSnapshot(snapshot gitsnapshot.Snapshot, analysis *sourceAnalysi
 	return result, nil
 }
 
+func relationshipFailureOutside(snapshot gitsnapshot.Snapshot, file gitsnapshot.File, lang, include string, excludes []string) bool {
+	if include == "" && len(excludes) == 0 {
+		return false
+	}
+	name := language.RecoverDeclaredPackage(lang, file.Path, file.Content)
+	if name == "" {
+		return false
+	}
+	unit := model.SourceUnit{Language: lang, Path: file.Path, Package: model.PackageDeclaration{Name: name}}
+	snapshot.BindContext(&unit)
+	return !includePackage(unit.PackagePath, include) || excludePackage(unit.PackagePath, excludes)
+}
+
 func sameRelationshipProofs(before, after []relationshipProof) bool {
 	if len(before) != len(after) {
 		return false
@@ -220,7 +243,8 @@ func sameRelationshipProofs(before, after []relationshipProof) bool {
 func writeRelationshipDiff(out io.Writer, pair gitsnapshot.Pair, language string, before, after relationshipSide, details bool) error {
 	var report strings.Builder
 	fmt.Fprintf(&report, "Class relationship changes (%s)\nBefore: %s (%d parsed, %d failed)\nAfter: %s (%d parsed, %d failed)\n", language,
-		pair.Before.Revision, before.parsed, before.failed, pair.After.Revision, after.parsed, after.failed)
+		pair.Before.Revision, before.parsed, before.failed+before.outsideFailed,
+		pair.After.Revision, after.parsed, after.failed+after.outsideFailed)
 	incomplete := before.failed+after.failed > 0
 	if incomplete {
 		fmt.Fprintln(&report, "Incomplete analysis: candidate changes are uncertain.")
@@ -228,6 +252,13 @@ func writeRelationshipDiff(out io.Writer, pair gitsnapshot.Pair, language string
 			fmt.Fprintln(&report, "  Parse failures affecting the entire comparison:")
 			writeRelationshipFailures(&report, "before", pair.Root, before.failures)
 			writeRelationshipFailures(&report, "after", pair.Root, after.failures)
+		}
+	}
+	if before.outsideFailed+after.outsideFailed > 0 {
+		fmt.Fprintf(&report, "Parse failures outside the package selection: before=%d, after=%d.\n", before.outsideFailed, after.outsideFailed)
+		if details {
+			writeRelationshipFailures(&report, "before", pair.Root, before.outsideFailures)
+			writeRelationshipFailures(&report, "after", pair.Root, after.outsideFailures)
 		}
 	}
 	if len(before.unresolved)+len(after.unresolved) > 0 {

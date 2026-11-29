@@ -29,14 +29,9 @@ func ParseFile(path string) (*model.SourceUnit, error) {
 // deleted files loaded from Git history by the diff command.
 func ParseSource(path string, source []byte) (*model.SourceUnit, error) {
 	unit := model.NewSourceUnit("java", path, source)
-	parser := sitter.NewParser()
-	defer parser.Close()
-	if err := parser.SetLanguage(sitter.NewLanguage(tree_sitter_java.Language())); err != nil {
-		return unit, fmt.Errorf("initialize Java parser: %w", err)
-	}
-	tree := parser.Parse(source, nil)
-	if tree == nil {
-		return unit, fmt.Errorf("Tree-sitter returned no syntax tree")
+	tree, err := parseTree(source)
+	if err != nil {
+		return unit, err
 	}
 	defer tree.Close()
 	root := tree.RootNode()
@@ -70,6 +65,65 @@ func ParseSource(path string, source []byte) (*model.SourceUnit, error) {
 	}
 	unit.Types = types
 	return unit, nil
+}
+
+func parseTree(source []byte) (*sitter.Tree, error) {
+	parser := sitter.NewParser()
+	defer parser.Close()
+	if err := parser.SetLanguage(sitter.NewLanguage(tree_sitter_java.Language())); err != nil {
+		return nil, fmt.Errorf("initialize Java parser: %w", err)
+	}
+	tree := parser.Parse(source, nil)
+	if tree == nil {
+		return nil, fmt.Errorf("Tree-sitter returned no syntax tree")
+	}
+	return tree, nil
+}
+
+// RecoverDeclaredPackage returns a package name only if the syntax tree has an
+// intact, unambiguous package declaration at the start of the compilation unit.
+// In particular, a partial package name in a recovered node is not trustworthy.
+func RecoverDeclaredPackage(source []byte) string {
+	tree, err := parseTree(source)
+	if err != nil {
+		return ""
+	}
+	defer tree.Close()
+	root := tree.RootNode()
+	var name string
+	for i := uint(0); i < root.ChildCount(); i++ {
+		child := root.Child(i)
+		switch child.Kind() {
+		case "line_comment", "block_comment":
+			continue
+		case "package_declaration":
+			if name != "" || child.HasError() || child.IsMissing() {
+				return ""
+			}
+			part := packageNameNode(child)
+			if part == nil {
+				return ""
+			}
+			name = qualifiedIdentifier(part, source)
+		default:
+			if name == "" || child.HasError() && containsPackageSyntax(child) {
+				return ""
+			}
+		}
+	}
+	return name
+}
+
+func containsPackageSyntax(node *sitter.Node) bool {
+	if node.Kind() == "package" || node.Kind() == "package_declaration" {
+		return true
+	}
+	for i := uint(0); i < node.ChildCount(); i++ {
+		if containsPackageSyntax(node.Child(i)) {
+			return true
+		}
+	}
+	return false
 }
 
 func parseType(node *sitter.Node, source []byte, pkg, path string, imports []model.Import, enclosing, enclosingParameters []string) ([]model.Type, error) {
@@ -321,14 +375,21 @@ func packageDeclaration(root *sitter.Node, source []byte) model.PackageDeclarati
 		if child.Kind() != "package_declaration" {
 			continue
 		}
-		for j := uint(0); j < child.NamedChildCount(); j++ {
-			part := child.NamedChild(j)
-			if part.Kind() == "identifier" || part.Kind() == "scoped_identifier" {
-				return model.PackageDeclaration{Name: qualifiedIdentifier(part, source), Span: nodeSpan(child)}
-			}
+		if name := packageNameNode(child); name != nil {
+			return model.PackageDeclaration{Name: qualifiedIdentifier(name, source), Span: nodeSpan(child)}
 		}
 	}
 	return model.PackageDeclaration{}
+}
+
+func packageNameNode(declaration *sitter.Node) *sitter.Node {
+	for i := uint(0); i < declaration.NamedChildCount(); i++ {
+		part := declaration.NamedChild(i)
+		if part.Kind() == "identifier" || part.Kind() == "scoped_identifier" {
+			return part
+		}
+	}
+	return nil
 }
 
 func importDeclarations(root *sitter.Node, source []byte) []model.Import {
