@@ -111,6 +111,10 @@ review-scope.json
 
 `--explain`は使わず、レポートにソースの抜粋は含めません。レポート本文はartifactにだけ保存し、SummaryやPRコメントには掲載しません。各結果の読み方は[ローカルCLIの説明](./pr-diff.md#クラス関係の差分レポート)を参照してください。
 
+umlgen自身の`Relationship artifact smoke`は、再利用ワークフローを公開CLI v0.7.2と`relationship-report: true`で呼び、main履歴の固定commit間でJavaとGoを比較します。ダウンロードした成果物で両方の図・期待した関係の追加・receiptを検証し、ソースの抜粋や宣言位置がレポートに含まれないことも確認します。
+
+smokeは自身または差分・フィルタ用の再利用ワークフローが変わるbranch pushで動作するため、既定ブランチへのマージ前にも確認できます。既定ブランチに追加された後は`workflow_dispatch`でも実行できます。どちらもPR本文を受け取らず、通常のPR図・プレビューや`relationship-report: false`の既定値には影響しません。
+
 ## 出力
 
 再利用ワークフローは次のoutputを返す。
@@ -123,7 +127,7 @@ review-scope.json
 
 ## セキュリティ
 
-- `pull_request`イベントと`contents: read`だけを使用する
+- 利用者向けのPR構成は`pull_request`イベントと`contents: read`だけを使用する
 - Fork Pull Requestではread-onlyの`GITHUB_TOKEN`で動作し、secretを要求しない
 - `pull_request_target`は使用しない
 - checkout時に認証情報を保持しない

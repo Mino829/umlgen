@@ -1,0 +1,139 @@
+name: Relationship artifact smoke
+
+# A branch push can exercise a new workflow before it lands on the default branch.
+# Neither event supplies a PR body to the reusable workflow's filter parser.
+on:
+  push:
+    branches: ['**']
+    paths:
+      - .github/workflows/relationship-artifact-smoke.yml
+      - .github/workflows/umlgen-pr-diff.yml
+      - .github/workflows/umlgen-review-filters.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  java:
+    name: Generate Java relationship artifact
+    uses: ./.github/workflows/umlgen-pr-diff.yml
+    with:
+      language: java
+      source: examples/order-service/scenarios/after/src/main/java/com/example/order
+      # This main-history range adds both the Java order example and the Go fixture.
+      base-sha: 156422030096301ad5960751c1f215b2128aa66a
+      head-sha: 4c8144e26e90df9b77c183faf397edd3ff15c293
+      umlgen-version: v0.7.2
+      relationship-report: true
+      artifact-name: umlgen-relationship-smoke-java
+
+  go:
+    name: Generate Go relationship artifact
+    uses: ./.github/workflows/umlgen-pr-diff.yml
+    with:
+      language: go
+      source: testdata/go/compatibility/domain
+      base-sha: 156422030096301ad5960751c1f215b2128aa66a
+      head-sha: 4c8144e26e90df9b77c183faf397edd3ff15c293
+      umlgen-version: v0.7.2
+      relationship-report: true
+      artifact-name: umlgen-relationship-smoke-go
+
+  verify:
+    name: Verify downloaded reports and diagrams
+    needs: [java, go]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Download Java fixture artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: umlgen-relationship-smoke-java
+          path: ${{ runner.temp }}/relationship-artifacts/java
+      - name: Download Go fixture artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: umlgen-relationship-smoke-go
+          path: ${{ runner.temp }}/relationship-artifacts/go
+      - name: Check artifact contents and review scope
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          import re
+          from pathlib import Path
+
+          root = Path(os.environ['RUNNER_TEMP']) / 'relationship-artifacts'
+          base = '156422030096301ad5960751c1f215b2128aa66a'
+          head = '4c8144e26e90df9b77c183faf397edd3ff15c293'
+          expected_names = {
+              'change-diagram.puml', 'change-diagram.svg', 'full-diagram.puml',
+              'full-diagram.svg', 'review-scope.json', 'relationship-changes.txt',
+          }
+          cases = {
+              'java': (
+                  'examples/order-service/scenarios/after/src/main/java/com/example/order',
+                  6,
+                  'added com.example.order.OrderService -> com.example.order.PaymentGateway '
+                  '[field] (evidence: 0 -> 1)',
+              ),
+              'go': (
+                  'testdata/go/compatibility/domain',
+                  1,
+                  'added example.com/shop/domain.User -> example.com/shop/domain.Profile '
+                  '[field] (evidence: 0 -> 1)',
+              ),
+          }
+          edge_summary = re.compile(
+              r'(?:added|removed|evidence-changed|uncertain) \S+ -> \S+ '
+              r'\[(?:inheritance|implementation|field|parameter|return)\] '
+              r'\(evidence: [0-9]+ -> [0-9]+\)'
+          )
+          unresolved_notice = (
+              'Unresolved references: changes from affected types of the same relationship kind are uncertain.'
+          )
+          for language, (source, parsed, expected_edge) in cases.items():
+              artifact = root / language
+              assert {item.name for item in artifact.iterdir()} == expected_names, f'{language}: wrong artifact files'
+              for name in sorted(expected_names):
+                  file = artifact / name
+                  assert file.is_file() and file.stat().st_size > 0, f'{language}: missing or empty {name}'
+
+              receipt = json.loads((artifact / 'review-scope.json').read_text(encoding='utf-8'))
+              expected_receipt = {
+                  'base_sha': base,
+                  'comparison_base_sha': base,
+                  'head_sha': head,
+                  'language': language,
+                  'source_path': source,
+                  'umlgen_version': 'v0.7.2',
+                  'status': 'generated',
+                  'relationship_report_status': 'complete',
+                  'no_source_changes': False,
+                  'no_java_changes': False if language == 'java' else None,
+                  'source': 'workflow-defaults',
+                  'body_sha256': hashlib.sha256(b'').hexdigest(),
+                  'filters': {'depth': 1, 'direction': 'both', 'include': None, 'relations': None},
+                  'arguments': ['--depth', '1', '--direction', 'both'],
+              }
+              for key, expected in expected_receipt.items():
+                  assert receipt[key] == expected, f'{language}: unexpected receipt field {key}'
+
+              lines = (artifact / 'relationship-changes.txt').read_text(encoding='utf-8').splitlines()
+              assert lines[:3] == [
+                  f'Class relationship changes ({language.capitalize()})',
+                  f'Before: {base} (0 parsed, 0 failed)',
+                  f'After: {head} ({parsed} parsed, 0 failed)',
+              ], f'{language}: unexpected report header'
+              assert expected_edge in lines[3:], f'{language}: expected relationship change not found'
+              # Allow only compact edge summaries and the optional diagnostic header;
+              # never print unexpected report text, which may contain source evidence.
+              for line in lines[3:]:
+                  assert line == unresolved_notice or edge_summary.fullmatch(line), (
+                      f'{language}: unexpected report content (possible source evidence)'
+                  )
+          PY
