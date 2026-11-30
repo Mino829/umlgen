@@ -41,7 +41,7 @@ type graphBuilder struct {
 	graph       Graph
 	packages    map[PackageID]int
 	edges       map[edgeKey]*dependencyBuilder
-	diagnostics map[diagnosticIdentity]struct{}
+	diagnostics map[diagnosticIdentity]int
 }
 
 // Build constructs only dependencies represented by the selected input syntax.
@@ -62,7 +62,7 @@ func Build(sources []Source, mode DependencySource) (Graph, error) {
 	}
 	builder := graphBuilder{
 		graph: Graph{Source: mode}, packages: make(map[PackageID]int),
-		edges: make(map[edgeKey]*dependencyBuilder), diagnostics: make(map[diagnosticIdentity]struct{}),
+		edges: make(map[edgeKey]*dependencyBuilder), diagnostics: make(map[diagnosticIdentity]int),
 	}
 	index := newResolverIndex(ordered)
 	for _, source := range ordered {
@@ -180,6 +180,7 @@ func (b *graphBuilder) addImports(index *resolverIndex, source Source) {
 			b.addDiagnostic(Diagnostic{
 				From: from, Status: result.Status, Code: string(result.Status) + "-import",
 				Reference: imported.Name, File: file, Span: imported.Span, Candidates: result.Candidates,
+				Exhaustive: result.Exhaustive,
 			})
 			continue
 		}
@@ -251,6 +252,7 @@ func (b *graphBuilder) addTypes(index *resolverIndex, source Source) {
 			From: from, Status: result.Status, Code: string(result.Status) + "-type", Reference: diagnostic.Reference,
 			File: file, Line: diagnostic.Evidence.Line, Kind: diagnostic.Kind,
 			Member: diagnostic.Evidence.Member, Owner: diagnostic.From, Candidates: result.Candidates,
+			Exhaustive: result.Exhaustive,
 		})
 	}
 	for _, relation := range analysis.Relations {
@@ -280,9 +282,17 @@ func (b *graphBuilder) addDiagnostic(diagnostic Diagnostic) {
 		diagnostic.From, diagnostic.Status, diagnostic.Code, diagnostic.Reference, diagnostic.File,
 		diagnostic.Span, diagnostic.Line, diagnostic.Kind, diagnostic.Member, diagnostic.Owner,
 	}
-	if _, exists := b.diagnostics[key]; !exists {
-		b.diagnostics[key] = struct{}{}
+	position, exists := b.diagnostics[key]
+	if !exists {
+		b.diagnostics[key] = len(b.graph.Diagnostics)
 		b.graph.Diagnostics = append(b.graph.Diagnostics, diagnostic)
+		return
+	}
+	// A collapsed duplicate (such as an inferred reference) may not share the
+	// first binding's candidates; keep the merged record conservative.
+	stored := &b.graph.Diagnostics[position]
+	if !diagnostic.Exhaustive || !slices.Equal(stored.Candidates, diagnostic.Candidates) {
+		stored.Exhaustive = false
 	}
 }
 

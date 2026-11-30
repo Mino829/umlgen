@@ -23,7 +23,13 @@ func (i *resolverIndex) resolveJavaImport(source Source, imported model.Import) 
 	for n := range targets {
 		targets[n].Type = ""
 	}
-	return resolveTargets(targets)
+	result := resolveTargets(targets)
+	if result.Status == Unresolved {
+		// The index is looked up by full name, so only a missing declaration
+		// under an analyzed namespace can hide an analyzed target.
+		result.Exhaustive = !i.javaNamesAnalyzed(imported.Name)
+	}
+	return result
 }
 
 func (i *resolverIndex) resolveJavaType(source Source, owner model.Type, reference string) resolutionResult {
@@ -57,7 +63,7 @@ func (i *resolverIndex) resolveJavaType(source Source, owner model.Type, referen
 		}
 	}
 	var explicit []Target
-	hasExplicit, unknownExplicit := false, false
+	hasExplicit, unknownExplicit, unknownAnalyzed := false, false, false
 	for _, imported := range source.Unit.Imports {
 		if imported.Wildcard {
 			continue
@@ -74,11 +80,16 @@ func (i *resolverIndex) resolveJavaType(source Source, owner model.Type, referen
 		targets := i.javaTypes(name)
 		if len(targets) == 0 {
 			unknownExplicit = true
+			unknownAnalyzed = unknownAnalyzed || i.javaNamesAnalyzed(name)
 		}
 		explicit = append(explicit, targets...)
 	}
 	if hasExplicit {
-		return javaResolveKnown(explicit, unknownExplicit)
+		// A single-type import binds the name; an unknown import outside every
+		// analyzed namespace (such as a JDK type) cannot denote an analyzed package.
+		result := javaResolveKnown(explicit, unknownExplicit)
+		result.Exhaustive = !unknownAnalyzed
+		return result
 	}
 
 	if !qualified || owner.Package != "" {
@@ -95,7 +106,7 @@ func (i *resolverIndex) resolveJavaType(source Source, owner model.Type, referen
 
 	var onDemand []Target
 	var ambiguousOwners []Target
-	unknownOnDemand := false
+	unknownOnDemand, unknownAnalyzed := false, false
 	for _, imported := range source.Unit.Imports {
 		if !imported.Wildcard {
 			continue
@@ -103,6 +114,7 @@ func (i *resolverIndex) resolveJavaType(source Source, owner model.Type, referen
 		owners := i.javaImportOwners(imported)
 		if len(owners) == 0 {
 			unknownOnDemand = true
+			unknownAnalyzed = unknownAnalyzed || i.javaNamesAnalyzed(imported.Name)
 			continue
 		}
 		if ownership := resolveTargets(owners); ownership.Status == Ambiguous {
@@ -129,13 +141,26 @@ func (i *resolverIndex) resolveJavaType(source Source, owner model.Type, referen
 		for _, candidate := range onDemand {
 			ambiguousOwners = append(ambiguousOwners, Target{Package: candidate.Package})
 		}
-		return resolveTargets(ambiguousOwners)
+		onDemand = ambiguousOwners
 	}
-	return javaResolveKnown(onDemand, unknownOnDemand)
+	result := javaResolveKnown(onDemand, unknownOnDemand)
+	result.Exhaustive = result.Exhaustive && !unknownAnalyzed
+	return result
 }
 
 func (i *resolverIndex) javaTypes(name string) []Target {
 	return i.types[qualifiedName{Language: "java", Name: name}]
+}
+
+// javaNamesAnalyzed reports whether name or a qualifier of it is an analyzed
+// package or type, under which a missing declaration may belong.
+func (i *resolverIndex) javaNamesAnalyzed(name string) bool {
+	for ok := true; ok; name, _, ok = javaSplitLast(name) {
+		if len(i.packages[qualifiedName{Language: "java", Name: name}]) != 0 || len(i.javaTypes(name)) != 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // javaImportOwners retains both interpretations of a non-static on-demand
@@ -163,7 +188,7 @@ func javaSplitLast(name string) (string, string, bool) {
 func javaResolveKnown(targets []Target, unknown bool) resolutionResult {
 	result := resolveTargets(targets)
 	if unknown && result.Status == Resolved {
-		return resolutionResult{Status: Ambiguous, Candidates: []Target{result.Target}}
+		return resolutionResult{Status: Ambiguous, Candidates: []Target{result.Target}, Exhaustive: result.Exhaustive}
 	}
 	return result
 }

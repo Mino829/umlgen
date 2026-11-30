@@ -449,6 +449,45 @@ func TestUnsupportedSourceCannotProvePackageRemoval(t *testing.T) {
 	}
 }
 
+func TestUnresolvedReferencesBlockOnlyReachableRemovals(t *testing.T) {
+	otherID := packagegraph.PackageID{Language: "java", Context: "/repo", Name: "other"}
+	tests := []struct {
+		name       string
+		diagnostic packagegraph.Diagnostic
+		want       Kind
+	}{
+		{"external only", packagegraph.Diagnostic{Status: packagegraph.Unresolved, Exhaustive: true}, Removed},
+		{"ambiguous with target", packagegraph.Diagnostic{Status: packagegraph.Ambiguous, Exhaustive: true, Candidates: []packagegraph.Target{{Package: depID, Type: "dep.Target"}}}, Uncertain},
+		{"ambiguous elsewhere", packagegraph.Diagnostic{Status: packagegraph.Ambiguous, Exhaustive: true, Candidates: []packagegraph.Target{{Package: otherID}}}, Removed},
+		{"unbounded ambiguity", packagegraph.Diagnostic{Status: packagegraph.Ambiguous, Candidates: []packagegraph.Target{{Package: otherID}}}, Uncertain},
+		{"unbounded unresolved", packagegraph.Diagnostic{Status: packagegraph.Unresolved}, Uncertain},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			before, after := testSnapshot(testDependency(testImport("/repo/App.java", "dep.Target", 2))), testSnapshot(nil)
+			test.diagnostic.From, test.diagnostic.Code = appID, "unresolved-type"
+			after.View.Graph.Diagnostics = []packagegraph.Diagnostic{test.diagnostic}
+			onlyDependency(t, Compare(before, after), test.want)
+			// A diagnostic in another source package never bounds this edge.
+			after.View.Graph.Diagnostics[0].From = depID
+			onlyDependency(t, Compare(before, after), Removed)
+
+			before.View.Graph.Dependencies = nil
+			before.View.Cycles = []packagegraph.Cycle{{Kind: packagegraph.DeclaredCycle, Packages: []packagegraph.PackageID{appID, depID}}}
+			after.View.Graph.Diagnostics[0].From = appID
+			cycle := Compare(before, after).Cycles
+			want := Uncertain
+			if test.want == Removed && len(test.diagnostic.Candidates) == 0 {
+				// References bound outside the analyzed sources cannot close a cycle.
+				want = Removed
+			}
+			if len(cycle) != 1 || cycle[0].Kind != want {
+				t.Fatalf("cycle changes=%#v; want one %s", cycle, want)
+			}
+		})
+	}
+}
+
 func TestEvidenceDeltaDeterministicAcrossInputOrder(t *testing.T) {
 	first := testImport("/repo/A.java", "dep.Target", 2)
 	second := testImport("/repo/Z.java", "dep.Other", 7)

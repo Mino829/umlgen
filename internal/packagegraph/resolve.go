@@ -19,10 +19,13 @@ type resolverIndex struct {
 	aliases      map[Target]struct{}
 }
 
+// Exhaustive follows Diagnostic.Exhaustive. Found targets are exhaustive unless
+// a resolver knows a binding that may still hide an analyzed declaration.
 type resolutionResult struct {
 	Status     Resolution
 	Target     Target
 	Candidates []Target
+	Exhaustive bool
 }
 
 func packageID(source Source) PackageID {
@@ -112,21 +115,21 @@ func resolveTargets(targets []Target) resolutionResult {
 		return resolutionResult{Status: Unresolved}
 	}
 	if len(targets) == 1 {
-		return resolutionResult{Status: Resolved, Target: targets[0]}
+		return resolutionResult{Status: Resolved, Target: targets[0], Exhaustive: true}
 	}
 	unique := make(map[Target]struct{}, len(targets))
 	for _, target := range targets {
 		unique[target] = struct{}{}
 	}
 	if len(unique) == 1 {
-		return resolutionResult{Status: Resolved, Target: targets[0]}
+		return resolutionResult{Status: Resolved, Target: targets[0], Exhaustive: true}
 	}
 	candidates := make([]Target, 0, len(unique))
 	for target := range unique {
 		candidates = append(candidates, target)
 	}
 	slices.SortFunc(candidates, compareTarget)
-	return resolutionResult{Status: Ambiguous, Candidates: candidates}
+	return resolutionResult{Status: Ambiguous, Candidates: candidates, Exhaustive: true}
 }
 
 func comparePackageID(a, b PackageID) int {

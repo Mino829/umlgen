@@ -347,3 +347,36 @@ class Box<T> {
 		t.Fatalf("scoped package relations = %#v, want %#v", got, want)
 	}
 }
+
+func TestJavaDiagnosticsBoundAnalyzedReach(t *testing.T) {
+	app := javaSource(t, "root", "App.java", `package app;
+import java.time.Instant;
+import dep.Missing;
+import java.util.*;
+class App { Instant at; Missing missing; List<App> list; }`)
+	dep := javaSource(t, "root", "Model.java", "package dep; class Model {}")
+	for _, test := range []struct {
+		mode      DependencySource
+		reference string
+		want      bool
+	}{
+		// An explicit import outside every analyzed namespace binds the name
+		// externally; a missing declaration under an analyzed package may not.
+		{DeclaredTypes, "Instant", true},
+		{DeclaredTypes, "Missing", false},
+		// On-demand names may still be inherited member types.
+		{DeclaredTypes, "List", false},
+		{Imports, "java.time.Instant", true},
+		{Imports, "dep.Missing", false},
+		{Imports, "java.util", true},
+	} {
+		graph := javaBuild(t, []Source{app, dep}, test.mode)
+		index := slices.IndexFunc(graph.Diagnostics, func(d Diagnostic) bool { return d.Reference == test.reference })
+		if index < 0 {
+			t.Fatalf("%s: missing diagnostic for %s: %+v", test.mode, test.reference, graph.Diagnostics)
+		}
+		if got := graph.Diagnostics[index]; got.Status != Unresolved || got.Exhaustive != test.want {
+			t.Errorf("%s: %s diagnostic = %+v; want exhaustive=%t", test.mode, test.reference, got, test.want)
+		}
+	}
+}

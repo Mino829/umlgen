@@ -469,3 +469,28 @@ func (Unknown) Use(value dep.Item) {}
 		}
 	}
 }
+
+func TestGoPackageGraphDiagnosticsBoundAnalyzedReach(t *testing.T) {
+	app := goSource(t, "module", "example.com/app", "app.go", `package app
+import (
+ "time"
+ "example.com/dep"
+)
+type Holder struct {
+ At time.Time
+ Missing dep.Alias
+ Local Unknown
+}
+`)
+	dep := goSource(t, "module", "example.com/dep", "dep.go", "package dep\nimport \"example.com/other\"\ntype Alias = other.Item\n")
+	graph := goBuild(t, []Source{app, dep}, DeclaredTypes)
+	for reference, exhaustive := range map[string]bool{
+		// A default selector matching no analyzed package name is bound outside
+		// the module; a matched package without the declaration may alias it.
+		"time.Time": true, "dep.Alias": false, "Unknown": false,
+	} {
+		if got := goDiagnostic(t, graph, app.Unit.Path, reference, Unresolved); got.Exhaustive != exhaustive || len(got.Candidates) != 0 {
+			t.Errorf("%s diagnostic = %#v; want exhaustive=%t", reference, got, exhaustive)
+		}
+	}
+}

@@ -83,6 +83,9 @@ type Target struct {
 // Diagnostic retains uncertainty without inventing an unresolved package node.
 // Import/parser diagnostics use Span; type declarations retain their existing
 // Line (their parsers do not yet provide full member byte ranges).
+// Exhaustive reports that Candidates name every analyzed package the reference
+// can denote; an exhaustive diagnostic without candidates is bound only outside
+// the analyzed sources. Otherwise the reference may denote any package.
 type Diagnostic struct {
 	From       PackageID
 	Status     Resolution
@@ -95,6 +98,7 @@ type Diagnostic struct {
 	Member     string
 	Owner      string
 	Candidates []Target
+	Exhaustive bool
 }
 
 type Graph struct {

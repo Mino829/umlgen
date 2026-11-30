@@ -109,13 +109,13 @@ func Compare(before, after Snapshot) Result {
 		change.AddedEvidence, change.RemovedEvidence = evidenceDelta(change.Before, change.After)
 		switch {
 		case change.Before == nil:
-			change.Kind = existenceKind(Added, beforeKnowledge.absenceKnown(change.From))
+			change.Kind = existenceKind(Added, beforeKnowledge.absenceKnown(change.From, change.To))
 		case change.After == nil:
-			change.Kind = existenceKind(Removed, afterKnowledge.absenceKnown(change.From))
+			change.Kind = existenceKind(Removed, afterKnowledge.absenceKnown(change.From, change.To))
 		case len(change.AddedEvidence) == 0 && len(change.RemovedEvidence) == 0:
 			change.Kind = Unchanged
 		default:
-			change.Kind = existenceKind(Modified, beforeKnowledge.absenceKnown(change.From) && afterKnowledge.absenceKnown(change.From))
+			change.Kind = existenceKind(Modified, beforeKnowledge.absenceKnown(change.From, change.To) && afterKnowledge.absenceKnown(change.From, change.To))
 		}
 		result.Dependencies = append(result.Dependencies, change)
 	}
