@@ -1,6 +1,6 @@
 @startuml
 
-package "com.acme.app" {
+package "com.acme.app" as P_1 {
   interface "Command" as T_com_acme_app_Command <<sealed>> {
   }
   class "CreateUserCommand" as T_com_acme_app_CreateUserCommand <<final>> {
@@ -9,7 +9,7 @@ package "com.acme.app" {
   }
 }
 
-package "com.acme.sales" {
+package "com.acme.sales" as P_2 {
   class "Order" as T_com_acme_sales_Order {
   }
   class "Order.LineItem" as T_com_acme_sales_Order_LineItem <<record>> {
@@ -18,14 +18,14 @@ package "com.acme.sales" {
   }
 }
 
-package "com.acme.shared" {
+package "com.acme.shared" as P_3 {
   annotation "DomainType" as T_com_acme_shared_DomainType {
   }
   interface "Identifiable<T extends Comparable<T>>" as T_com_acme_shared_Identifiable {
   }
 }
 
-package "com.acme.support" {
+package "com.acme.support" as P_4 {
   class "User" as T_com_acme_support_User {
   }
 }
