@@ -11,15 +11,43 @@ import (
 // Path casing is preserved; callers needing existing-file identity should also
 // use os.SameFile.
 func Resolve(path string) (string, error) {
-	if !filepath.IsAbs(path) {
+	path, err := Absolute(path)
+	if err != nil {
+		return "", err
+	}
+	return resolve(path)
+}
+
+// Absolute returns path made absolute without cleaning it: Abs and Join would
+// clean link/.. before the link is resolved. Windows rooted (\out) and
+// drive-relative (C:out) paths keep their own root instead of being appended
+// to the working directory.
+func Absolute(path string) (string, error) {
+	if filepath.IsAbs(path) {
+		return path, nil
+	}
+	volume := filepath.VolumeName(path)
+	rest := path[len(volume):]
+	if volume == "" && rest != "" && os.IsPathSeparator(rest[0]) {
+		// Rooted on the working directory's volume (only reachable on Windows).
 		cwd, err := os.Getwd()
 		if err != nil {
 			return "", err
 		}
-		// Abs and Join would clean link/.. before resolving the link.
-		path = cwd + string(os.PathSeparator) + path
+		return filepath.VolumeName(cwd) + rest, nil
 	}
-	return resolve(path)
+	// Abs of a bare drive returns that drive's working directory; of "", ours.
+	base, err := filepath.Abs(volume)
+	if err != nil {
+		return "", err
+	}
+	if rest == "" {
+		return base, nil
+	}
+	if !os.IsPathSeparator(base[len(base)-1]) {
+		base += string(os.PathSeparator)
+	}
+	return base + rest, nil
 }
 
 func resolve(path string) (string, error) {

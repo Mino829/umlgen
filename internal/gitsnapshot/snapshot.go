@@ -105,18 +105,37 @@ func Load(rangeSpec string, targets, excludes []string) (Pair, error) {
 			return Pair{}, err
 		}
 	}
+	// Git probes the checkout's filesystem at init/clone (Windows, default macOS
+	// volumes); the working-tree path spelling is then not the tree's spelling.
+	foldCase, err := ignoresCase(root)
+	if err != nil {
+		return Pair{}, err
+	}
+	var oldTargets, newTargets []target
 	for _, target := range selectedTargets {
-		_, inBefore := beforeTree[target.path]
-		_, inAfter := afterTree[target.path]
+		oldTarget, inBefore, err := treeTarget(beforeTree, target, foldCase)
+		if err != nil {
+			return Pair{}, fmt.Errorf("snapshot %s: %w", before, err)
+		}
+		newTarget, inAfter, err := treeTarget(afterTree, target, foldCase)
+		if err != nil {
+			return Pair{}, fmt.Errorf("snapshot %s: %w", after, err)
+		}
 		if !inBefore && !inAfter {
 			return Pair{}, fmt.Errorf("target does not exist in either Git snapshot: %s", target.scanPath)
 		}
+		if inBefore {
+			oldTargets = append(oldTargets, oldTarget)
+		}
+		if inAfter {
+			newTargets = append(newTargets, newTarget)
+		}
 	}
-	oldSelection, err := selectFiles(root, beforeTree, selectedTargets, excludes)
+	oldSelection, err := selectFiles(root, beforeTree, oldTargets, excludes)
 	if err != nil {
 		return Pair{}, fmt.Errorf("snapshot %s: %w", before, err)
 	}
-	newSelection, err := selectFiles(root, afterTree, selectedTargets, excludes)
+	newSelection, err := selectFiles(root, afterTree, newTargets, excludes)
 	if err != nil {
 		return Pair{}, fmt.Errorf("snapshot %s: %w", after, err)
 	}
@@ -153,9 +172,16 @@ func normalizeTargets(cwd, physicalCwd, root, physicalRoot string, targets []str
 	result := make([]target, 0, len(targets))
 	for _, path := range targets {
 		absolute := path
-		if !filepath.IsAbs(path) {
+		if !filepath.IsAbs(path) && filepath.VolumeName(path) == "" && (path == "" || !os.IsPathSeparator(path[0])) {
 			absolute = filepath.Join(physicalCwd, path)
 		} else {
+			if !filepath.IsAbs(path) {
+				// Windows \dir and C:dir are rooted elsewhere, not below the cwd.
+				var err error
+				if absolute, err = filepath.Abs(path); err != nil {
+					return nil, fmt.Errorf("resolve target %s: %w", path, err)
+				}
+			}
 			// Accommodate an invocation through a symlinked repository root
 			// without resolving possibly deleted target paths on disk.
 			for _, alias := range [][2]string{{cwd, physicalCwd}, {root, physicalRoot}} {
@@ -183,6 +209,39 @@ func normalizeTargets(cwd, physicalCwd, root, physicalRoot string, targets []str
 func within(root, path string) (string, bool) {
 	relative, err := filepath.Rel(root, path)
 	return relative, err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator))
+}
+
+// ignoresCase reports Git's core.ignorecase, which init and clone set from a
+// probe of the checkout's filesystem.
+func ignoresCase(root string) (bool, error) {
+	output, err := runGit(root, "config", "--type=bool", "--default=false", "core.ignorecase")
+	if err != nil {
+		return false, fmt.Errorf("read Git core.ignorecase: %w", err)
+	}
+	return strings.TrimSpace(string(output)) == "true", nil
+}
+
+// treeTarget maps target to its spelling in tree. An exact entry always wins;
+// with foldCase, a sole case variant is used and several are ambiguous.
+func treeTarget(tree map[string]entry, t target, foldCase bool) (target, bool, error) {
+	if _, ok := tree[t.path]; ok || !foldCase {
+		return t, ok, nil
+	}
+	var matches []string
+	for path := range tree {
+		if strings.EqualFold(path, t.path) {
+			matches = append(matches, path)
+		}
+	}
+	switch len(matches) {
+	case 0:
+		return t, false, nil
+	case 1:
+		t.path = matches[0]
+		return t, true, nil
+	}
+	sort.Strings(matches)
+	return t, false, fmt.Errorf("target %s matches Git paths differing only in case: %s", t.scanPath, strings.Join(matches, ", "))
 }
 
 // Absolute configuration paths can use a different alias of the repository

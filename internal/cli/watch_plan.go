@@ -245,14 +245,12 @@ func resolveWatchPlanInputs(req watchRequest) (watchPlan, error) {
 		if filepath.Base(outputs[i]) == "go.mod" {
 			return watchPlan{}, fmt.Errorf("watch output must not overwrite Go module metadata: %s", outputs[i])
 		}
-		if !filepath.IsAbs(outputs[i]) {
-			cwd, err := os.Getwd()
-			if err != nil {
-				return watchPlan{}, err
-			}
-			// Preserve link/.. until physical identity has been resolved.
-			outputs[i] = cwd + string(os.PathSeparator) + outputs[i]
+		// Preserve link/.. until physical identity has been resolved.
+		absolute, err := fsidentity.Absolute(outputs[i])
+		if err != nil {
+			return watchPlan{}, err
 		}
+		outputs[i] = absolute
 		info, statErr := os.Lstat(outputs[i])
 		if statErr != nil && !os.IsNotExist(statErr) {
 			return watchPlan{}, statErr
