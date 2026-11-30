@@ -157,7 +157,7 @@ Invoke-WebRequest https://raw.githubusercontent.com/Mino829/umlgen/main/scripts/
 powershell -NoProfile -ExecutionPolicy Bypass -File $uninstaller
 ```
 
-umlgenの専用フォルダーと、追加したユーザーPATHだけを削除します。
+インストーラーが配置したファイル（`umlgen.exe`と、`-InstallPlantUML`で配置したPlantUML）と、追加したユーザーPATHだけを削除します。フォルダーは空になった場合だけ削除するため、`-InstallDir`に既存のフォルダーを指定していても、umlgen以外のファイルは残ります。配置したファイルの記録がない旧版のインストーラーで導入した場合は`umlgen.exe`だけを削除します。PlantUMLが不要なら、残ったファイルを手動で削除してください。
 
 ## 困ったとき
 
