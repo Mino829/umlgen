@@ -97,7 +97,10 @@ func runComponent(args []string, inherited commonOptions, stdout, stderr io.Writ
 	}
 	definition, err := component.LoadDefinition(settings.BoundaryConfig)
 	if err != nil {
-		return exitArgs, err
+		if errors.Is(err, component.ErrBoundary) {
+			return exitArgs, err
+		}
+		return exitError, err
 	}
 	mode := packagegraph.DependencySource(strings.ToLower(strings.TrimSpace(settings.DependencySource)))
 	if mode != packagegraph.DeclaredTypes && mode != packagegraph.Imports && mode != packagegraph.Both {
@@ -252,13 +255,11 @@ func runComponent(args []string, inherited commonOptions, stdout, stderr io.Writ
 	if o.explain {
 		fmt.Fprint(stdout, explain.FormatComponent(report))
 	}
-	if code, err := renderDiagram(cfg.Output.Format, path, renderOpts, o.quiet, stdout, stderr); code != exitOK || err != nil {
-		return code, err
-	}
+	var incomplete error
 	if len(report.Failures) > 0 {
-		return exitParse, errors.New("component source analysis is incomplete; diagram and diagnostics were preserved")
+		incomplete = errors.New("component source analysis is incomplete; diagram and diagnostics were preserved")
 	}
-	return exitOK, nil
+	return renderIncompleteDiagram(cfg.Output.Format, path, renderOpts, o.quiet, stdout, stderr, incomplete)
 }
 
 func captureComponentModules(graph packagegraph.Graph) ([]component.Module, error) {

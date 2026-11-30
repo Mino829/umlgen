@@ -521,7 +521,7 @@ transitions:
 - **破線は、直前状態が不明なソース代入候補です。** lexical guardが一致しても遷移元・event・同一実行インスタンスを証明しません。代入候補から全状態への辺を作ったり、設定の実線を自動追加したりしません。同じ代入先の候補は1本の破線に位置とCFG coverageを併記します。
 - 実行時の値が不明なRHSは未対応付け候補として表示します。別関数・constructor・lambda・alias・並行更新や初期化の範囲も診断します。CFG上で非接続の代入や未対応barrier内の書込みを「実行された」としません。Goのcomposite initializerは候補を残しますが、専用の書込みノードがないため親のreturn／assignmentへ便宜的に対応付けません。
 - `--max-nodes`は候補を含む**関数ごとのCFG**のhard capで既定500。class／package／sequence専用flag・layout・`--no-cache`・state差分は非対応です。複合／履歴／並行状態、時間制約、完全なライフサイクル検証も行いません。
-- 定義の未知キー・型違い・未宣言状態・重複／矛盾した同一from／event／guardの遷移、型／フィールド／値の選択失敗、上限超過は終了コード2で既存図を保持します。解析可能な対象に構文／型エラーが残る場合は診断付きの図と終了コード3。画像失敗は従来どおり5で元のPlantUMLを残します。
+- 定義の未知キー・型違い・未宣言状態・重複／矛盾した同一from／event／guardの遷移、型／フィールド／値の選択失敗、上限超過は終了コード2で既存図を保持します。定義ファイルの欠落・読み込み失敗は終了コード1です。解析可能な対象に構文／型エラーが残る場合は診断付きの図と終了コード3。画像失敗は従来どおり5で元のPlantUMLを残します（解析が不完全なら3を優先）。
 - 既定出力は`state-diagram.puml`。JavaはJDK 17以上、Goは選択済みソースのみで、対象build・実行・processor・downloadなし。既存AST／宣言とCFGを共有し、別parse／二重compileはしません。Javaの同一完全名classが複数rootで競合する場合はjavac診断を維持し、不確かなフィールド束縛を作りません。
 
 `.umlgen.yaml`の`diagrams.state`には`state_config`・`type`・`field`・`max_nodes`・`java_release`・`analysis_timeout`を設定できます。`state_config`は共有設定ファイルのディレクトリ基準、CLIで渡す`--state-config`は現在の作業ディレクトリ基準です。型／フィールドはCLI→`diagrams.state`→状態定義の順。既存output／renderer／exclude／期限の規約を維持します。設定と入力のSHA256、元ソースの位置・抜粋、CFG node IDとcoverageは`--explain`で辿れます。
@@ -562,7 +562,7 @@ components:
 - 各selectorは必須`language: go|java`と、1つ以上の制約を持ちます。行内はAND、同じcomponent内の複数行はOR。`package_prefix`はGoの`/`・Javaの`.`の区切り単位で一致し、`api`は`api2`を含みません。glob・正規表現ではありません。
 - `go_module`は取得した`go.mod`のmoduleパスとの完全一致で、Go専用です。Java module・Maven／Gradle・`go.work`・依存ライブラリ一覧は解析しません。
 - `source_root`は境界YAMLからの相対パスまたは絶対パスで、**解析文脈の物理rootとの完全一致**です。Goはmodule root（moduleなしはpackage directory）、Javaは選択targetのroot（単一ファイルなら親directory）。任意のサブdirectory配下を選ぶ条件ではありません。symlink・同一filesystem上の大小文字aliasを同じ物理rootとして扱い、空白・角括弧等は文字どおりのパスです。存在しない通常の将来rootは未使用診断になります。
-- 複数componentに所属するpackageは終了コード2で旧図を保持します。先勝ち・最長prefix優先はありません。同じcomponentの複数selectorに一致することは許容します。未割当packageは文脈別の独立ノード、未使用境界は空ノードと診断で残します。外部packageをcomponentへ所属させません。
+- 複数componentに所属するpackageは終了コード2で旧図を保持します。境界YAMLの欠落・読み込み失敗は終了コード1、内容の不正は2です。先勝ち・最長prefix優先はありません。同じcomponentの複数selectorに一致することは許容します。未割当packageは文脈別の独立ノード、未使用境界は空ノードと診断で残します。外部packageをcomponentへ所属させません。
 - component内依存は根拠を保持して自己矢印を描かず、境界間の辺には元package／型関係／importを保持します。`--dependency-source declared-types|imports|both`の既定は`both`。型関係レコード数とimport宣言数は別単位で、実行回数ではありません。`--external hide|show`の既定は`hide`で、非表示にしても元根拠は説明に残します。未解決／曖昧参照から架空の端点を作りません。
 - `provides`／`requires`は表示用の明示契約です。**同名でもproviderへ自動接続しません。** ソースから公開API・呼び出し・配線を推定せず、設定値・コード・build tool・processor・scriptを実行しません。
 - `--explain`は境界YAMLの位置／SHA256、Go moduleの取得根拠、元package ID・型関係・推定根拠・importの位置／hash／取得済みソース抜粋、内部／非表示依存、未割当・未使用・元の解析診断を表示します。部分的な解析失敗はファイルごと除外し、診断付きの図と終了コード3。全件失敗は旧図を保持します。未解決・外部非表示・解析失敗を「依存なし」の証拠にしません。
@@ -636,7 +636,7 @@ diagrams:
 設定内の各パスは共有設定ファイル基準、明示CLIパスは現在directory基準です。CLIが設定を上書きします。
 
 - 正常0。未対応構成・未解決image／endpoint等は診断付き図と**終了コード3**。Secret／ConfigMapの意図的な値省略だけでは3にしません。
-- 入力IO失敗1、構文・schema・重複identity・不明binding等は2で旧図を保持します。対応するtopologyが1件もない入力も2。出力失敗4、画像失敗5では生成済みPlantUMLと説明を残します。
+- 入力IO失敗1、構文・schema・重複identity・不明binding等は2で旧図を保持します。対応するtopologyが1件もない入力も2。出力失敗4、画像失敗5では生成済みPlantUMLと説明を残します。topologyが不完全で画像も失敗した場合は、画像失敗の警告を表示したうえで3を優先します。
 - `--explain`はmanifest・boundary・mappingのSHA256、元document番号と行、各宣言・辺の種類と不確かさを表示します。機密値を含み得るraw snippetsは再読込・表示せず、端点不明や非対応箇所を「通信なし」の証拠にしません。
 
 ## 保存に追従するwatch
@@ -931,9 +931,9 @@ git push origin v0.2.0
 | コード | 意味 |
 | ---: | --- |
 | 0 | 正常終了 |
-| 1 | 一般エラーまたは対象エラー |
-| 2 | CLI引数または設定エラー |
-| 3 | すべてのソースファイルの解析に失敗 |
+| 1 | 一般エラー、対象エラー、または入力・定義ファイルの読み込みエラー |
+| 2 | CLI引数または設定内容のエラー |
+| 3 | 解析失敗（すべてのソースファイルの解析失敗、または不完全な解析からの部分図）。SVG／PNGレンダリングも失敗した場合は警告を表示して3を優先 |
 | 4 | 出力エラー |
 | 5 | SVG／PNGレンダリングエラー（`.puml`は保持） |
 

@@ -237,13 +237,11 @@ func runActivity(args []string, inherited commonOptions, stdout, stderr io.Write
 	if o.explain {
 		fmt.Fprint(stdout, explain.FormatActivity(explain.ActivityReport{Graph: graph, MaxNodes: settings.MaxNodes, Sources: captured}))
 	}
-	if code, err := renderDiagram(cfg.Output.Format, path, renderOpts, o.quiet, stdout, stderr); code != exitOK || err != nil {
-		return code, err
-	}
+	var incomplete error
 	if failed {
-		return exitParse, errors.New("activity analysis is incomplete; diagram and diagnostics were preserved")
+		incomplete = errors.New("activity analysis is incomplete; diagram and diagnostics were preserved")
 	}
-	return exitOK, nil
+	return renderIncompleteDiagram(cfg.Output.Format, path, renderOpts, o.quiet, stdout, stderr, incomplete)
 }
 
 func printActivityHelp(w io.Writer) {

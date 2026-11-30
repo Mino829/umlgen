@@ -147,13 +147,11 @@ func generatePackageDiff(rangeSpec string, targets []string, o packageOptions, c
 	if o.explain {
 		fmt.Fprint(stdout, explain.FormatPackageDiff(report))
 	}
-	if code, err := renderDiagram(cfg.Output.Format, path, renderOpts, o.quiet, stdout, stderr); code != exitOK || err != nil {
-		return code, err
-	}
+	var incomplete error
 	if before.failed+after.failed != 0 {
-		return exitParse, fmt.Errorf("package diff is incomplete: %d source parse failure(s); uncertain differences must not establish dependency or cycle removal", before.failed+after.failed)
+		incomplete = fmt.Errorf("package diff is incomplete: %d source parse failure(s); uncertain differences must not establish dependency or cycle removal", before.failed+after.failed)
 	}
-	return exitOK, nil
+	return renderIncompleteDiagram(cfg.Output.Format, path, renderOpts, o.quiet, stdout, stderr, incomplete)
 }
 
 // Auto language selection uses only the pinned source sets, never the current

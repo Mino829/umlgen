@@ -47,7 +47,7 @@ func LoadDefinition(path string) (Definition, error) {
 	var d Definition
 	content, err := os.ReadFile(path)
 	if err != nil {
-		return d, err
+		return d, fmt.Errorf("read state definition: %w", err)
 	}
 	decoder := yaml.NewDecoder(bytes.NewReader(content))
 	var node yaml.Node

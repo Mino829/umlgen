@@ -112,6 +112,10 @@ func runState(args []string, inherited commonOptions, stdout, stderr io.Writer) 
 	}
 	definition, err := state.LoadDefinition(settings.StateConfig)
 	if err != nil {
+		var readError *os.PathError
+		if errors.As(err, &readError) {
+			return exitError, err
+		}
 		return exitArgs, err
 	}
 	if settings.Type != "" || set["type"] {
@@ -263,13 +267,11 @@ func runState(args []string, inherited commonOptions, stdout, stderr io.Writer) 
 	if o.explain {
 		fmt.Fprint(stdout, explain.FormatState(explain.StateReport{View: view, Sources: captured}))
 	}
-	if code, err := renderDiagram(cfg.Output.Format, path, renderOpts, o.quiet, stdout, stderr); code != exitOK || err != nil {
-		return code, err
-	}
+	var incomplete error
 	if failed {
-		return exitParse, errors.New("state source analysis is incomplete; configured diagram and source diagnostics were preserved")
+		incomplete = errors.New("state source analysis is incomplete; configured diagram and source diagnostics were preserved")
 	}
-	return exitOK, nil
+	return renderIncompleteDiagram(cfg.Output.Format, path, renderOpts, o.quiet, stdout, stderr, incomplete)
 }
 
 func printStateHelp(w io.Writer) {
