@@ -268,6 +268,8 @@ umlgen class ./src --exclude test --exclude generated
 
 オプションは対象パスの前後どちらにも指定できます。コマンドより前のグローバルフラグは先に解析し、`--config class class ./src`のように設定ファイル名がコマンド名と同じ場合も、値を消費してから実行コマンドを選びます。
 
+`-o`／`output.file`には生成するファイルを指定します。空文字列、末尾が区切り文字のパス、既存ディレクトリは全コマンドで終了コード2として解析前に拒否します。`.puml`は同じディレクトリ内の一時ファイルへ書いてから置き換えるため、書き込みに失敗しても以前の図を保持し、失敗理由（権限不足など）を表示します。
+
 登録済みの短縮フラグは`-voout.puml`（`-v -o out.puml`）や`-fsvg`のように結合できます。値を取る短縮フラグは残り全体を値として消費し、`-output`など登録済みの単一dash長名は優先します。`-vq`はverbose／quietの競合としてエラーです。`--`以降と、`--title --interval`など値として渡された文字列はフラグへ分解しません。
 
 `--exclude User.java`や`--exclude .generated`はドットを含む名前もリテラルなパス成分として照合し、`SuperUser.java`や`.generated-copy`まで除外しません。globではありません。package名の除外は従来の別フィルターとして適用し、ドットだけでパス照合を省略しません。明示したソースファイルの対象指定は従来どおり優先します。
@@ -894,7 +896,7 @@ renderer:
   timeout: 30s
 ```
 
-`--renderer`、`--server-url`、`--render-timeout`フラグでも上書きできます。
+`--renderer`、`--server-url`、`--render-timeout`フラグでも上書きできます。不明なrendererや`server_url`の無い`server`は、`.puml`を書く前に全コマンドで終了コード2として拒否します。
 
 既定は30秒です。`--render-timeout=0`またはYAMLの`timeout: 0s`を明示すると描画の期限を無効にしますが、watchのCtrl+Cなど呼び出し元からのキャンセルは有効です。負の値は引数・設定エラーとして拒否します。`0s`は無期限なので、応答しないレンダラーに対しては外部キャンセルが必要です。
 

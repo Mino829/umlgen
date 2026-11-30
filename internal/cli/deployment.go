@@ -106,8 +106,8 @@ func runDeployment(args []string, common commonOptions, stdout, stderr io.Writer
 	if set["render-timeout"] {
 		cfg.Renderer.Timeout = timeout
 	}
-	if cfg.Output.File == "" {
-		return exitArgs, errors.New("output path must not be empty")
+	if err := validateOutputPath(cfg.Output.File); err != nil {
+		return exitArgs, err
 	}
 	switch cfg.Output.Format {
 	case "plantuml", "svg", "png":
