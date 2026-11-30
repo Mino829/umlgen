@@ -126,7 +126,11 @@ func loadAnalyzer(ctx context.Context, sources []sequence.Source) (*analyzer, er
 		if pkg == nil {
 			pkg = &sourcePackage{key: key, path: unit.PackagePath, context: unit.PackageContext, info: &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}, Selections: map[*ast.SelectorExpr]*types.Selection{}, Instances: map[*ast.Ident]types.Instance{}, Scopes: map[ast.Node]*types.Scope{}}}
 			a.packages[key] = pkg
-			a.imports[pkg.path] = append(a.imports[pkg.path], pkg)
+			// A main package (e.g. a `//go:build ignore` generator beside a
+			// library) is never importable, so it must not shadow its directory.
+			if file.Name.Name != "main" {
+				a.imports[pkg.path] = append(a.imports[pkg.path], pkg)
+			}
 		}
 		sf := &sourceFile{source: source, ast: file, pkg: pkg, parseError: err}
 		pkg.files = append(pkg.files, sf)
@@ -357,7 +361,7 @@ func (a *analyzer) collect(sf *sourceFile) {
 						short = "*" + short
 					}
 					qualified = sf.pkg.path + ".(" + short + ")." + fn.Name.Name
-					participant = recv
+					participant = receiverParticipant(sig.Recv().Type())
 				}
 			} else if fn.Recv != nil {
 				qualified = sf.pkg.path + ".(unresolved@" + a.suffix(fn) + ")." + fn.Name.Name
@@ -402,6 +406,19 @@ func (a *analyzer) collect(sf *sourceFile) {
 func (a *analyzer) suffix(n ast.Node) string {
 	p := a.fset.PositionFor(n.Pos(), false)
 	return filepath.Base(p.Filename) + fmt.Sprintf(":%d:%d", p.Line, p.Column)
+}
+
+// receiverParticipant names a method's lifeline by its receiver's base type,
+// so value and pointer receivers (and every type-parameter spelling of a
+// generic receiver) share one participant; Qualified keeps the exact form.
+func receiverParticipant(recv types.Type) string {
+	if pointer, ok := types.Unalias(recv).(*types.Pointer); ok {
+		recv = pointer.Elem()
+	}
+	if named, ok := types.Unalias(recv).(*types.Named); ok && named.Obj().Pkg() != nil {
+		return named.Obj().Pkg().Path() + "." + named.Obj().Name()
+	}
+	return typeName(recv)
 }
 func (a *analyzer) declare(sf *sourceFile, node ast.Node, body *ast.BlockStmt, values []ast.Expr, name, qualified, participant, params, returns string, obj *types.Func) *declaration {
 	file, span := a.location(node)

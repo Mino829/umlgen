@@ -161,14 +161,14 @@ func (b builder) call(call *ast.CallExpr, kind sequence.Kind) []sequence.Event {
 			ev.Dispatch = "builtin"
 			ev.Label = object.Name()
 		case *types.Func:
-			dynamic := false
+			var iface *types.Interface
 			if selection != nil {
-				_, dynamic = selection.Recv().Underlying().(*types.Interface)
+				iface = dispatchInterface(selection, object)
 			}
-			if dynamic {
+			if iface != nil {
 				ev.Dispatch = "interface"
 				ev.Label = b.text(call.Fun)
-				ev.Candidates = b.interfaceCandidates(selection, object)
+				ev.Candidates = b.interfaceCandidates(iface, object)
 			} else if d := b.a.functions[object.Origin()]; d != nil {
 				ev.Dispatch = "direct"
 				ev.Target = d.callable.ID
@@ -198,6 +198,36 @@ func (b builder) call(call *ast.CallExpr, kind sequence.Kind) []sequence.Event {
 		}
 	}
 	return append(events, ev)
+}
+
+// dispatchInterface returns the interface whose dynamic value receives a
+// method selection, or nil for static dispatch. A method promoted from an
+// interface embedded in a struct dispatches through that embedded field.
+func dispatchInterface(selection *types.Selection, method *types.Func) *types.Interface {
+	if iface, ok := selection.Recv().Underlying().(*types.Interface); ok {
+		return iface
+	}
+	recv := method.Type().(*types.Signature).Recv()
+	if recv == nil {
+		return nil
+	}
+	if _, ok := recv.Type().Underlying().(*types.Interface); !ok {
+		return nil
+	}
+	t := selection.Recv()
+	path := selection.Index()
+	for _, i := range path[:len(path)-1] {
+		if pointer, ok := t.Underlying().(*types.Pointer); ok {
+			t = pointer.Elem()
+		}
+		fields, ok := t.Underlying().(*types.Struct)
+		if !ok {
+			return nil
+		}
+		t = fields.Field(i).Type()
+	}
+	iface, _ := t.Underlying().(*types.Interface)
+	return iface
 }
 func (b builder) block(list []ast.Stmt) ([]sequence.Event, bool) {
 	var events []sequence.Event
