@@ -4,15 +4,19 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
 )
 
-var defaultExcluded = map[string]bool{
-	".git": true, ".idea": true, ".vscode": true, "build": true,
-	"target": true, "out": true, "node_modules": true, "vendor": true,
-}
+// Tool and dependency directories are skipped at any depth. Build output names
+// are skipped only directly under a target root, where Maven, Gradle, and
+// IntelliJ write them, so nested source packages such as adapter/out remain.
+var (
+	toolDirectories  = map[string]bool{".git": true, ".idea": true, ".vscode": true, "node_modules": true, "vendor": true}
+	buildDirectories = map[string]bool{"build": true, "out": true, "target": true}
+)
 
 func JavaFiles(targets, excludes []string) ([]string, error) {
 	return SourceFiles(targets, excludes, ".java")
@@ -46,17 +50,28 @@ func SourceFiles(targets, excludes []string, extensions ...string) ([]string, er
 			}
 			return nil, fmt.Errorf("target is not a supported source file or directory: %s", target)
 		}
+		scope := NewScope(target, excludes)
 		err = filepath.WalkDir(target, func(path string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
 				return walkErr
 			}
+			if path == target {
+				return nil
+			}
+			if !entry.IsDir() && !supported[strings.ToLower(filepath.Ext(entry.Name()))] {
+				return nil
+			}
+			relative, err := filepath.Rel(target, path)
+			if err != nil {
+				return err
+			}
 			if entry.IsDir() {
-				if path != target && ExcludedDirectory(path, excludes) {
+				if scope.ExcludedDirectory(relative) {
 					return filepath.SkipDir
 				}
 				return nil
 			}
-			if supported[strings.ToLower(filepath.Ext(entry.Name()))] && !ExcludedPath(path, excludes) {
+			if !scope.ExcludedPath(relative) {
 				abs, err := filepath.Abs(path)
 				if err != nil {
 					return fmt.Errorf("resolve source path %q: %w", path, err)
@@ -75,24 +90,129 @@ func SourceFiles(targets, excludes []string, extensions ...string) ([]string, er
 	return files, nil
 }
 
-// ExcludedDirectory shares traversal exclusions with immutable Git scanning.
-// Callers preserve the explicit-target override before using this predicate.
-func ExcludedDirectory(path string, excludes []string) bool {
-	return defaultExcluded[filepath.Base(path)] || ExcludedPath(path, excludes)
+// Scope applies exclusions below one selected target root; immutable Git
+// scanning shares it. Callers preserve the explicit-target override.
+type Scope struct {
+	root     string // absolute slash spelling; "" when unresolved
+	base     string // target root relative to the working directory; "" at or outside it
+	inSource bool   // the target root lies inside a src directory
+	relative []string
+	absolute []string
 }
 
-// ExcludedPath matches path components below a selected source root.
-// Dots are literal; package-name selection is a separate graph filter.
-func ExcludedPath(path string, excludes []string) bool {
-	slash := filepath.ToSlash(path)
+// NewScope normalises exclusion patterns for the target root as spelled.
+func NewScope(root string, excludes []string) Scope {
+	var scope Scope
+	if abs, err := filepath.Abs(root); err == nil {
+		scope.root = filepath.ToSlash(abs)
+		// Decide src ancestry below the repository, else the working directory,
+		// so checkouts stored under a directory named src keep their defaults.
+		ancestry := abs
+		if cwd, err := os.Getwd(); err == nil {
+			if rel, ok := below(cwd, abs); ok {
+				ancestry = rel
+				if rel != "." {
+					scope.base = filepath.ToSlash(rel)
+				}
+			}
+		}
+		if repository, ok := gitRoot(abs); ok {
+			ancestry, _ = below(repository, abs)
+		}
+		scope.SourceAncestry(ancestry)
+	}
 	for _, ex := range excludes {
-		ex = strings.Trim(strings.TrimSpace(filepath.ToSlash(ex)), "/")
+		ex = strings.TrimSpace(ex)
 		if ex == "" {
 			continue
 		}
-		if slash == ex || strings.Contains(slash, "/"+ex+"/") || strings.HasSuffix(slash, "/"+ex) {
+		if filepath.IsAbs(ex) {
+			scope.absolute = append(scope.absolute, strings.TrimSuffix(path.Clean(filepath.ToSlash(ex)), "/"))
+		} else if ex = strings.TrimLeft(path.Clean(filepath.ToSlash(ex)), "/"); ex != "" && ex != "." {
+			scope.relative = append(scope.relative, ex)
+		}
+	}
+	return scope
+}
+
+// SourceAncestry replaces the path whose components decide whether the target
+// root lies inside a src directory; Git snapshots use the repository path.
+func (s *Scope) SourceAncestry(path string) {
+	s.inSource = hasComponent(filepath.ToSlash(path), "src")
+}
+
+// ExcludedDirectory reports whether traversal skips relative, a directory below
+// the target root. Build output names are implicit exclusions at any depth
+// unless a src directory encloses them, so packages such as
+// src/main/java/com/acme/adapter/out remain selected.
+func (s Scope) ExcludedDirectory(relative string) bool {
+	slash := filepath.ToSlash(relative)
+	name := path.Base(slash)
+	if toolDirectories[name] || buildDirectories[name] && !s.inSource && !hasComponent(path.Dir(slash), "src") {
+		return true
+	}
+	return s.ExcludedPath(relative)
+}
+
+// ExcludedPath matches exclusions against relative, a path below the target
+// root. Relative patterns match whole path components at any depth; dots are
+// literal, and package-name selection is a separate graph filter. Patterns may
+// also start with the target as spelled from the working directory, provided
+// they reach below the target root, so ancestors never exclude the project.
+// Absolute patterns match that location and its descendants.
+func (s Scope) ExcludedPath(relative string) bool {
+	slash := filepath.ToSlash(relative)
+	for _, ex := range s.relative {
+		if hasComponent(slash, ex) || s.base != "" && crossesRoot(s.base, slash, ex) {
+			return true
+		}
+	}
+	if len(s.absolute) == 0 || s.root == "" {
+		return false
+	}
+	absolute := path.Join(s.root, slash)
+	for _, ex := range s.absolute {
+		if absolute == ex || strings.HasPrefix(absolute, ex+"/") {
 			return true
 		}
 	}
 	return false
+}
+
+// hasComponent reports whether the component sequence part occurs in slash.
+func hasComponent(slash, part string) bool {
+	return slash == part || strings.HasPrefix(slash, part+"/") || strings.Contains(slash, "/"+part+"/") || strings.HasSuffix(slash, "/"+part)
+}
+
+// crossesRoot reports whether ex ends the base path and continues into slash,
+// matching at least one component below the target root.
+func crossesRoot(base, slash, ex string) bool {
+	for i := range len(ex) {
+		if ex[i] != '/' {
+			continue
+		}
+		head, tail := ex[:i], ex[i+1:]
+		if (base == head || strings.HasSuffix(base, "/"+head)) && (slash == tail || strings.HasPrefix(slash, tail+"/")) {
+			return true
+		}
+	}
+	return false
+}
+
+func below(parent, child string) (string, bool) {
+	rel, err := filepath.Rel(parent, child)
+	return rel, err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// gitRoot finds the nearest enclosing worktree, including linked worktrees
+// whose .git is a file.
+func gitRoot(abs string) (string, bool) {
+	for directory := abs; ; directory = filepath.Dir(directory) {
+		if _, err := os.Lstat(filepath.Join(directory, ".git")); err == nil {
+			return directory, true
+		}
+		if directory == filepath.Dir(directory) {
+			return "", false
+		}
+	}
 }

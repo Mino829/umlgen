@@ -4,6 +4,8 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+
+	"github.com/Mino829/umlgen/internal/scanner"
 )
 
 func TestDottedExclusionsApplyToBothPinnedSnapshots(t *testing.T) {
@@ -26,5 +28,40 @@ func TestDottedExclusionsApplyToBothPinnedSnapshots(t *testing.T) {
 	explicit := load(t, before, []string{"src/User.java"}, []string{"User.java"})
 	if got := files(explicit.Before); !reflect.DeepEqual(got, map[string]string{filepath.Join(root, "src", "User.java"): "class User {}"}) {
 		t.Fatalf("explicit target override changed: %#v", got)
+	}
+}
+
+func TestBuildOutputAndTargetSpelledExclusionsMatchScanner(t *testing.T) {
+	root := repository(t)
+	for _, path := range []string{
+		"src/main/java/com/acme/adapter/out/Repo.java", "src/main/java/gen/Gen.java",
+		"target/Root.java", "module/target/Module.java", "module/build/generated/G.java", "internal/out/out.go",
+	} {
+		put(t, root, path, "package p\n")
+	}
+	revision := commit(t, root, "build outputs")
+	repo := filepath.Join(root, "src", "main", "java", "com", "acme", "adapter", "out", "Repo.java")
+	for _, test := range []struct {
+		target, exclude string
+		want            []string
+	}{
+		{".", "", []string{repo, filepath.Join(root, "src", "main", "java", "gen", "Gen.java")}},
+		{filepath.Join("src", "main", "java"), filepath.Join("src", "main", "java", "gen"), []string{repo}},
+	} {
+		var excludes []string
+		if test.exclude != "" {
+			excludes = []string{test.exclude}
+		}
+		var got []string
+		for _, file := range load(t, revision, []string{test.target}, excludes).Before.Files {
+			got = append(got, file.Path)
+		}
+		scanned, err := scanner.SourceFiles([]string{test.target}, excludes, ".java", ".go")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(got, test.want) || !reflect.DeepEqual(scanned, test.want) {
+			t.Errorf("target %s: Git selected %q, scanner %q, want %q", test.target, got, scanned, test.want)
+		}
 	}
 }

@@ -335,19 +335,21 @@ func selectFiles(root string, tree map[string]entry, targets []target, excludes 
 		if prefix != "" {
 			prefix += "/"
 		}
+		// Decide src ancestry from the repository path, as the live scanner does.
+		scope := scanner.NewScope(target.scanPath, excludes)
+		scope.SourceAncestry(target.path)
 		for _, path := range treePaths {
 			child := tree[path]
 			if path == target.path || !strings.HasPrefix(path, prefix) || child.kind == "tree" {
 				continue
 			}
-			relative := strings.TrimPrefix(path, prefix)
-			scanPath := filepath.Join(target.scanPath, filepath.FromSlash(relative))
-			if scanner.ExcludedPath(scanPath, excludes) {
+			relative := filepath.FromSlash(strings.TrimPrefix(path, prefix))
+			if scope.ExcludedPath(relative) {
 				continue
 			}
 			ignored := false
-			for directory := filepath.Dir(filepath.FromSlash(relative)); directory != "."; directory = filepath.Dir(directory) {
-				if scanner.ExcludedDirectory(filepath.Join(target.scanPath, directory), excludes) {
+			for directory := filepath.Dir(relative); directory != "."; directory = filepath.Dir(directory) {
+				if scope.ExcludedDirectory(directory) {
 					ignored = true
 					break
 				}

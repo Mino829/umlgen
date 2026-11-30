@@ -272,6 +272,10 @@ umlgen class ./src --exclude test --exclude generated
 
 `--exclude User.java`や`--exclude .generated`はドットを含む名前もリテラルなパス成分として照合し、`SuperUser.java`や`.generated-copy`まで除外しません。globではありません。package名の除外は従来の別フィルターとして適用し、ドットだけでパス照合を省略しません。明示したソースファイルの対象指定は従来どおり優先します。
 
+`--exclude`のパスは対象パスからの相対で照合し、どの深さのパス成分の並びにも一致します。`./gen`・`gen/`・Windowsの`\`区切りは`gen`と同じに正規化します。現在のディレクトリから見た対象の表記で始めることもでき（`umlgen class src --exclude src/generated`）、この場合も対象より下の成分まで一致したときだけ除外します。対象自身・その親ディレクトリ名・現在のディレクトリより上には照合しません。絶対パスはその場所と配下だけを除外します。
+
+既定で`.git`・`.idea`・`.vscode`・`node_modules`・`vendor`をどの深さでも除外します。ビルド出力の`build`・`out`・`target`もどの深さでも除外しますが、上位に`src`ディレクトリがあれば（`src/main/java/com/acme/adapter/out`など）残します。`src`の有無はGitリポジトリ内ならリポジトリのroot、外なら現在のディレクトリ（その外では絶対パス）から下で判定します。`src`の外にあるGoの`internal/out`などは既定で除外されるため、必要ならそのディレクトリを対象に指定します。
+
 `--title`は表示用のリテラルです。改行・制御文字は空白にし、PlantUMLの指令・Creole／HTML・プリプロセッサー関数として解釈される文字はエスケープします。生成PlantUMLの表記が変わっても、画像には入力した記号を表示します。
 
 Goの匿名struct／interfaceを含むフィールド・引数・戻り値は、型表記を1行のリテラルとして描画します。波括弧やstruct tagなどはPlantUMLの文字エスケープに変換するため、後続のフィールドを隠さず表示できます。解析モデルとキャッシュには元の型表記を保持します。
