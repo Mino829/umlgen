@@ -109,7 +109,9 @@ func renderAuto(ctx context.Context, format, pumlPath string, cfg Config) (strin
 	if localErr == nil {
 		return localPath, nil
 	}
-	if jar := os.Getenv("PLANTUML_JAR"); jar != "" {
+	// A diagram error or an expired deadline would fail the same way with the
+	// JAR; launcher failures such as a broken batch shim may still recover.
+	if jar := os.Getenv("PLANTUML_JAR"); jar != "" && !isDiagramFailure(ctx, localErr) {
 		jarPath, jarErr := renderJar(ctx, format, pumlPath)
 		if jarErr == nil {
 			return jarPath, nil
@@ -126,6 +128,19 @@ To render images, choose one of:
   2. Set PLANTUML_JAR to the path of plantuml.jar.
   3. Set renderer to "server" in .umlgen.yaml and provide server_url.
 The .puml file has still been generated.`, localErr)
+}
+
+// plantumlDiagramErrorExit is PlantUML's exit status for diagram (syntax) errors.
+const plantumlDiagramErrorExit = 200
+
+// isDiagramFailure reports whether a local render failed because of the
+// diagram itself or the caller's deadline/cancellation rather than the launcher.
+func isDiagramFailure(ctx context.Context, err error) bool {
+	if ctx.Err() != nil {
+		return true
+	}
+	var exitErr *exec.ExitError
+	return errors.As(err, &exitErr) && exitErr.ExitCode() == plantumlDiagramErrorExit
 }
 
 func renderLocal(ctx context.Context, format, pumlPath string) (string, error) {
@@ -156,7 +171,19 @@ func runCommand(ctx context.Context, cmd *exec.Cmd, format, pumlPath string) (st
 	// Remove a stale output file so that a previous successful render is not
 	// mistaken for the result of this invocation.
 	_ = os.Remove(outPath)
+	path, err := runRenderer(ctx, cmd, outPath)
+	if err != nil {
+		// PlantUML writes an error image before exiting non-zero; never leave
+		// it behind as if it were the rendered diagram.
+		if info, statErr := os.Lstat(outPath); statErr == nil && !info.IsDir() {
+			_ = os.Remove(outPath)
+		}
+		return "", err
+	}
+	return path, nil
+}
 
+func runRenderer(ctx context.Context, cmd *exec.Cmd, outPath string) (string, error) {
 	// A wrapper's descendants can keep the output pipes open after it exits or
 	// is killed. Bound that drain so CombinedOutput cannot defeat the deadline.
 	cmd.WaitDelay = 100 * time.Millisecond

@@ -20,12 +20,35 @@ func TestMain(m *testing.M) {
 	if os.Getenv("UMLGEN_RENDERER_HELPER") == "1" {
 		name := strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe")
 		mode := os.Getenv("UMLGEN_RENDERER_HELPER_" + strings.ToUpper(name))
+		if calls := os.Getenv("UMLGEN_RENDERER_HELPER_CALLS"); calls != "" {
+			f, err := os.OpenFile(calls, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+			if err == nil {
+				fmt.Fprintln(f, name)
+				err = f.Close()
+			}
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(13)
+			}
+		}
 		switch mode {
 		case "failure":
 			fmt.Fprintln(os.Stderr, "Syntax error at line 3")
 			os.Exit(7)
 		case "missing":
 			os.Exit(0)
+		case "syntax":
+			// PlantUML writes an error image and exits 200 on syntax errors.
+			format := "svg"
+			if os.Args[len(os.Args)-2] == "-tpng" {
+				format = "png"
+			}
+			if err := os.WriteFile(outputPath(os.Args[len(os.Args)-1], format), []byte("error image"), 0o644); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(11)
+			}
+			fmt.Fprintln(os.Stderr, "Syntax Error?")
+			os.Exit(200)
 		case "timeout":
 			fmt.Fprintln(os.Stderr, "renderer started")
 			time.Sleep(time.Minute)
@@ -185,5 +208,62 @@ func TestRenderAutoJarFallback(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A diagram error (exit 200) or a timeout must not be retried with the JAR: the
+// diagram would fail the same way, or the deadline has already expired.
+func TestRenderAutoLocalFailureSkipsJar(t *testing.T) {
+	dir := installRendererHelpers(t, "plantuml", "java")
+	t.Setenv("PATH", dir)
+	t.Setenv("UMLGEN_RENDERER_HELPER", "1")
+	t.Setenv("UMLGEN_RENDERER_HELPER_JAVA", "success")
+	for _, tc := range []struct {
+		mode string
+		want string
+	}{
+		{"syntax", "Syntax Error?"},
+		{"timeout", "timed out"},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			work := t.TempDir()
+			calls := filepath.Join(work, "calls")
+			t.Setenv("UMLGEN_RENDERER_HELPER_CALLS", calls)
+			t.Setenv("UMLGEN_RENDERER_HELPER_PLANTUML", tc.mode)
+			path := filepath.Join(work, "diagram.puml")
+			if err := os.WriteFile(path, []byte("@startuml\n@enduml\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PLANTUML_JAR", filepath.Join(work, "plantuml.jar"))
+			cfg := Config{Type: TypeAuto, Timeout: 5 * time.Second}
+			if tc.mode == "timeout" {
+				cfg.Timeout = time.Second
+			}
+			_, err := Render("svg", path, cfg)
+			if err == nil || !strings.Contains(err.Error(), "PlantUML renderer failed. local command:") || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("expected local failure containing %q, got: %v", tc.want, err)
+			}
+			if strings.Contains(err.Error(), "PLANTUML_JAR") {
+				t.Fatalf("local failure was retried with the JAR: %v", err)
+			}
+			switch tc.mode {
+			case "syntax":
+				var exitErr *exec.ExitError
+				if !errors.As(err, &exitErr) || exitErr.ExitCode() != 200 {
+					t.Fatalf("exit status cause was lost: %v", err)
+				}
+				if _, statErr := os.Stat(outputPath(path, "svg")); !errors.Is(statErr, os.ErrNotExist) {
+					t.Fatalf("error image was left at the output path: %v", statErr)
+				}
+			case "timeout":
+				if !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("timeout cause was lost: %v", err)
+				}
+			}
+			data, readErr := os.ReadFile(calls)
+			if readErr != nil || string(data) != "plantuml\n" {
+				t.Fatalf("expected exactly one local render, got calls=%q err=%v", data, readErr)
+			}
+		})
 	}
 }
