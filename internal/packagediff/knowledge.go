@@ -22,7 +22,9 @@ func knowledgeOf(snapshot Snapshot) snapshotKnowledge {
 	knowledge := snapshotKnowledge{complete: snapshot.Complete}
 	for _, diagnostic := range snapshot.View.Graph.Diagnostics {
 		if diagnostic.Code == "unsupported-module-declaration" {
-			knowledge.complete = false
+			// A module declares no package, type or package dependency, and its
+			// directives only restrict which declarations a reference may denote.
+			continue
 		}
 		if diagnostic.Status != packagegraph.Unresolved && diagnostic.Status != packagegraph.Ambiguous {
 			continue

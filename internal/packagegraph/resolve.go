@@ -17,6 +17,13 @@ type resolverIndex struct {
 	packages     map[qualifiedName][]PackageID
 	packageNames map[PackageID][]string
 	aliases      map[Target]struct{}
+	// javaInherits memoizes javaSupertypesMayBeAnalyzed per declaration.
+	javaInherits map[javaScope]bool
+}
+
+type javaScope struct {
+	unit *model.SourceUnit
+	name string
 }
 
 // Exhaustive follows Diagnostic.Exhaustive. Found targets are exhaustive unless
@@ -77,12 +84,18 @@ func newResolverIndex(sources []Source) *resolverIndex {
 }
 
 func hasPackage(unit *model.SourceUnit) bool {
+	modular := false
 	for _, diagnostic := range unit.Diagnostics {
-		if diagnostic.Code == "syntax-error" || diagnostic.Code == "unsupported-module-declaration" {
+		switch diagnostic.Code {
+		case "syntax-error":
 			return false
+		case "unsupported-module-declaration":
+			modular = true
 		}
 	}
-	return true
+	// A modular compilation unit declares no package or type. Retain those a
+	// malformed unit declares beside its module rather than hide them.
+	return !modular || unit.Package.Name != "" || len(unit.Types) != 0
 }
 
 func (i *resolverIndex) localTypes(source Source, name string) []Target {
