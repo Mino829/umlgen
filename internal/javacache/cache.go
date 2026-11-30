@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -31,6 +33,10 @@ const (
 	useRefreshInterval = 24 * time.Hour
 	pruneInterval      = 24 * time.Hour
 )
+
+// languages are the only directories OpenFor creates under the root, so Clean
+// never looks into other directories of a shared UMLGEN_CACHE_DIR.
+var languages = []string{"java", "go"}
 
 // now is replaced by tests to age entries without waiting.
 var now = time.Now
@@ -60,20 +66,24 @@ func OpenFor(
 	version, language, parserSchema string,
 	parse func(string, []byte) (*model.SourceUnit, error),
 ) (*Cache, error) {
+	if !slices.Contains(languages, language) {
+		return nil, fmt.Errorf("unsupported cache language %q", language)
+	}
 	root, err := RootDir()
 	if err != nil {
 		return nil, err
 	}
+	_, rootErr := os.Stat(root)
 	dir := filepath.Join(root, language)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("create %s cache: %w", language, err)
 	}
-	markerPath := filepath.Join(root, markerFile)
-	if err := os.WriteFile(markerPath, []byte(markerContent), 0o600); err != nil {
-		return nil, fmt.Errorf("mark umlgen cache: %w", err)
-	}
-	if err := os.Chmod(markerPath, 0o600); err != nil {
-		return nil, fmt.Errorf("secure umlgen cache marker: %w", err)
+	// The marker lets Clean remove a root that umlgen created. A directory that
+	// already existed, such as a shared UMLGEN_CACHE_DIR, is never marked.
+	if errors.Is(rootErr, fs.ErrNotExist) {
+		if err := os.WriteFile(filepath.Join(root, markerFile), []byte(markerContent), 0o600); err != nil {
+			return nil, fmt.Errorf("mark umlgen cache: %w", err)
+		}
 	}
 	pruneStale(dir, now())
 	return &Cache{dir: dir, signature: []byte(parserSchema + "\x00" + version), parse: parse}, nil
@@ -97,7 +107,7 @@ func pruneStale(dir string, current time.Time) {
 	cutoff := current.Add(-entryMaxAge)
 	for _, entry := range entries {
 		name := entry.Name()
-		if !entry.Type().IsRegular() || !strings.HasSuffix(name, entrySuffix) && !strings.HasPrefix(name, entryPrefix) {
+		if !entry.Type().IsRegular() || !isEntry(name) {
 			continue
 		}
 		if info, err := entry.Info(); err == nil && info.ModTime().Before(cutoff) {
@@ -107,6 +117,20 @@ func pruneStale(dir string, current time.Time) {
 	if err := os.WriteFile(stamp, nil, 0o600); err == nil {
 		_ = os.Chtimes(stamp, current, current)
 	}
+}
+
+// isEntry reports whether name is a cache entry or a temporary file of one, the
+// only files besides the prune stamp that umlgen creates in a language directory.
+func isEntry(name string) bool {
+	if strings.HasPrefix(name, entryPrefix) {
+		return true
+	}
+	key, ok := strings.CutSuffix(name, entrySuffix)
+	if !ok || len(key) != hex.EncodedLen(sha256.Size) {
+		return false
+	}
+	_, err := hex.DecodeString(key)
+	return err == nil
 }
 
 func RootDir() (string, error) {
@@ -120,28 +144,88 @@ func RootDir() (string, error) {
 	return filepath.Join(base, "umlgen"), nil
 }
 
+// Clean removes only the files umlgen created under RootDir, because the root
+// may be a shared directory chosen with UMLGEN_CACHE_DIR. Directories are
+// removed once empty: a language directory that held cache files or belongs to
+// a root umlgen created, and that root itself. A root without any umlgen files
+// is refused.
 func Clean() (string, error) {
 	root, err := RootDir()
 	if err != nil {
 		return "", err
 	}
 	if root == "" || filepath.Clean(root) == string(filepath.Separator) {
-		return "", errors.New("refusing to remove an unsafe cache path")
+		return "", errors.New("refusing to clean an unsafe cache path")
 	}
-	marker, err := os.ReadFile(filepath.Join(root, markerFile))
-	if os.IsNotExist(err) {
-		if _, statErr := os.Stat(root); os.IsNotExist(statErr) {
-			return root, nil
+	if _, err := os.Stat(root); errors.Is(err, fs.ErrNotExist) {
+		return root, nil
+	}
+	markerPath := filepath.Join(root, markerFile)
+	marker, err := os.ReadFile(markerPath)
+	owned := err == nil && string(marker) == markerContent
+	found := false
+	for _, language := range languages {
+		cleaned, err := cleanLanguage(filepath.Join(root, language), owned)
+		if err != nil {
+			return "", fmt.Errorf("clean cache %s: %w", root, err)
 		}
-		return "", fmt.Errorf("refusing to remove unrecognized cache directory: %s", root)
+		found = found || cleaned
 	}
-	if err != nil || string(marker) != markerContent {
-		return "", fmt.Errorf("refusing to remove unrecognized cache directory: %s", root)
+	if !owned {
+		if !found {
+			return "", fmt.Errorf("refusing to clean unrecognized cache directory: %s", root)
+		}
+		return root, nil
 	}
-	if err := os.RemoveAll(root); err != nil {
-		return "", fmt.Errorf("remove cache %s: %w", root, err)
+	if err := os.Remove(markerPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", fmt.Errorf("clean cache %s: %w", root, err)
+	}
+	if err := removeEmptyDir(root); err != nil {
+		return "", fmt.Errorf("clean cache %s: %w", root, err)
 	}
 	return root, nil
+}
+
+// cleanLanguage removes the entries, temporary files and prune stamp in dir. It
+// then removes dir if nothing else is left and it held any of them or belongs to
+// a root umlgen created. It reports whether any were found.
+func cleanLanguage(dir string, owned bool) (bool, error) {
+	if info, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) || err == nil && !info.IsDir() {
+		return false, nil
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false, err
+	}
+	found := false
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.Type().IsRegular() || name != pruneStampFile && !isEntry(name) {
+			continue
+		}
+		if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return found, err
+		}
+		found = true
+	}
+	if !found && !owned {
+		return false, nil
+	}
+	return found, removeEmptyDir(dir)
+}
+
+// removeEmptyDir removes dir only if it has no entries left.
+func removeEmptyDir(dir string) error {
+	file, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	_, err = file.Readdirnames(1)
+	file.Close()
+	if !errors.Is(err, io.EOF) {
+		return err
+	}
+	return os.Remove(dir)
 }
 
 func (c *Cache) ParseFile(path string) (Result, error) {

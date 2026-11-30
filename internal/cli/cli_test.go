@@ -11,8 +11,6 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-
-	"github.com/Mino829/umlgen/internal/javacache"
 )
 
 func TestMain(m *testing.M) {
@@ -645,26 +643,56 @@ func (u *User) Find() *Target { return u.Target }
 	}
 }
 
+// classThenCacheClean caches a Java file through a class run with root as
+// UMLGEN_CACHE_DIR, then runs cache clean and returns its output.
+func classThenCacheClean(t *testing.T, root string) string {
+	t.Helper()
+	t.Setenv("UMLGEN_CACHE_DIR", root)
+	src := t.TempDir()
+	writeJava(t, src, "User.java", `package sample; class User {}`)
+	var stdout, stderr bytes.Buffer
+	code, err := Run([]string{"class", src, "--output", filepath.Join(t.TempDir(), "class.puml")}, &stdout, &stderr)
+	if err != nil || code != exitOK {
+		t.Fatalf("class code=%d err=%v stderr=%s", code, err, stderr.String())
+	}
+	if entries, err := filepath.Glob(filepath.Join(root, "java", "*.json")); err != nil || len(entries) != 1 {
+		t.Fatalf("cache entries = %v, err = %v", entries, err)
+	}
+	stdout.Reset()
+	code, err = Run([]string{"cache", "clean"}, &stdout, &stderr)
+	if err != nil || code != exitOK {
+		t.Fatalf("cache clean code=%d err=%v stderr=%s", code, err, stderr.String())
+	}
+	return stdout.String()
+}
+
 func TestCacheCleanCommand(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "cache")
-	t.Setenv("UMLGEN_CACHE_DIR", root)
-	if _, err := javacache.Open(Version); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "java", "entry.json"), []byte("{}"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	var stdout, stderr bytes.Buffer
-	code, err := Run([]string{"cache", "clean"}, &stdout, &stderr)
-	if err != nil || code != exitOK {
-		t.Fatalf("code=%d err=%v stderr=%s", code, err, stderr.String())
-	}
-	if !strings.Contains(stdout.String(), "Cleared cache:") {
-		t.Fatalf("stdout = %s", stdout.String())
+	if out := classThenCacheClean(t, root); out != "Cleared cache: "+root+"\n" {
+		t.Fatalf("stdout = %s", out)
 	}
 	if _, err := os.Stat(root); !os.IsNotExist(err) {
 		t.Fatalf("cache still exists: %v", err)
+	}
+}
+
+func TestCacheCleanKeepsUnrelatedFilesInCacheDirectory(t *testing.T) {
+	root := t.TempDir()
+	thesis := filepath.Join(root, "Documents", "thesis.txt")
+	if err := os.MkdirAll(filepath.Dir(thesis), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(thesis, []byte("draft"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out := classThenCacheClean(t, root); out != "Cleared cache: "+root+"\n" {
+		t.Fatalf("stdout = %s", out)
+	}
+	if content, err := os.ReadFile(thesis); err != nil || string(content) != "draft" {
+		t.Fatalf("unrelated file = %q, %v", content, err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "java")); !os.IsNotExist(err) {
+		t.Fatalf("cache entries still exist: %v", err)
 	}
 }
 
