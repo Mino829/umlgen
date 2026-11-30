@@ -4,7 +4,6 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
-	"sort"
 	"strings"
 
 	"github.com/Mino829/umlgen/internal/sequence"
@@ -199,110 +198,6 @@ func (b builder) call(call *ast.CallExpr, kind sequence.Kind) []sequence.Event {
 		}
 	}
 	return append(events, ev)
-}
-func (b builder) functionCandidates(sig *types.Signature) []string {
-	known := map[string]bool{}
-	for _, d := range b.a.declarations {
-		var candidate *types.Signature
-		if d.object != nil {
-			candidate, _ = d.object.Type().(*types.Signature)
-		} else if lit, ok := d.node.(*ast.FuncLit); ok {
-			candidate, _ = d.pkg.info.TypeOf(lit).(*types.Signature)
-		}
-		if candidate != nil && types.Identical(sig, candidate) {
-			known[d.callable.ID] = true
-		}
-	}
-	// Instantiated signatures are compiler-provided; never infer type arguments
-	// from spelling or guess a generic function's specialization.
-	for _, sf := range b.a.files {
-		for ident, instance := range sf.pkg.info.Instances {
-			if !types.Identical(sig, instance.Type) {
-				continue
-			}
-			if fn, ok := sf.pkg.info.Uses[ident].(*types.Func); ok {
-				if d := b.a.functions[fn.Origin()]; d != nil {
-					known[d.callable.ID] = true
-				}
-			}
-		}
-	}
-	for _, sf := range b.a.files {
-		for _, selection := range sf.pkg.info.Selections {
-			if !types.Identical(sig, selection.Type()) {
-				continue
-			}
-			if fn, ok := selection.Obj().(*types.Func); ok {
-				if d := b.a.functions[fn.Origin()]; d != nil {
-					known[d.callable.ID] = true
-				}
-			}
-		}
-	}
-	ids := make([]string, 0, len(known))
-	for id := range known {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	return ids
-}
-func (b builder) interfaceCandidates(selection *types.Selection, method *types.Func) []string {
-	iface, ok := selection.Recv().Underlying().(*types.Interface)
-	if !ok {
-		return nil
-	}
-	known := map[string]bool{}
-	for _, d := range b.a.declarations {
-		if d.object == nil || d.object.Name() != method.Name() {
-			continue
-		}
-		sig, ok := d.object.Type().(*types.Signature)
-		if !ok || sig.Recv() == nil {
-			continue
-		}
-		recv := sig.Recv().Type()
-		if !types.Implements(recv, iface) {
-			if _, pointer := recv.(*types.Pointer); pointer || !types.Implements(types.NewPointer(recv), iface) {
-				continue
-			}
-		}
-		if types.Identical(sig, method.Type()) {
-			known[d.callable.ID] = true
-		}
-	}
-	// Compiler-observed instantiated receivers can implement an interface even
-	// when their generic declaration's unsubstituted signature does not.
-	for _, sf := range b.a.files {
-		for _, value := range sf.pkg.info.Types {
-			recv := value.Type
-			if recv == nil {
-				continue
-			}
-			if !types.Implements(recv, iface) {
-				if _, named := recv.(*types.Named); !named {
-					continue
-				}
-				recv = types.NewPointer(recv)
-				if !types.Implements(recv, iface) {
-					continue
-				}
-			}
-			selected := types.NewMethodSet(recv).Lookup(method.Pkg(), method.Name())
-			if selected != nil {
-				if fn, ok := selected.Obj().(*types.Func); ok {
-					if d := b.a.functions[fn.Origin()]; d != nil {
-						known[d.callable.ID] = true
-					}
-				}
-			}
-		}
-	}
-	ids := make([]string, 0, len(known))
-	for id := range known {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	return ids
 }
 func (b builder) block(list []ast.Stmt) ([]sequence.Event, bool) {
 	var events []sequence.Event

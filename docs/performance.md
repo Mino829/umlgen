@@ -29,6 +29,8 @@ package用fixtureは100／1,000型、10／100ファイル・package・辺を生�
 
 focusでは5 package・4辺を表示し、元の10／100 packageのSCCを保持する。出力の`files/op`、`types/op`、`packages/op`、`edges/op`は入力規模、`visible-*/op`は投影後の規模。既存class benchmarkの単一package fixtureは変更していない。
 
+Goシーケンス用の`BenchmarkGoSequenceAnalyze`は1 packageに5／10／20ファイルを生成する。各ファイルは2メソッドのinterfaceを実装する1型と50関数を持ち、各関数はinterface呼出し2回と関数型引数の呼出し1回を行う。`sequencego.Analyze`のparse・型検査・宣言収集・全callableのイベント／候補構築を計測し、ファイル書出し・走査・投影・PlantUML生成は含まない。`calls/op`は動的呼出し数。
+
 ## 参考値
 
 2026-07-23、Apple M4 Max、Darwin arm64、Go 1.24系で1回計測した値。環境差があるため絶対的な性能保証ではなく、同一環境で変更前後を比較する基準として使用する。
@@ -121,6 +123,18 @@ UMLGEN_CACHE_DIR=/tmp/umlgen-perf-cache /usr/bin/time -l \
 ```
 
 class比較では`package`を`class`へ変更し、`--dependency-source both`を外す。小さい入力では起動とcacheのJSON読取費用も影響し、Goのwarmは今回no-cacheより遅い。warmが常に高速、packageが常にclassより高速とは保証しない。旧Javaの単一ソース測定の「約3.2倍」をGoやCLI全体へ一般化しない。
+
+## Goシーケンス解析の候補探索（2026-11-30）
+
+Apple M4 Max、Darwin arm64。`go test ./internal/benchmarks -run '^$' -bench GoSequenceAnalyze -benchmem`。変更前は1回（`-benchtime=1x`）、変更後は`-count=3`の中央値。変更前はinterface／関数値呼出しのたびにpackageのファイル数だけ同じ`types.Info`全体を走査していた。変更後は解析器ごとに候補索引を1回作り、interfaceメソッド・関数シグネチャごとの結果を再利用する。候補集合と順序は変わらない。
+
+| 規模 | 動的呼出し | 変更前 ns/op | 変更後 ns/op | 変更後 B/op | 変更後 allocs/op |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 5 files | 750 | 1,632,215,333 | 2,956,734 | 4,151,868 | 41,936 |
+| 10 files | 1,500 | 13,716,247,375 | 6,360,742 | 8,625,021 | 84,979 |
+| 20 files | 3,000 | 99,302,819,625 | 13,498,264 | 18,599,898 | 171,499 |
+
+同じ構造の40ファイル（2,080 callable）を実CLIの`umlgen sequence --language go`へ渡すと、変更前は既定の`--analysis-timeout 30s`で失敗し、変更後は約0.04秒で完了した。
 
 ## 外部画像レンダラーの費用
 
