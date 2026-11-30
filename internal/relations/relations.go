@@ -111,13 +111,15 @@ func (i *Index) Resolve(owner model.Type, reference string) (string, bool) {
 		return reference, true
 	}
 
-	// Nested and enclosing types take precedence over imports.
-	for depth := len(owner.Enclosing); depth >= 0; depth-- {
+	// Member types of the owner and its enclosing types (innermost first)
+	// shadow imports and same-package types.
+	scope := append(append([]string{}, owner.Enclosing...), owner.Name)
+	for depth := len(scope); depth > 0; depth-- {
 		parts := []string{}
 		if owner.Package != "" {
 			parts = append(parts, owner.Package)
 		}
-		parts = append(parts, owner.Enclosing[:depth]...)
+		parts = append(parts, scope[:depth]...)
 		parts = append(parts, reference)
 		if candidate := strings.Join(parts, "."); i.has(candidate) {
 			return candidate, true
@@ -160,17 +162,17 @@ func (i *Index) Resolve(owner model.Type, reference string) (string, bool) {
 			}
 		}
 	}
+	// Same-package types shadow wildcard imports.
+	if owner.Package != "" {
+		if candidate := owner.Package + "." + reference; i.has(candidate) {
+			return candidate, true
+		}
+	}
 	for _, imported := range owner.Imports {
 		if imported.Static || !imported.Wildcard {
 			continue
 		}
 		if candidate := imported.Name + "." + reference; i.has(candidate) {
-			return candidate, true
-		}
-	}
-
-	if owner.Package != "" {
-		if candidate := owner.Package + "." + reference; i.has(candidate) {
 			return candidate, true
 		}
 	}
