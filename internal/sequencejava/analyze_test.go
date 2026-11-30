@@ -131,6 +131,51 @@ class Sample implements Face {
 	}
 }
 
+func TestImplicitReceiverIsInnermostClassHavingTheMethod(t *testing.T) {
+	p := analyzeText(t, `package sample;
+class Outer {
+  void hook() {}
+  void entry() {
+    new Runnable() { public void run() { hook(); } }.run();
+    Runnable lambda = () -> hook();
+  }
+  final class Inner { void run() { hook(); } }
+  final class SelfFinal extends Outer { void run() { hook(); } }
+  class Self extends Outer { void run() { hook(); } }
+}
+class Sub extends Outer { void hook() {} }`)
+	assertNoErrors(t, p)
+	only := func(selector string) sequence.Event {
+		t.Helper()
+		got := calls(callable(t, p, selector).Body)
+		if len(got) != 1 || got[0].Label != "sample.Outer.hook()" {
+			t.Fatalf("%s: want one bound hook() call: %+v", selector, got)
+		}
+		return got[0]
+	}
+	overridable := func(name string, e sequence.Event) {
+		t.Helper()
+		if e.Dispatch != "virtual" || e.Target != "" || len(e.Candidates) != 2 || !strings.HasSuffix(e.Candidates[1], "::sample.Sub.hook()") {
+			t.Errorf("%s: outer receiver must keep Sub.hook() as a candidate: %+v", name, e)
+		}
+	}
+	// Outer.this is the receiver when the enclosing class lacks the member.
+	for _, c := range p.Callables {
+		if c.Name == "<lambda>" {
+			overridable("lambda", only(c.Selector))
+		}
+	}
+	overridable("anonymous", only("sample.Outer$1.run()"))
+	overridable("final inner", only("sample.Outer.Inner.run()"))
+	// An inherited member binds to the innermost class itself.
+	if e := only("sample.Outer.SelfFinal.run()"); e.Dispatch != "direct" || !strings.HasSuffix(e.Target, "::sample.Outer.hook()") {
+		t.Errorf("final inner subclass is the receiver: %+v", e)
+	}
+	if e := only("sample.Outer.Self.run()"); e.Dispatch != "virtual" || len(e.Candidates) != 1 || !strings.HasSuffix(e.Candidates[0], "::sample.Outer.hook()") {
+		t.Errorf("inner subclass receiver excludes unrelated overrides: %+v", e)
+	}
+}
+
 func TestScopesAndLiteralBodiesDoNotExecuteOnCreation(t *testing.T) {
 	p := analyzeText(t, `package sample;
 class Other { static void hit() {} }
