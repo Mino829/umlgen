@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Mino829/umlgen/internal/sequence"
 )
@@ -184,6 +185,56 @@ func Run(i I, f func(int)) { i.M(1); f(1); g := Generic[int]; g(1) }
 	}
 	if !found {
 		t.Fatalf("compiler-instantiated generic candidate missing: %#v", events[2])
+	}
+}
+
+// Candidate lookup must not rescan the package per call (or per file): 2,000
+// functions with 6,000 dynamic calls finish far inside the 30s default
+// analysis deadline, with every alternative still reported.
+func TestDynamicAlternativesScaleWithPackageSize(t *testing.T) {
+	files := map[string]string{"store.go": "package app\ntype Store interface { Get(int) int; Put(int) }\n"}
+	for i := range 40 {
+		var source strings.Builder
+		fmt.Fprintf(&source, "package app\ntype T%02d struct{ v int }\nfunc (t *T%02d) Get(k int) int { return t.v + k }\nfunc (t T%02d) Put(int) {}\n", i, i, i)
+		for j := range 50 {
+			fmt.Fprintf(&source, "func F%02d_%02d(s Store, fn func(int) int) { s.Put(fn(s.Get(%d))) }\n", i, j, j)
+		}
+		files[fmt.Sprintf("f%02d.go", i)] = source.String()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	p, err := Analyze(ctx, selected(t, files))
+	if err != nil {
+		t.Fatal(err)
+	}
+	clean(t, p)
+	want := map[string][]string{}
+	for _, c := range p.Callables {
+		want[c.Name] = append(want[c.Name], c.ID)
+	}
+	if len(want["Get"]) != 40 || len(want["Put"]) != 40 {
+		t.Fatalf("implementations = %d Get, %d Put", len(want["Get"]), len(want["Put"]))
+	}
+	dispatched := 0
+	for _, c := range p.Callables {
+		for _, e := range calls(c.Body) {
+			var expected []string
+			switch e.Label {
+			case "s.Get", "fn":
+				expected = want["Get"]
+			case "s.Put":
+				expected = want["Put"]
+			default:
+				t.Fatalf("unexpected call %#v", e)
+			}
+			if !reflect.DeepEqual(e.Candidates, expected) {
+				t.Fatalf("%s %s candidates = %v, want %v", c.Name, e.Label, e.Candidates, expected)
+			}
+			dispatched++
+		}
+	}
+	if dispatched != 40*50*3 {
+		t.Fatalf("dynamic calls = %d", dispatched)
 	}
 }
 

@@ -54,6 +54,7 @@ type analyzer struct {
 	declarations []*declaration
 	functions    map[*types.Func]*declaration
 	literals     map[*ast.FuncLit]*declaration
+	candidates   candidateIndex
 }
 
 // Analyze performs fresh, in-process semantic analysis of the selected snapshots.
