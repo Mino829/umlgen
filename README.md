@@ -1,3 +1,5 @@
+[English](README.en.md) | 日本語
+
 # umlgen
 
 **Java／Goのソースコードから各種UML図、Compose／Kubernetesの宣言から配置図を生成するCLIツール**

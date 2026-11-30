@@ -60,6 +60,9 @@ jobs:
           govulncheck ./...
       - name: Build
         run: go build ./cmd/umlgen
+      - name: Check README sync with CLI help
+        if: runner.os == 'Linux'
+        run: python3 scripts/check-readme-sync.py --binary ./umlgen
       - name: Smoke static sequence CLI
         shell: bash
         run: |
