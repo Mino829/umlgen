@@ -709,3 +709,18 @@ func TestPackageCLIRepresentativeFixtures(t *testing.T) {
 		})
 	}
 }
+
+func TestPackageCLIFocusDoesNotTraverseHiddenExternals(t *testing.T) {
+	root := t.TempDir()
+	packageCLIWrite(t, filepath.Join(root, "go.mod"), "module example.test/m\n\ngo 1.25\n")
+	packageCLIWrite(t, filepath.Join(root, "a", "a.go"), "package a\n\nimport \"fmt\"\n\nvar _ = fmt.Sprint\n")
+	packageCLIWrite(t, filepath.Join(root, "b", "b.go"), "package b\n\nimport \"fmt\"\n\nvar _ = fmt.Sprint\n")
+	output := filepath.Join(root, "packages.puml")
+	args := []string{"package", "--language", "go", "--dependency-source", "imports", "--focus", "example.test/m/a", "--depth", "2", "--no-cache", "--quiet", "-o", output, root}
+	packageCLISuccess(t, args...)
+	packageCLIRequireNodes(t, packageCLIRead(t, output), "example.test/m/a")
+	packageCLISuccess(t, append(args, "--external", "show")...)
+	diagram := packageCLIRead(t, output)
+	packageCLIRequireNodes(t, diagram, "example.test/m/a", "fmt", "example.test/m/b")
+	packageCLIRequireEdge(t, diagram, "example.test/m/b", "fmt", 0, 1)
+}

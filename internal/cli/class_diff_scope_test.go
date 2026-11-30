@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"fmt"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -268,5 +269,57 @@ func TestClassDiffReconcilesMovedDeclarations(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestClassDiffFocusKeepsDeclarationsSharingQualifiedName(t *testing.T) {
+	root := packageDiffRepo(t, "java")
+	for name, content := range map[string]string{
+		"m1/com/x/Foo.java":       "package com.x;\nimport com.y.Alpha;\npublic class Foo { Alpha a; }\n",
+		"m1/com/y/Alpha.java":     "package com.y;\npublic class Alpha {}\n",
+		"m1/com/y/Beta.java":      "package com.y;\npublic class Beta {}\n",
+		"m1/com/y/Unrelated.java": "package com.y;\npublic class Unrelated {}\n",
+	} {
+		packageCLIWrite(t, filepath.Join(root, name), content)
+	}
+	base := packageDiffCommit(t, root, "before copy")
+	packageCLIWrite(t, filepath.Join(root, "m2/com/x/Foo.java"), "package com.x;\nimport com.y.Beta;\npublic class Foo { Beta b; }\n")
+	head := packageDiffCommit(t, root, "add second Foo")
+
+	requireBothFoo := func(t *testing.T, args ...string) {
+		t.Helper()
+		output := filepath.Join(t.TempDir(), "out.puml")
+		packageCLISuccess(t, append(args, "--no-cache", "--quiet", "-o", output)...)
+		diagram := packageCLIRead(t, output)
+		for _, want := range []string{
+			`class "Foo" as T_com_x_Foo {`, `class "Foo" as T_com_x_Foo_2 `,
+			`T_com_x_Foo --> "1" T_com_y_Alpha`, `T_com_x_Foo_2 --> "1" T_com_y_Beta`,
+		} {
+			if !strings.Contains(diagram, want) {
+				t.Fatalf("%q: want both com.x.Foo declarations with their own edges, missing %q:\n%s", args, want, diagram)
+			}
+		}
+		if strings.Contains(diagram, "Unrelated") {
+			t.Fatalf("%q: focus leaked an unrelated type:\n%s", args, diagram)
+		}
+	}
+	requireBothFoo(t, "diff", base+".."+head)
+	requireBothFoo(t, "class", "--focus", "com.x.Foo", ".")
+	requireBothFoo(t, "class", "--focus", "Foo", ".")
+
+	if _, err := exec.LookPath("plantuml"); err != nil {
+		t.Skip("real PlantUML command is not installed")
+	}
+	svg := filepath.Join(t.TempDir(), "out.svg")
+	packageCLISuccess(t, "diff", base+".."+head, "--format", "svg", "--renderer", "local", "--no-cache", "--quiet", "-o", svg)
+	labels := readSVGLabels(t, svg)
+	boxes := 0
+	for _, label := range labels {
+		if label == "Foo" {
+			boxes++
+		}
+	}
+	if boxes != 2 {
+		t.Fatalf("PlantUML drew %d Foo boxes, want 2; labels: %q", boxes, labels)
 	}
 }

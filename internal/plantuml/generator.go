@@ -112,11 +112,13 @@ func Placeholder(title string, opts Options) string {
 	return b.String()
 }
 
-// Generate renders an analyzed class projection without resolving declarations.
+// Generate renders an analyzed class projection. Declarations sharing a
+// qualified name (e.g. an unchanged and an added copy in a diff) get distinct
+// aliases so PlantUML does not merge them into one box.
 func Generate(analysis relations.Analysis, opts Options) string {
 	types := append([]model.Type(nil), analysis.Project.Types...)
-	sort.Slice(types, func(i, j int) bool { return types[i].QualifiedName() < types[j].QualifiedName() })
-	aliases := aliasesFor(types)
+	slices.SortFunc(types, compareDeclarations)
+	aliases, nameAliases := aliasesFor(types)
 
 	var b strings.Builder
 	writePreamble(&b, opts.Title, opts)
@@ -126,7 +128,7 @@ func Generate(analysis relations.Analysis, opts Options) string {
 	switch opts.PackageGrouping {
 	case "none":
 		for _, t := range types {
-			writeType(&b, t, aliases[t.QualifiedName()], "", opts)
+			writeType(&b, t, aliases[declarationKey(t)], "", opts)
 		}
 	case "hierarchical":
 		writeHierarchy(&b, types, aliases, opts)
@@ -154,14 +156,14 @@ func Generate(analysis relations.Analysis, opts Options) string {
 			if t.Package != "" {
 				indent = "  "
 			}
-			writeType(&b, t, aliases[t.QualifiedName()], indent, opts)
+			writeType(&b, t, aliases[declarationKey(t)], indent, opts)
 		}
 		if lastPackage != "\x00" && lastPackage != "" {
 			b.WriteString("}\n")
 		}
 	}
 	if opts.ShowRelations {
-		rels := relationLines(analysis.Relations, aliases, opts)
+		rels := relationLines(analysis.Relations, nameAliases, relationOwners(types, aliases), opts)
 		if len(rels) > 0 {
 			b.WriteByte('\n')
 			for _, rel := range rels {
@@ -252,7 +254,7 @@ func writeHierarchy(b *strings.Builder, types []model.Type, aliases map[string]s
 	var writeNode func(*packageNode, string)
 	writeNode = func(node *packageNode, indent string) {
 		for _, i := range node.types {
-			writeType(b, types[i], aliases[types[i].QualifiedName()], indent, opts)
+			writeType(b, types[i], aliases[declarationKey(types[i])], indent, opts)
 		}
 		names := make([]string, 0, len(node.children))
 		for name := range node.children {
@@ -325,21 +327,42 @@ func memberModifier(static, abstract bool) string {
 	return strings.Join(modifiers, " ") + " "
 }
 
-func aliasesFor(types []model.Type) map[string]string {
-	aliases := map[string]string{}
-	reserved := map[string]bool{}
-	var names []string
-	for _, t := range types {
-		name := t.QualifiedName()
-		names = append(names, name)
-		reserved[safeAlias(name)] = true
+// compareDeclarations orders types by qualified name, then by location so
+// declarations sharing a name are ordered deterministically.
+func compareDeclarations(a, b model.Type) int {
+	if order := strings.Compare(a.QualifiedName(), b.QualifiedName()); order != 0 {
+		return order
 	}
-	sort.Strings(names)
+	if order := strings.Compare(a.Source, b.Source); order != 0 {
+		return order
+	}
+	return a.Line - b.Line
+}
+
+func declarationKey(t model.Type) string {
+	return t.QualifiedName() + "\x00" + t.Source + "\x00" + strconv.Itoa(t.Line)
+}
+
+// aliasesFor assigns one alias per declaration, keyed by declarationKey, and
+// lists each qualified name's aliases in declaration order. The first
+// declaration of a name keeps its base alias; later copies take the collision
+// suffix scheme.
+func aliasesFor(types []model.Type) (map[string]string, map[string][]string) {
+	sorted := slices.Clone(types)
+	slices.SortFunc(sorted, compareDeclarations)
+	reserved := map[string]bool{}
+	for _, t := range sorted {
+		reserved[safeAlias(t.QualifiedName())] = true
+	}
+	aliases := make(map[string]string, len(sorted))
+	names := make(map[string][]string, len(sorted))
 	used := map[string]bool{}
-	for _, name := range names {
-		if _, exists := aliases[name]; exists {
+	for _, t := range sorted {
+		key := declarationKey(t)
+		if _, exists := aliases[key]; exists {
 			continue
 		}
+		name := t.QualifiedName()
 		base := safeAlias(name)
 		alias := base
 		if used[alias] {
@@ -350,37 +373,87 @@ func aliasesFor(types []model.Type) map[string]string {
 				}
 			}
 		}
-		aliases[name] = alias
+		aliases[key] = alias
+		names[name] = append(names[name], alias)
 		used[alias] = true
 	}
-	return aliases
+	return aliases, names
 }
 
-func relationLines(graph []relations.Relation, aliases map[string]string, opts Options) []string {
+type relationIdentity struct {
+	from, to     string
+	kind         relations.Kind
+	label, multi string
+}
+
+func identityOf(r relations.Relation) relationIdentity {
+	return relationIdentity{r.From, r.To, r.Kind, r.Label, r.Multiplicity}
+}
+
+// relationOwners attributes relations leaving a qualified name shared by
+// several declarations to the copies that produce them. Relations name types
+// only by qualified name, so each copy is re-analyzed with its namesakes
+// removed. types must be sorted by compareDeclarations. Relations no copy
+// reproduces fall back to every copy.
+func relationOwners(types []model.Type, aliases map[string]string) map[relationIdentity][]string {
+	var owners map[relationIdentity][]string
+	for start := 0; start < len(types); {
+		name := types[start].QualifiedName()
+		end := start + 1
+		for end < len(types) && types[end].QualifiedName() == name {
+			end++
+		}
+		if end-start > 1 {
+			for i := start; i < end; i++ {
+				subset := slices.Concat(types[:start], types[i:i+1], types[end:])
+				for _, relation := range relations.Analyze(relations.Input{Types: subset}, false).Relations {
+					if relation.From != name {
+						continue
+					}
+					if owners == nil {
+						owners = make(map[relationIdentity][]string)
+					}
+					id := identityOf(relation)
+					owners[id] = append(owners[id], aliases[declarationKey(types[i])])
+				}
+			}
+		}
+		start = end
+	}
+	return owners
+}
+
+func relationLines(graph []relations.Relation, aliases map[string][]string, owners map[relationIdentity][]string, opts Options) []string {
 	var result []string
 	for _, relation := range graph {
 		if !opts.IncludesRelation(relation.Kind) {
 			continue
 		}
-		from, to := aliases[relation.From], aliases[relation.To]
-		if from == "" || to == "" {
-			continue
+		froms := aliases[relation.From]
+		if owned, ok := owners[identityOf(relation)]; ok {
+			froms = owned
 		}
-		line := ""
-		switch relation.Kind {
-		case relations.Inheritance:
-			line = fmt.Sprintf("  %s <|-- %s", to, from)
-		case relations.Implementation:
-			line = fmt.Sprintf("  %s <|.. %s", to, from)
-		case relations.Field:
-			line = fmt.Sprintf("  %s --> %q %s", from, relation.Multiplicity, to)
-		case relations.Parameter, relations.Return:
-			line = fmt.Sprintf("  %s ..> %q %s", from, relation.Multiplicity, to)
+		for _, from := range froms {
+			// A reference to a shared qualified name cannot tell the copies
+			// apart, so it reaches every declaration of that name.
+			for _, to := range aliases[relation.To] {
+				line := ""
+				switch relation.Kind {
+				case relations.Inheritance:
+					line = fmt.Sprintf("  %s <|-- %s", to, from)
+				case relations.Implementation:
+					line = fmt.Sprintf("  %s <|.. %s", to, from)
+				case relations.Field:
+					line = fmt.Sprintf("  %s --> %q %s", from, relation.Multiplicity, to)
+				case relations.Parameter, relations.Return:
+					line = fmt.Sprintf("  %s ..> %q %s", from, relation.Multiplicity, to)
+				}
+				if opts.ShowRelationLabels && relation.Label != "" {
+					line += " : " + relationLabel(relation)
+				}
+				result = append(result, line)
+			}
 		}
-		if opts.ShowRelationLabels && relation.Label != "" {
-			line += " : " + relationLabel(relation)
-		}
-		result = append(result, line)
 	}
 	sort.Strings(result)
 	// Without labels, several members yield the same arrow; emit it once.
