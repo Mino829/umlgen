@@ -41,6 +41,52 @@ func TestApplyReportsAmbiguousSimpleName(t *testing.T) {
 	}
 }
 
+func TestApplyKeepsEveryDeclarationSharingQualifiedName(t *testing.T) {
+	// A class diff can hold two declarations of one qualified name, e.g. an
+	// unchanged m1/com/x/Foo.java and an added m2/com/x/Foo.java.
+	types := []model.Type{
+		{Package: "com.x", Name: "Foo", Source: "m1/com/x/Foo.java", Fields: []model.Field{{Type: "Alpha"}}},
+		{Package: "com.x", Name: "Alpha"},
+		{Package: "com.x", Name: "Beta"},
+		{Package: "com.x", Name: "Foo", Source: "m2/com/x/Foo.java", Change: model.Added, Fields: []model.Field{{Type: "Beta"}}},
+		{Package: "com.x", Name: "Unrelated"},
+	}
+	analysis := relations.Analyze(relations.Input{Types: types}, false)
+	for _, seeds := range [][]string{{"com.x.Foo"}, {"Foo"}, {"com.x.Foo", "com.x.Foo"}} {
+		got, err := ApplyMany(analysis, seeds, 1, Both)
+		if err != nil {
+			t.Fatalf("%v: %v", seeds, err)
+		}
+		if names(got.Project.Types) != "Foo,Alpha,Beta,Foo" {
+			t.Fatalf("%v: types = %s", seeds, names(got.Project.Types))
+		}
+		if len(got.Relations) != 2 {
+			t.Fatalf("%v: relations = %+v", seeds, got.Relations)
+		}
+	}
+	// Reaching the shared name from a neighbor keeps both declarations too.
+	got, err := Apply(analysis, "Beta", 1, Both)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if names(got.Project.Types) != "Foo,Beta,Foo" {
+		t.Fatalf("from neighbor = %s", names(got.Project.Types))
+	}
+}
+
+func TestApplyAmbiguityListsEachQualifiedNameOnce(t *testing.T) {
+	types := []model.Type{
+		{Package: "com.x", Name: "Foo", Source: "m1/com/x/Foo.java"},
+		{Package: "com.x", Name: "Foo", Source: "m2/com/x/Foo.java"},
+		{Package: "com.y", Name: "Foo"},
+	}
+	_, err := Apply(relations.Analyze(relations.Input{Types: types}, false), "Foo", 1, Both)
+	want := `focus type "Foo" is ambiguous; use one of: com.x.Foo, com.y.Foo`
+	if err == nil || err.Error() != want {
+		t.Fatalf("err = %v, want %s", err, want)
+	}
+}
+
 func TestApplyDirection(t *testing.T) {
 	types := []model.Type{
 		{Package: "sample", Name: "Controller", Fields: []model.Field{{Type: "Service"}}},

@@ -2,6 +2,7 @@ package focus
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -47,21 +48,21 @@ func ApplyMany(analysis relations.Analysis, names []string, maxDepth int, direct
 		return relations.Analysis{}, err
 	}
 
-	qualified := make(map[string]int, len(types))
+	qualified := make(map[string][]int, len(types))
 	simple := make(map[string][]int, len(types))
 	display := make(map[string][]int, len(types))
 	for i, t := range types {
-		qualified[t.QualifiedName()] = i
+		qualified[t.QualifiedName()] = append(qualified[t.QualifiedName()], i)
 		simple[t.Name] = append(simple[t.Name], i)
 		display[t.DisplayName()] = append(display[t.DisplayName()], i)
 	}
 	var starts []int
 	for _, name := range names {
-		start, err := resolveFocus(name, qualified, simple, display, types)
+		matches, err := resolveFocus(name, qualified, simple, display, types)
 		if err != nil {
 			return relations.Analysis{}, err
 		}
-		starts = append(starts, start)
+		starts = append(starts, matches...)
 	}
 
 	adjacent := make([]map[int]bool, len(types))
@@ -69,16 +70,17 @@ func ApplyMany(analysis relations.Analysis, names []string, maxDepth int, direct
 		adjacent[i] = map[int]bool{}
 	}
 	for _, relation := range analysis.Relations {
-		from, fromOK := qualified[relation.From]
-		to, toOK := qualified[relation.To]
-		if !fromOK || !toOK {
-			continue
-		}
-		if direction == Outgoing || direction == Both {
-			adjacent[from][to] = true
-		}
-		if direction == Incoming || direction == Both {
-			adjacent[to][from] = true
+		// Relations name types by qualified name, so every declaration sharing
+		// that name (e.g. a deleted and an added copy in a diff) is an endpoint.
+		for _, from := range qualified[relation.From] {
+			for _, to := range qualified[relation.To] {
+				if direction == Outgoing || direction == Both {
+					adjacent[from][to] = true
+				}
+				if direction == Incoming || direction == Both {
+					adjacent[to][from] = true
+				}
+			}
 		}
 	}
 
@@ -122,28 +124,28 @@ func ApplyMany(analysis relations.Analysis, names []string, maxDepth int, direct
 
 func resolveFocus(
 	name string,
-	qualified map[string]int,
-	simple, display map[string][]int,
+	qualified, simple, display map[string][]int,
 	types []model.Type,
-) (int, error) {
-	if i, ok := qualified[name]; ok {
-		return i, nil
+) ([]int, error) {
+	if matches, ok := qualified[name]; ok {
+		return matches, nil
 	}
 	matches := display[name]
 	if len(matches) == 0 {
 		matches = simple[name]
 	}
-	switch len(matches) {
-	case 0:
-		return -1, fmt.Errorf("focus type not found: %s", name)
-	case 1:
-		return matches[0], nil
-	default:
-		var names []string
-		for _, i := range matches {
-			names = append(names, types[i].QualifiedName())
-		}
-		sort.Strings(names)
-		return -1, fmt.Errorf("focus type %q is ambiguous; use one of: %s", name, strings.Join(names, ", "))
+	if len(matches) == 0 {
+		return nil, fmt.Errorf("focus type not found: %s", name)
 	}
+	var names []string
+	for _, i := range matches {
+		names = append(names, types[i].QualifiedName())
+	}
+	sort.Strings(names)
+	names = slices.Compact(names)
+	if len(names) == 1 {
+		// Declarations sharing one qualified name are the same logical type.
+		return matches, nil
+	}
+	return nil, fmt.Errorf("focus type %q is ambiguous; use one of: %s", name, strings.Join(names, ", "))
 }

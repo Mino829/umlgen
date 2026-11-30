@@ -134,7 +134,11 @@ func TestGenerateUsesDistinctAliasesForCollidingNames(t *testing.T) {
 			Fields: []model.Field{{Name: "widget", Type: "a_b.c.Widget", Visibility: model.Private}},
 		},
 	}
-	aliases := aliasesFor(types)
+	_, names := aliasesFor(types)
+	aliases := map[string]string{}
+	for name, list := range names {
+		aliases[name] = list[0]
+	}
 	seen := map[string]bool{}
 	for _, typ := range types {
 		alias := aliases[typ.QualifiedName()]
@@ -164,6 +168,51 @@ func TestGenerateUsesDistinctAliasesForCollidingNames(t *testing.T) {
 				t.Errorf("missing relation %q:\n%s", want, got)
 			}
 		})
+	}
+}
+
+func TestGenerateGivesSameNameDeclarationsOwnAliasesAndEdges(t *testing.T) {
+	types := []model.Type{
+		{Package: "com.x", Name: "Foo", Kind: model.Class, Source: "m2/com/x/Foo.java", Change: model.Added,
+			Fields: []model.Field{{Name: "b", Type: "Beta"}}},
+		{Package: "com.x", Name: "Alpha", Kind: model.Class},
+		{Package: "com.x", Name: "Beta", Kind: model.Class},
+		{Package: "com.x", Name: "Foo", Kind: model.Class, Source: "m1/com/x/Foo.java",
+			Fields: []model.Field{{Name: "a", Type: "Alpha"}}},
+		{Package: "com.x", Name: "User", Kind: model.Class, Fields: []model.Field{{Name: "foo", Type: "Foo"}}},
+	}
+	analysis := relations.Analyze(relations.Input{Types: types}, false)
+	for _, grouping := range []string{"flat", "hierarchical", "none"} {
+		got := Generate(analysis, Options{PackageGrouping: grouping, ShowFields: true, ShowPackage: true, ShowRelations: true, FieldDependency: true})
+		for _, want := range []string{
+			// Source order picks the base alias deterministically.
+			"class \"Foo\" as T_com_x_Foo {\n" + indentFor(grouping) + "  ~a: Alpha\n",
+			"class \"Foo\" as T_com_x_Foo_2 #palegreen {\n" + indentFor(grouping) + "  ~b: Beta\n",
+			"  T_com_x_Foo --> \"1\" T_com_x_Alpha\n",
+			"  T_com_x_Foo_2 --> \"1\" T_com_x_Beta\n",
+			"  T_com_x_User --> \"1\" T_com_x_Foo\n",
+			"  T_com_x_User --> \"1\" T_com_x_Foo_2\n",
+		} {
+			if !strings.Contains(got, want) {
+				t.Errorf("%s: missing %q:\n%s", grouping, want, got)
+			}
+		}
+		for _, unwanted := range []string{"T_com_x_Foo --> \"1\" T_com_x_Beta", "T_com_x_Foo_2 --> \"1\" T_com_x_Alpha"} {
+			if strings.Contains(got, unwanted) {
+				t.Errorf("%s: edge attributed to the wrong copy %q:\n%s", grouping, unwanted, got)
+			}
+		}
+	}
+}
+
+func indentFor(grouping string) string {
+	switch grouping {
+	case "flat":
+		return "  "
+	case "hierarchical":
+		return "    "
+	default:
+		return ""
 	}
 }
 

@@ -224,19 +224,38 @@ class A { B field; missing.Field absent; void use(missing.Parameter value) {} }`
 	}
 }
 
-func TestAnalyzeFocusTraversesSelectedGraphBeforeHidingExternalPackages(t *testing.T) {
-	graph := focusGraph("seed", "outside", "reachable")
+func TestAnalyzeFocusDoesNotTraverseHiddenExternalPackages(t *testing.T) {
+	// b only shares the external fmt with seed; hiding fmt must not leave b
+	// drawn without an edge to seed.
+	graph := focusGraph("seed", "fmt", "b")
 	graph.Packages[1].Kind = ExternalPackage
 	graph.Dependencies = []Dependency{
+		focusImportEdge("seed", "fmt"),
+		focusImportEdge("b", "fmt"),
+	}
+	graph.Source = Imports
+	seed := focusID("seed")
+	view := analyzeFocus(t, graph, ViewOptions{Focus: &seed, Depth: 2})
+	expectFocusPackages(t, view, seed)
+	if len(view.Graph.Dependencies) != 0 || view.Scope.PackageCount != 3 || view.Scope.DependencyCount != 2 {
+		t.Fatalf("hidden external changed focus reachability: %+v", view)
+	}
+	shown := analyzeFocus(t, graph, ViewOptions{Focus: &seed, Depth: 2, ShowExternal: true})
+	expectFocusPackages(t, shown, seed, focusID("fmt"), focusID("b"))
+	if len(shown.Graph.Dependencies) != 2 {
+		t.Fatalf("shown external dependencies = %+v", shown.Graph.Dependencies)
+	}
+
+	// Internal packages reached only through a hidden external stay hidden.
+	chain := focusGraph("seed", "outside", "reachable")
+	chain.Packages[1].Kind = ExternalPackage
+	chain.Dependencies = []Dependency{
 		focusTypeEdge("seed", "outside", relations.Field),
 		focusTypeEdge("outside", "reachable", relations.Field),
 	}
-	seed := focusID("seed")
-	view := analyzeFocus(t, graph, ViewOptions{Focus: &seed, Depth: 2, Direction: DirectionOut})
-	expectFocusPackages(t, view, seed, focusID("reachable"))
-	if len(view.Graph.Dependencies) != 0 || view.Scope.PackageCount != 3 || view.Scope.DependencyCount != 2 {
-		t.Fatalf("hidden intermediate changed selected-graph reachability: %+v", view)
-	}
+	expectFocusPackages(t, analyzeFocus(t, chain, ViewOptions{Focus: &seed, Depth: 2, Direction: DirectionOut}), seed)
+	expectFocusPackages(t, analyzeFocus(t, chain, ViewOptions{Focus: &seed, Depth: 2, Direction: DirectionOut, ShowExternal: true}),
+		seed, focusID("outside"), focusID("reachable"))
 }
 
 func TestAnalyzeVisibilityDoesNotReclassifySelectedCycles(t *testing.T) {

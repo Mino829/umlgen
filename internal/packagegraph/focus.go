@@ -59,7 +59,11 @@ func Analyze(graph Graph, opts ViewOptions) (View, error) {
 		view.Scope.Focus = &focus
 	}
 
-	visible := focusPackages(selected, opts.Focus, opts.Depth, opts.Direction)
+	var hidden map[PackageID]PackageKind
+	if !opts.ShowExternal {
+		hidden = packages
+	}
+	visible := focusPackages(selected, opts.Focus, opts.Depth, opts.Direction, hidden)
 	if opts.Cycles == CyclesOnly {
 		members := make(map[PackageID]struct{})
 		for _, cycle := range view.Cycles {
@@ -258,7 +262,10 @@ func compareViewImport(a, b ImportEvidence) int {
 	return cmp.Compare(a.Import.Alias, b.Import.Alias)
 }
 
-func focusPackages(graph Graph, focus *PackageID, depth int, direction Direction) map[PackageID]struct{} {
+// focusPackages walks depth hops from focus. Dependencies touching a package
+// that hidden marks external are not traversed, so hidden externals never
+// connect otherwise unrelated packages.
+func focusPackages(graph Graph, focus *PackageID, depth int, direction Direction, hidden map[PackageID]PackageKind) map[PackageID]struct{} {
 	visible := make(map[PackageID]struct{}, len(graph.Packages))
 	if focus == nil {
 		for _, pkg := range graph.Packages {
@@ -272,6 +279,9 @@ func focusPackages(graph Graph, focus *PackageID, depth int, direction Direction
 	}
 	adjacent := make(map[PackageID][]PackageID, len(graph.Packages))
 	for _, dep := range graph.Dependencies {
+		if hidden[dep.From] == ExternalPackage || hidden[dep.To] == ExternalPackage {
+			continue
+		}
 		if direction != DirectionIn {
 			adjacent[dep.From] = append(adjacent[dep.From], dep.To)
 		}
