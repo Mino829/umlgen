@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -303,13 +304,14 @@ func TestWatchAutoDetectionReevaluatesProjectMarkers(t *testing.T) {
 }
 
 func TestWatchRefusesInputOutputCollisions(t *testing.T) {
-	for _, collision := range []string{"source", "config", "module", "hardlink"} {
+	for _, collision := range []string{"source", "config", "module", "hardlink", "config-case", "absent-config-case", "source-symlink"} {
 		t.Run(collision, func(t *testing.T) {
 			root := watchTestRoot(t)
 			t.Chdir(root)
 			packageCLIWrite(t, "src/A.java", "class A {}")
 			packageCLIWrite(t, "settings.yaml", "source: [src]\n")
 			output := "src/A.java"
+			args := []string{"--config", "settings.yaml"}
 			switch collision {
 			case "config":
 				output = "settings.yaml"
@@ -320,10 +322,26 @@ func TestWatchRefusesInputOutputCollisions(t *testing.T) {
 				if err := os.Link("src/A.java", output); err != nil {
 					t.Fatal(err)
 				}
+			case "config-case":
+				output = "SETTINGS.YAML"
+			case "absent-config-case":
+				// The optional default configuration is absent: no inode to compare.
+				output, args = strings.ToUpper(config.DefaultFile), []string{"src"}
+			case "source-symlink":
+				// A link's physical name differs from its spelling.
+				output = "result.puml"
+				packageCLIWrite(t, output, "@startuml\n@enduml\n")
+				if err := os.Symlink(filepath.Join(root, output), "src/B.java"); err != nil {
+					t.Skipf("symlink unavailable: %v", err)
+				}
 			}
-			req := watchTestRequest(t, "--config", "settings.yaml", "--language", "java", "-o", output)
-			if _, err := resolveWatchPlan(req); err == nil {
+			req := watchTestRequest(t, append(args, "--language", "java", "-o", output)...)
+			_, err := resolveWatchPlan(req)
+			if err == nil {
 				t.Fatalf("accepted %s output collision", collision)
+			}
+			if strings.Contains(collision, "-") && !strings.Contains(err.Error(), "collides") {
+				t.Fatalf("%s output was rejected for another reason: %v", collision, err)
 			}
 			if got := packageCLIRead(t, "src/A.java"); got != "class A {}" {
 				t.Fatal("planner modified the source input")
@@ -406,6 +424,28 @@ func TestWatchRejectsInvalidOptionsAndHelpAvoidsFilesystem(t *testing.T) {
 		if _, err := resolveWatchPlan(req); err == nil {
 			t.Errorf("accepted invalid planned options %q", args)
 		}
+	}
+}
+
+func TestWatchRejectsUnsupportedDiagramKindsEvenWhenDirectoryExists(t *testing.T) {
+	root := watchTestRoot(t)
+	t.Chdir(root)
+	// A misparsed request would start watching; cancellation makes it return exit 0.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for _, diagram := range []string{"sequence", "activity", "state", "component", "deployment"} {
+		t.Run(diagram, func(t *testing.T) {
+			// A same-named source directory must not turn the diagram kind into a class target.
+			packageCLIWrite(t, filepath.Join(diagram, "A.java"), "class A {}")
+			code, err := runWatch([]string{diagram, "--language", "java", "-o", diagram + ".puml"}, commonOptions{ctx: ctx}, io.Discard, io.Discard)
+			if code != exitArgs || err == nil || !strings.Contains(err.Error(), "only class and package") || !strings.Contains(err.Error(), "./"+diagram) {
+				t.Fatalf("watch %s: code=%d err=%v; want argument error naming supported diagrams", diagram, code, err)
+			}
+			req, help, err := parseWatchRequest([]string{"./" + diagram}, commonOptions{})
+			if err != nil || help || req.diagram != "class" {
+				t.Fatalf("explicit ./%s directory target: diagram=%q help=%v err=%v", diagram, req.diagram, help, err)
+			}
+		})
 	}
 }
 

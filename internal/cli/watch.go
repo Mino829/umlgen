@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"syscall"
 
 	"github.com/Mino829/umlgen/internal/watch"
 )
@@ -24,7 +25,9 @@ func runWatch(args []string, inherited commonOptions, stdout, stderr io.Writer) 
 	if parent == nil {
 		parent = context.Background()
 	}
-	ctx, stop := signal.NotifyContext(parent, os.Interrupt)
+	// SIGTERM (Windows console close/logoff/shutdown) stops like Ctrl+C, so
+	// staging is discarded and renderer children are cancelled.
+	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	initial, err := resolveWatchPlan(request)
 	if err != nil {
@@ -114,7 +117,7 @@ Complete generations are staged before publication. Parse/config/render failures
 keep BOTH the previous successful PlantUML and image; fixes resume on input changes.
 Empty source scope produces an explicit empty diagram. Generated files and staging
 directories do not retrigger generation. Generations never overlap or run hooks.
-Ctrl+C cancels rendering, discards unfinished staging and exits successfully.
+Ctrl+C or SIGTERM cancels rendering, discards unfinished staging and exits successfully.
 Other diagram kinds, Git diff, GUI/browser refresh and arbitrary commands are not
 watch targets. Polling reads selected input contents; no target source is executed.
 `)
