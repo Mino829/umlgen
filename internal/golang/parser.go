@@ -19,7 +19,7 @@ import (
 	"github.com/Mino829/umlgen/internal/relations"
 )
 
-const SchemaVersion = "go-ast-v6"
+const SchemaVersion = "go-ast-v7"
 
 func ParseFile(path string) (*model.SourceUnit, error) {
 	source, err := os.ReadFile(path)
@@ -117,6 +117,7 @@ func parseType(spec *ast.TypeSpec, fset *token.FileSet, pkg, path string, import
 		Line: fset.PositionFor(spec.Pos(), false).Line,
 	}
 	t.TypeParameterNames = typeParameterNames(spec.TypeParams)
+	t.TypeParameters = typeParametersText(fset, spec.TypeParams)
 	if spec.Assign.IsValid() {
 		t.Kind = model.Alias
 		return t
@@ -278,6 +279,40 @@ func typeParameterNames(fields *ast.FieldList) []string {
 	return names
 }
 
+// typeParametersText renders a type parameter list in the angle-bracket form
+// the Java parser uses, e.g. [K comparable, V int | string] -> <K comparable, V int | string>.
+func typeParametersText(fset *token.FileSet, fields *ast.FieldList) string {
+	if fields == nil || len(fields.List) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(fields.List))
+	for _, field := range fields.List {
+		names := make([]string, len(field.Names))
+		for i, name := range field.Names {
+			names[i] = name.Name
+		}
+		// Collapse multi-line constraints (inline interfaces) onto one line so
+		// the PlantUML class name stays single-line.
+		parts = append(parts, strings.Join(names, ", ")+" "+singleLine(expressionText(fset, field.Type)))
+	}
+	return "<" + strings.Join(parts, ", ") + ">"
+}
+
+// singleLine joins gofmt output lines with "; " the way Go would accept it on
+// one line, e.g. "interface {\n\t~int\n\tString() string\n}" ->
+// "interface { ~int; String() string }".
+func singleLine(text string) string {
+	var lines []string
+	for _, line := range strings.Split(text, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			lines = append(lines, line)
+		}
+	}
+	joined := strings.Join(lines, "; ")
+	joined = strings.ReplaceAll(joined, "{; ", "{ ")
+	return strings.ReplaceAll(joined, "; }", " }")
+}
+
 func receiverParameters(expression ast.Expr) []string {
 	switch value := expression.(type) {
 	case *ast.StarExpr:
@@ -432,6 +467,7 @@ func mergeType(target *model.Type, source model.Type) {
 	}
 	if !source.ReceiverOnly {
 		target.TypeParameterNames = source.TypeParameterNames
+		target.TypeParameters = source.TypeParameters
 	}
 	if target.Kind == model.Struct && source.Kind != model.Struct {
 		target.Kind = source.Kind

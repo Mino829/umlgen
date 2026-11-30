@@ -973,6 +973,7 @@ Goの宣言構文は標準ライブラリの`go/parser`から取得します。`
 - `_test.go`と`vendor`はデフォルトの解析対象から除外する
 - receiver methodが型宣言とは別ファイルにあっても統合する
 - `type X = ...`はaliasの構文情報として保持するが、独立したclassや偽の`value`フィールドとして図へ出さない。`type X string`などの名前付き定義型は従来の表現を維持する
+- 型パラメーターはJavaと同じく山括弧で型名に付けて表示する（`type Pair[K comparable, V int | string]`は`Pair<K comparable, V int | string>`）
 - 型宣言とreceiverで宣言した型パラメーターを区別し、`Box[T]`のメソッドが`Box[U]`をreceiverに使っても、`U`を同名の実型へ結び付けない
 - aliasの展開・alias経由のメソッド転送は行わないため、aliasを使った参照が未解決になる場合がある。宣言未取得のreceiverだけの部分解析と、既知のaliasへのreceiverは混同しない
 

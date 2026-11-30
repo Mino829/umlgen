@@ -968,3 +968,37 @@ func (b Box[U, V]) Use(value U, concrete T, other V) Pair[U, Concrete] { panic("
 		t.Fatalf("generic relations = %#v, want %#v", got, want)
 	}
 }
+
+func TestParseSourceRendersTypeParameters(t *testing.T) {
+	source := []byte(`package sample
+
+type Stack[T any] struct{ items []T }
+
+type Pair[K comparable, V int | string] struct{}
+
+type Same[A, B any, C interface {
+	~int
+	String() string
+}] interface{}
+
+func (s *Stack[T]) Push(item T) {}
+`)
+	unit, err := ParseSource("sample/stack.go", source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, typ := range Finalize(unit.Types) {
+		got[typ.Name] = typ.DisplayName()
+	}
+	want := map[string]string{
+		"Stack": "Stack<T any>",
+		"Pair":  "Pair<K comparable, V int | string>",
+		"Same":  "Same<A, B any, C interface { ~int; String() string }>",
+	}
+	for name, display := range want {
+		if got[name] != display {
+			t.Errorf("%s display = %q, want %q", name, got[name], display)
+		}
+	}
+}
