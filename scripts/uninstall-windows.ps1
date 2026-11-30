@@ -8,8 +8,10 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-# Written by install-windows.ps1: one flat file name per installed file.
+# Written by install-windows.ps1: one flat file name per installed file, plus
+# this record when the installer added -InstallDir to the user Path.
 $manifestName = '.umlgen-files.txt'
+$userPathRecord = ':user-path'
 
 $fullInstallDir = [IO.Path]::GetFullPath($InstallDir).TrimEnd('\')
 $driveRoot = [IO.Path]::GetPathRoot($fullInstallDir).TrimEnd('\')
@@ -21,30 +23,36 @@ if ($fullInstallDir.Length -lt 8 -or
     throw "Refusing to remove unsafe install directory '$fullInstallDir'."
 }
 
+# -InstallDir may be shared with other tools, so delete only the files the
+# installer wrote. Installs from older installers have no manifest;
+# umlgen.exe is the only file name known to be ours there, and those
+# installers always added -InstallDir to the user Path.
+$installedFiles = @('umlgen.exe')
+$manifestPath = Join-Path $fullInstallDir $manifestName
+$hasManifest = Test-Path -LiteralPath $manifestPath
+$installerAddedPath = -not $hasManifest
+if ($hasManifest) {
+    if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
+        throw "The install manifest '$manifestPath' must be a regular file."
+    }
+    foreach ($line in [IO.File]::ReadAllLines($manifestPath)) {
+        if ([string]::IsNullOrWhiteSpace($line)) {
+            continue
+        }
+        if ($line -ceq $userPathRecord) {
+            $installerAddedPath = $true
+            continue
+        }
+        if ($line -cnotmatch '\A[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9_-])?\z') {
+            throw "Refusing to use install manifest '$manifestPath': invalid file name."
+        }
+        $installedFiles += $line
+    }
+}
+
 $keptInstallDir = $false
 if (Test-Path -LiteralPath $fullInstallDir -PathType Container) {
     if ($PSCmdlet.ShouldProcess($fullInstallDir, 'Remove umlgen installation')) {
-        # -InstallDir may be shared with other tools, so delete only the files
-        # the installer wrote. Installs from older installers have no manifest;
-        # umlgen.exe is the only file name known to be ours there.
-        $installedFiles = @('umlgen.exe')
-        $manifestPath = Join-Path $fullInstallDir $manifestName
-        $hasManifest = Test-Path -LiteralPath $manifestPath
-        if ($hasManifest) {
-            if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
-                throw "The install manifest '$manifestPath' must be a regular file."
-            }
-            foreach ($line in [IO.File]::ReadAllLines($manifestPath)) {
-                if ([string]::IsNullOrWhiteSpace($line)) {
-                    continue
-                }
-                if ($line -cnotmatch '\A[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9_-])?\z') {
-                    throw "Refusing to use install manifest '$manifestPath': invalid file name."
-                }
-                $installedFiles += $line
-            }
-        }
-
         foreach ($name in $installedFiles) {
             $path = Join-Path $fullInstallDir $name
             if (Test-Path -LiteralPath $path -PathType Leaf) {
@@ -67,17 +75,40 @@ if (Test-Path -LiteralPath $fullInstallDir -PathType Container) {
     }
 }
 
+$pathUpdated = $false
+$keptPathEntry = $false
 if (-not $SkipPathUpdate) {
-    $currentUserPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-    if (-not [string]::IsNullOrWhiteSpace($currentUserPath)) {
-        $remainingEntries = @(
-            $currentUserPath.Split(';') |
-                Where-Object {
-                    -not [string]::IsNullOrWhiteSpace($_) -and
-                    $_.TrimEnd('\') -ine $fullInstallDir
-                }
-        )
-        [Environment]::SetEnvironmentVariable('Path', ($remainingEntries -join ';'), 'User')
+    # Read the raw value: [Environment]::GetEnvironmentVariable expands
+    # %VAR% references, which would turn them into fixed paths on write.
+    $environmentKey = Get-Item -LiteralPath 'HKCU:\Environment'
+    $currentUserPath = [string]$environmentKey.GetValue('Path', '',
+        [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+    $entries = @($currentUserPath.Split(';') | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    $remainingEntries = @(
+        $entries | Where-Object {
+            [Environment]::ExpandEnvironmentVariables($_).TrimEnd('\') -ine $fullInstallDir
+        }
+    )
+    if ($remainingEntries.Count -ne $entries.Count) {
+        if (-not $installerAddedPath) {
+            $keptPathEntry = $true
+        }
+        elseif ($PSCmdlet.ShouldProcess('user Path', "Remove '$fullInstallDir'")) {
+            # REG_EXPAND_SZ keeps %VAR% entries dynamic, unlike SetEnvironmentVariable.
+            Set-ItemProperty -LiteralPath 'HKCU:\Environment' -Name 'Path' `
+                -Value ($remainingEntries -join ';') -Type ExpandString -Confirm:$false
+            # Registry writes do not notify Explorer; broadcast like
+            # SetEnvironmentVariable so newly opened windows see the change.
+            if (-not ('UmlgenSetup.NativeMethods' -as [type])) {
+                Add-Type -Namespace UmlgenSetup -Name NativeMethods -MemberDefinition @'
+[DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out UIntPtr lpdwResult);
+'@
+            }
+            $result = [UIntPtr]::Zero
+            [void][UmlgenSetup.NativeMethods]::SendMessageTimeout([IntPtr]0xffff, 0x1a, [UIntPtr]::Zero, 'Environment', 2, 5000, [ref]$result)
+            $pathUpdated = $true
+        }
     }
 }
 
@@ -85,6 +116,9 @@ Write-Host "Removed umlgen from: $fullInstallDir"
 if ($keptInstallDir) {
     Write-Host 'Kept the directory because it contains files not installed by umlgen.'
 }
-if (-not $SkipPathUpdate) {
+if ($keptPathEntry) {
+    Write-Host 'Kept the directory in the user Path because the installer did not add it.'
+}
+if ($pathUpdated) {
     Write-Host 'Open a new PowerShell window to refresh PATH.'
 }

@@ -226,30 +226,41 @@ if ($Version -cne 'latest') {
 }
 
 
-function Add-UserPathEntry {
-    param(
-        [Parameter(Mandatory = $true)]
-        [string]$Directory
-    )
+# Recorded in the install manifest when this installer added -InstallDir to
+# the user Path; the uninstaller removes the entry only then. The colon keeps
+# it apart from file names.
+$userPathRecord = ':user-path'
 
-    $currentUserPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-    $entries = @()
-    if (-not [string]::IsNullOrWhiteSpace($currentUserPath)) {
-        $entries = @($currentUserPath.Split(';') | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
-    }
+function Read-UserPath {
+    # Read the raw value: [Environment]::GetEnvironmentVariable expands
+    # %VAR% references, which would turn them into fixed paths on write.
+    $environmentKey = Get-Item -LiteralPath 'HKCU:\Environment'
+    $userPath = [string]$environmentKey.GetValue('Path', '',
+        [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+    return @($userPath.Split(';') | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+}
 
-    $alreadyPresent = $false
-    foreach ($entry in $entries) {
-        if ($entry.TrimEnd('\') -ieq $Directory.TrimEnd('\')) {
-            $alreadyPresent = $true
-            break
-        }
-    }
+function Write-UserPath {
+    param([string[]]$Entries)
 
-    if (-not $alreadyPresent) {
-        $newUserPath = (@($entries) + $Directory) -join ';'
-        [Environment]::SetEnvironmentVariable('Path', $newUserPath, 'User')
+    # REG_EXPAND_SZ keeps %VAR% entries dynamic, unlike SetEnvironmentVariable.
+    Set-ItemProperty -LiteralPath 'HKCU:\Environment' -Name 'Path' -Value ($Entries -join ';') -Type ExpandString
+    # Registry writes do not notify Explorer; broadcast like
+    # SetEnvironmentVariable so newly opened windows see the change.
+    if (-not ('UmlgenSetup.NativeMethods' -as [type])) {
+        Add-Type -Namespace UmlgenSetup -Name NativeMethods -MemberDefinition @'
+[DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out UIntPtr lpdwResult);
+'@
     }
+    $result = [UIntPtr]::Zero
+    [void][UmlgenSetup.NativeMethods]::SendMessageTimeout([IntPtr]0xffff, 0x1a, [UIntPtr]::Zero, 'Environment', 2, 5000, [ref]$result)
+}
+
+function Test-UserPathEntry {
+    param([string]$Entry, [string]$Directory)
+
+    return [Environment]::ExpandEnvironmentVariables($Entry).TrimEnd('\') -ieq $Directory.TrimEnd('\')
 }
 
 function Read-InstalledFileManifest {
@@ -269,7 +280,8 @@ function Read-InstalledFileManifest {
         if ([string]::IsNullOrWhiteSpace($line)) {
             continue
         }
-        if ($line -cnotmatch '\A[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9_-])?\z') {
+        if ($line -cne $userPathRecord -and
+            $line -cnotmatch '\A[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9_-])?\z') {
             throw "The install manifest '$Path' contains an invalid file name."
         }
         $names += $line
@@ -369,6 +381,18 @@ try {
         }
     }
 
+    # Record the Path entry before adding it: if the manifest write fails the
+    # Path is untouched, and an entry that was already there stays the user's.
+    $userPathEntries = @()
+    $addPathEntry = $false
+    if (-not $SkipPathUpdate) {
+        $userPathEntries = @(Read-UserPath)
+        $addPathEntry = @($userPathEntries | Where-Object { Test-UserPathEntry -Entry $_ -Directory $InstallDir }).Count -eq 0
+    }
+    if ($addPathEntry) {
+        [void]$installedFiles.Add($userPathRecord)
+    }
+
     $stagedInstall = Join-Path $InstallDir ('.umlgen-install-' + [Guid]::NewGuid().ToString('N') + '.tmp')
     [IO.File]::WriteAllLines($stagedInstall, [string[]]@($installedFiles))
     if ([IO.File]::Exists($manifestPath)) {
@@ -379,8 +403,8 @@ try {
     }
     $stagedInstall = $null
 
-    if (-not $SkipPathUpdate) {
-        Add-UserPathEntry -Directory $InstallDir
+    if ($addPathEntry) {
+        Write-UserPath -Entries ($userPathEntries + $InstallDir)
     }
 
     if (-not $SkipPathUpdate) {
