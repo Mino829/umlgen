@@ -326,3 +326,35 @@ func TestGenerateUsesSuppliedAnalysisWithoutReinference(t *testing.T) {
 		t.Fatalf("renderer reconstructed missing analysis:\n%s", got)
 	}
 }
+
+func TestGenerateDeduplicatesUnlabelledRelationLines(t *testing.T) {
+	analysis := relations.Analysis{
+		Project: model.Project{Types: []model.Type{
+			{Package: "p", Name: "A", Kind: model.Class},
+			{Package: "p", Name: "B", Kind: model.Class},
+		}},
+		Relations: []relations.Relation{
+			{From: "p.A", To: "p.B", Kind: relations.Field, Label: "left", Multiplicity: "1"},
+			{From: "p.A", To: "p.B", Kind: relations.Field, Label: "right", Multiplicity: "1"},
+			{From: "p.A", To: "p.B", Kind: relations.Parameter, Label: "put", Multiplicity: "1"},
+			{From: "p.A", To: "p.B", Kind: relations.Parameter, Label: "take", Multiplicity: "1"},
+			{From: "p.A", To: "p.B", Kind: relations.Return, Label: "get", Multiplicity: "1"},
+		},
+	}
+	opts := Options{ShowRelations: true, FieldDependency: true, ParamDependency: true, ReturnDependency: true}
+	got := Generate(analysis, opts)
+	if n := strings.Count(got, `T_p_A --> "1" T_p_B`+"\n"); n != 1 {
+		t.Fatalf("field arrow count = %d, want 1:\n%s", n, got)
+	}
+	if n := strings.Count(got, `T_p_A ..> "1" T_p_B`+"\n"); n != 1 {
+		t.Fatalf("dependency arrow count = %d, want 1:\n%s", n, got)
+	}
+	opts.ShowRelationLabels = true
+	got = Generate(analysis, opts)
+	if n := strings.Count(got, `T_p_A --> "1" T_p_B : `); n != 2 {
+		t.Fatalf("labelled field arrow count = %d, want 2:\n%s", n, got)
+	}
+	if n := strings.Count(got, `T_p_A ..> "1" T_p_B : `); n != 3 {
+		t.Fatalf("labelled dependency arrow count = %d, want 3:\n%s", n, got)
+	}
+}

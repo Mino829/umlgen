@@ -3,6 +3,7 @@ package plantuml
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -382,7 +383,8 @@ func relationLines(graph []relations.Relation, aliases map[string]string, opts O
 		result = append(result, line)
 	}
 	sort.Strings(result)
-	return result
+	// Without labels, several members yield the same arrow; emit it once.
+	return slices.Compact(result)
 }
 
 // IncludesRelation is the shared selection policy for diagram and explanations.
