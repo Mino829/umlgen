@@ -121,7 +121,7 @@ func TestDiagramCommandsShareOptionResolution(t *testing.T) {
 		{name: "CLI renderer is normalized", flags: []string{"--renderer", " Bogus "}, want: `unsupported renderer: "bogus" (supported: auto, local, jar, server)`},
 		{name: "CLI renderer overrides YAML", config: "renderer:\n  type: bogus\n", flags: []string{"--renderer", " LOCAL "}},
 		{name: "default output", dirs: []string{"DEFAULT"}, want: "output path must name a file, but DEFAULT is an existing directory"},
-		{name: "YAML output overrides default", config: "output:\n  file: yaml-out\n", dirs: []string{"DEFAULT", "yaml-out"}, want: "output path must name a file, but ROOT/yaml-out is an existing directory"},
+		{name: "YAML output overrides default", config: "output:\n  file: yaml-out\n", dirs: []string{"DEFAULT", "yaml-out"}, want: "output path must name a file, but " + filepath.Join("ROOT", "yaml-out") + " is an existing directory"},
 		{name: "CLI output overrides YAML", config: "output:\n  file: yaml-out\n", dirs: []string{"yaml-out", "cli-out"}, flags: []string{"-o", "cli-out"}, want: "output path must name a file, but cli-out is an existing directory"},
 	}
 	for _, command := range commands {
