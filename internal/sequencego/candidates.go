@@ -140,11 +140,7 @@ func typeShape(t types.Type) string {
 	}
 }
 
-func (b builder) interfaceCandidates(selection *types.Selection, method *types.Func) []string {
-	iface, ok := selection.Recv().Underlying().(*types.Interface)
-	if !ok {
-		return nil
-	}
+func (b builder) interfaceCandidates(iface *types.Interface, method *types.Func) []string {
 	index := &b.a.candidates
 	if index.receivers == nil {
 		b.a.indexReceivers()

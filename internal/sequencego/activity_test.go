@@ -530,3 +530,16 @@ func Run[C Channels](c C) { for range c {}; println("after") }`,
 		}
 	}
 }
+
+func TestActivityTypeConversionsAreNotActions(t *testing.T) {
+	g := activityFor(t, `type Name string
+func load() []byte { return nil }
+func Run(b []byte) { s := string(b); n := Name(string(load())); _, _ = s, n }`)
+	activityNode(t, g, "action", "s := string(b)")
+	activityNode(t, g, "action", "load()")
+	for _, n := range g.Nodes {
+		if n.Kind == "action" && (strings.HasPrefix(n.Label, "string(") || strings.HasPrefix(n.Label, "Name(")) {
+			t.Fatalf("type conversion became a call action: %+v", n)
+		}
+	}
+}

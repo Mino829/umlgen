@@ -581,6 +581,9 @@ func (b *activityBuilder) expression(expr ast.Expr, in []activityPending) []acti
 		for _, arg := range e.Args {
 			in = b.expression(arg, in)
 		}
+		if tv, ok := b.pkg.info.Types[e.Fun]; ok && tv.IsType() {
+			return in // a conversion evaluates its operand but is not a call
+		}
 		switch b.builtin(e) {
 		case "panic":
 			id := b.node("throw", b.text(e), e)

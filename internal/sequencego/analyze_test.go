@@ -464,3 +464,65 @@ func TestParserDamagedRegionsDoNotExposeNestedCallables(t *testing.T) {
 		}
 	}
 }
+
+func TestEmbeddedInterfacePromotedMethodIsDynamic(t *testing.T) {
+	p := analyze(t, selected(t, map[string]string{"a.go": `package app
+type Store interface { Get() int }
+type mem struct{}
+func (mem) Get() int { return 1 }
+type Logged struct{ Store }
+type Wrapped struct{ *Logged }
+func (Logged) Put() {}
+func Run(l Logged, w Wrapped) { l.Get(); w.Get(); l.Put() }
+`}))
+	clean(t, p)
+	impl := named(t, p, "Get").ID
+	events := calls(named(t, p, "Run").Body)
+	if len(events) != 3 {
+		t.Fatalf("calls = %#v", events)
+	}
+	for _, e := range events[:2] {
+		if e.Dispatch != "interface" || e.Target != "" || !reflect.DeepEqual(e.Candidates, []string{impl}) {
+			t.Fatalf("promoted interface method dispatch = %#v", e)
+		}
+	}
+	if events[2].Dispatch != "direct" || events[2].Target != named(t, p, "Put").ID {
+		t.Fatalf("concrete method lost direct dispatch: %#v", events[2])
+	}
+}
+
+func TestValueAndPointerReceiversShareParticipant(t *testing.T) {
+	p := analyze(t, selected(t, map[string]string{"a.go": `package app
+type T struct{}
+func (T) A() {}
+func (*T) B() {}
+type Box[E any] struct{}
+func (Box[E]) Get() {}
+func (*Box[V]) Put() {}
+`}))
+	clean(t, p)
+	a, b := named(t, p, "A"), named(t, p, "B")
+	if a.Participant != b.Participant || strings.Contains(a.Participant, "*") || !strings.HasSuffix(a.Participant, "::example.test/app.T") {
+		t.Fatalf("receiver participants = %q, %q", a.Participant, b.Participant)
+	}
+	if a.Qualified != "example.test/app.(T).A" || b.Qualified != "example.test/app.(*T).B" {
+		t.Fatalf("qualified names lost receiver form: %q, %q", a.Qualified, b.Qualified)
+	}
+	get, put := named(t, p, "Get"), named(t, p, "Put")
+	if get.Participant != put.Participant || !strings.HasSuffix(get.Participant, "::example.test/app.Box") {
+		t.Fatalf("generic receiver participants = %q, %q", get.Participant, put.Participant)
+	}
+}
+
+func TestMainPackageBesideLibraryDoesNotShadowImport(t *testing.T) {
+	p := analyze(t, selected(t, map[string]string{
+		"lib/lib.go": "package lib\nfunc F() {}\n",
+		"lib/gen.go": "//go:build ignore\n\npackage main\nfunc main() {}\n",
+		"app.go":     "package app\nimport \"example.test/app/lib\"\nfunc Run() { lib.F() }\n",
+	}))
+	clean(t, p)
+	events := calls(named(t, p, "Run").Body)
+	if len(events) != 1 || events[0].Dispatch != "direct" || events[0].Target != named(t, p, "F").ID {
+		t.Fatalf("import beside main package = %#v", events)
+	}
+}
