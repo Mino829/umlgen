@@ -179,7 +179,7 @@ func (b *graphBuilder) addImports(index *resolverIndex, source Source) {
 		if result.Status != Resolved && result.Status != External {
 			b.addDiagnostic(Diagnostic{
 				From: from, Status: result.Status, Code: string(result.Status) + "-import",
-				Reference: imported.Name, File: file, Span: imported.Span, Candidates: result.Candidates,
+				Reference: imported.Name, File: file, Span: imported.Span, Candidates: result.Candidates, ImportPaths: result.importPaths,
 			})
 			continue
 		}
@@ -250,7 +250,7 @@ func (b *graphBuilder) addTypes(index *resolverIndex, source Source) {
 		b.addDiagnostic(Diagnostic{
 			From: from, Status: result.Status, Code: string(result.Status) + "-type", Reference: diagnostic.Reference,
 			File: file, Line: diagnostic.Evidence.Line, Kind: diagnostic.Kind,
-			Member: diagnostic.Evidence.Member, Owner: diagnostic.From, Candidates: result.Candidates,
+			Member: diagnostic.Evidence.Member, Owner: diagnostic.From, Candidates: result.Candidates, ImportPaths: result.importPaths,
 		})
 	}
 	for _, relation := range analysis.Relations {

@@ -61,16 +61,25 @@ func (i *resolverIndex) resolveGoType(source Source, reference string, inferred 
 	selector = selector && !strings.ContainsAny(qualifier, "/") && !strings.ContainsAny(name, "./")
 	if selector {
 		var results []resolutionResult
+		paths := []string{}
+		withPaths := func(result resolutionResult) resolutionResult {
+			if result.Status == Unresolved {
+				result.importPaths = paths
+			}
+			return result
+		}
 		matched := false
 		for _, imported := range source.Unit.Imports {
 			if imported.Alias == qualifier && imported.Alias != "_" && imported.Alias != "." {
 				matched = true
+				paths = append(paths, imported.Name)
 				results = append(results, i.goImportedType(source, imported, name, true))
 			}
 		}
 		if matched {
-			return mergeGoResolutions(results)
+			return withPaths(mergeGoResolutions(results))
 		}
+		var unverified []string
 		for _, imported := range source.Unit.Imports {
 			if imported.Alias != "" {
 				continue
@@ -78,17 +87,23 @@ func (i *resolverIndex) resolveGoType(source Source, reference string, inferred 
 			// An import path's last component is not its declared package name.
 			// Unknown external default names therefore cannot bind selectors.
 			packages := i.resolveGoImport(source, imported)
+			if packages.Status == External {
+				// We cannot bind an implicit external name. Its import path
+				// can still be the old edge target if that package was removed.
+				unverified = append(unverified, imported.Name)
+				continue
+			}
 			for _, target := range goResolutionTargets(packages) {
 				if slices.Contains(i.packageNames[target.Package], qualifier) {
 					matched = true
+					paths = append(paths, imported.Name)
 					results = append(results, i.goImportedType(source, imported, name, false))
 					break
 				}
 			}
 		}
-		if matched {
-			return mergeGoResolutions(results)
-		}
+		paths = append(paths, unverified...)
+		return withPaths(mergeGoResolutions(results))
 	}
 
 	return resolutionResult{Status: Unresolved}

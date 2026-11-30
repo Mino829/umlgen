@@ -20,9 +20,10 @@ type resolverIndex struct {
 }
 
 type resolutionResult struct {
-	Status     Resolution
-	Target     Target
-	Candidates []Target
+	Status      Resolution
+	Target      Target
+	Candidates  []Target
+	importPaths []string
 }
 
 func packageID(source Source) PackageID {

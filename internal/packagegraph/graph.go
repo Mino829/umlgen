@@ -95,6 +95,9 @@ type Diagnostic struct {
 	Member     string
 	Owner      string
 	Candidates []Target
+	// ImportPaths bounds an unresolved reference to these explicit or
+	// possible import bindings. Nil means its target is not bounded.
+	ImportPaths []string
 }
 
 type Graph struct {

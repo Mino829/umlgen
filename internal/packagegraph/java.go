@@ -23,7 +23,11 @@ func (i *resolverIndex) resolveJavaImport(source Source, imported model.Import) 
 	for n := range targets {
 		targets[n].Type = ""
 	}
-	return resolveTargets(targets)
+	result := resolveTargets(targets)
+	if result.Status == Unresolved {
+		result.importPaths = []string{imported.Name}
+	}
+	return result
 }
 
 func (i *resolverIndex) resolveJavaType(source Source, owner model.Type, reference string) resolutionResult {
@@ -57,6 +61,7 @@ func (i *resolverIndex) resolveJavaType(source Source, owner model.Type, referen
 		}
 	}
 	var explicit []Target
+	var explicitPaths []string
 	hasExplicit, unknownExplicit := false, false
 	for _, imported := range source.Unit.Imports {
 		if imported.Wildcard {
@@ -76,9 +81,14 @@ func (i *resolverIndex) resolveJavaType(source Source, owner model.Type, referen
 			unknownExplicit = true
 		}
 		explicit = append(explicit, targets...)
+		explicitPaths = append(explicitPaths, name)
 	}
 	if hasExplicit {
-		return javaResolveKnown(explicit, unknownExplicit)
+		result := javaResolveKnown(explicit, unknownExplicit)
+		if result.Status == Unresolved {
+			result.importPaths = explicitPaths
+		}
+		return result
 	}
 
 	if !qualified || owner.Package != "" {

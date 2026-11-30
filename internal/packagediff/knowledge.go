@@ -1,13 +1,17 @@
 package packagediff
 
-import "github.com/Mino829/umlgen/internal/packagegraph"
+import (
+	"strings"
+
+	"github.com/Mino829/umlgen/internal/packagegraph"
+)
 
 // A successfully parsed file can still contain references that did not resolve.
 // Their source package cannot prove absence of a formerly known dependency.
 // Keep this uncertainty local instead of invalidating unrelated packages.
 type snapshotKnowledge struct {
 	complete   bool
-	unresolved map[packagegraph.PackageID]bool
+	unresolved map[packagegraph.PackageID][]packagegraph.Diagnostic
 }
 
 func knowledgeOf(snapshot Snapshot) snapshotKnowledge {
@@ -20,15 +24,37 @@ func knowledgeOf(snapshot Snapshot) snapshotKnowledge {
 			continue
 		}
 		if knowledge.unresolved == nil {
-			knowledge.unresolved = make(map[packagegraph.PackageID]bool)
+			knowledge.unresolved = make(map[packagegraph.PackageID][]packagegraph.Diagnostic)
 		}
-		knowledge.unresolved[diagnostic.From] = true
+		knowledge.unresolved[diagnostic.From] = append(knowledge.unresolved[diagnostic.From], diagnostic)
 	}
 	return knowledge
 }
 
-func (k snapshotKnowledge) absenceKnown(from packagegraph.PackageID) bool {
-	return k.complete && !k.unresolved[from]
+func (k snapshotKnowledge) absenceKnown(from, to packagegraph.PackageID) bool {
+	if !k.complete {
+		return false
+	}
+	for _, d := range k.unresolved[from] {
+		if d.Status == packagegraph.Ambiguous && len(d.Candidates) > 0 {
+			for _, candidate := range d.Candidates {
+				if candidate.Package == to {
+					return false
+				}
+			}
+			continue
+		}
+		if d.ImportPaths == nil {
+			return false
+		}
+		for _, path := range d.ImportPaths {
+			if to.Language == from.Language && (path == to.Name ||
+				(to.Language == "java" && strings.HasPrefix(path, to.Name+"."))) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func (k snapshotKnowledge) cycleKnown(cycle *packagegraph.Cycle) bool {
@@ -36,7 +62,7 @@ func (k snapshotKnowledge) cycleKnown(cycle *packagegraph.Cycle) bool {
 		return false
 	}
 	for _, id := range cycle.Packages {
-		if k.unresolved[id] {
+		if len(k.unresolved[id]) != 0 {
 			return false
 		}
 	}
