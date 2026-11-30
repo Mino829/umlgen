@@ -17,6 +17,7 @@ type classDiffTarget struct {
 	path, physical string
 	file, missing  bool
 	deleted        bool
+	scope          scanner.Scope
 }
 
 // Match Git paths against the physical target, but apply traversal exclusions
@@ -26,15 +27,15 @@ func (t classDiffTarget) relative(path string) (string, bool) {
 	return rel, err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && (!t.file || rel == ".")
 }
 
-func (t classDiffTarget) includes(relative string, excludes []string) bool {
+func (t classDiffTarget) includes(relative string) bool {
 	if relative == "." {
 		return true // Explicit source targets bypass traversal exclusions.
 	}
-	if scanner.ExcludedPath(filepath.Join(t.path, relative), excludes) {
+	if t.scope.ExcludedPath(relative) {
 		return false
 	}
 	for dir := filepath.Dir(relative); dir != "."; dir = filepath.Dir(dir) {
-		if scanner.ExcludedDirectory(filepath.Join(t.path, dir), excludes) {
+		if t.scope.ExcludedDirectory(dir) {
 			return false
 		}
 	}
@@ -57,7 +58,7 @@ func scopeClassDiff(selection *gitdiff.Result, targets, excludes []string) (live
 		if err != nil {
 			return nil, nil, nil, err
 		}
-		scopes = append(scopes, classDiffTarget{path: path, physical: physical, file: !missing && !info.IsDir(), missing: missing})
+		scopes = append(scopes, classDiffTarget{path: path, physical: physical, file: !missing && !info.IsDir(), missing: missing, scope: scanner.NewScope(path, excludes)})
 		if !missing {
 			live = append(live, path)
 		}
@@ -69,7 +70,7 @@ func scopeClassDiff(selection *gitdiff.Result, targets, excludes []string) (live
 			target := &scopes[i]
 			if rel, ok := target.relative(path); ok {
 				target.deleted = true
-				included = included || target.includes(rel, excludes)
+				included = included || target.includes(rel)
 			}
 		}
 		return included
@@ -86,7 +87,7 @@ func scopeClassDiff(selection *gitdiff.Result, targets, excludes []string) (live
 		path := filepath.Join(root, filepath.FromSlash(name))
 		included := false
 		for _, target := range scopes {
-			if rel, ok := target.relative(path); !target.missing && ok && target.includes(rel, excludes) {
+			if rel, ok := target.relative(path); !target.missing && ok && target.includes(rel) {
 				included = true
 				changed = append(changed, path)
 				break

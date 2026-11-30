@@ -301,7 +301,7 @@ func resolveWatchPlanInputs(req watchRequest) (watchPlan, error) {
 			continue
 		}
 		// Walk and execute using the same absolute path spelling as generated
-		// directory exclusions; relative walks cannot match absolute excludes.
+		// output and stage exclusions.
 		target = absolute
 		info, err := os.Stat(target)
 		if err != nil {
@@ -338,12 +338,17 @@ func resolveWatchPlanInputs(req watchRequest) (watchPlan, error) {
 			}
 		}
 		liveTargets = append(liveTargets, target)
+		scope := scanner.NewScope(target, cfg.Exclude)
 		err = filepath.WalkDir(target, func(path string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
 				return walkErr
 			}
+			relative, err := filepath.Rel(target, path)
+			if err != nil {
+				return err
+			}
 			if entry.IsDir() {
-				if strings.HasPrefix(entry.Name(), ".umlgen-watch-") || path != target && scanner.ExcludedDirectory(path, cfg.Exclude) {
+				if strings.HasPrefix(entry.Name(), ".umlgen-watch-") || relative != "." && scope.ExcludedDirectory(relative) {
 					if strings.HasPrefix(entry.Name(), ".umlgen-watch-") {
 						absolute, err := filepath.Abs(path)
 						if err != nil {
@@ -355,7 +360,7 @@ func resolveWatchPlanInputs(req watchRequest) (watchPlan, error) {
 				}
 				return nil
 			}
-			if path != target && scanner.ExcludedPath(path, cfg.Exclude) {
+			if relative != "." && scope.ExcludedPath(relative) {
 				return nil
 			}
 			if entry.Name() == "go.mod" && configured != "java" {
@@ -647,14 +652,12 @@ func watchOutputInSourceScope(output, root, configured string, excludes []string
 	// Apply exclusions using the spelling seen by the source scanner, not
 	// an output alias or a symlink's physical destination.
 	scopedOutput := filepath.Join(root, relative)
-	if scanner.ExcludedPath(scopedOutput, excludes) || watchStagePath(scopedOutput) {
+	scope := scanner.NewScope(root, excludes)
+	if scope.ExcludedPath(relative) || watchStagePath(scopedOutput) {
 		return false, nil
 	}
-	for directory := filepath.Dir(scopedOutput); directory != root; directory = filepath.Dir(directory) {
-		if scanner.ExcludedDirectory(directory, excludes) {
-			return false, nil
-		}
-		if directory == filepath.Dir(directory) {
+	for directory := filepath.Dir(relative); directory != "."; directory = filepath.Dir(directory) {
+		if scope.ExcludedDirectory(directory) {
 			return false, nil
 		}
 	}

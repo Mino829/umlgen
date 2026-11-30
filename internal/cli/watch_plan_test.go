@@ -500,6 +500,40 @@ func TestWatchConfigDeletionAndExcludeOverride(t *testing.T) {
 	}
 }
 
+func TestWatchMatchesExcludesBelowProjectRoot(t *testing.T) {
+	// A parent directory named like an exclusion must not hide the project.
+	project := filepath.Join(watchTestRoot(t), "target", "proj")
+	if err := os.MkdirAll(project, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(project)
+	packageCLIWrite(t, "src/com/acme/adapter/out/Repo.java", "package com.acme.adapter.out; public class Repo {}")
+	packageCLIWrite(t, "target/Generated.java", "package generated; class Generated {}")
+	packageCLIWrite(t, "gen/Stub.java", "package stub; class Stub {}")
+	packageCLIWrite(t, config.DefaultFile, "language: java\nsource: [.]\nexclude: [target, ./gen/]\n")
+	plan := watchTestPlan(t, watchTestRequest(t, "class"))
+	if plan.empty {
+		t.Fatal("parent directory name excluded every source")
+	}
+	if _, exists := plan.snapshot[filepath.Join(project, "src/com/acme/adapter/out/Repo.java")]; !exists {
+		t.Fatal("nested source package named out was not selected")
+	}
+	for _, excluded := range []string{"target/Generated.java", "gen/Stub.java"} {
+		if _, exists := plan.snapshot[filepath.Join(project, excluded)]; exists {
+			t.Fatalf("excluded source %s was selected", excluded)
+		}
+	}
+	common := plan.common
+	common.watchTargets, common.watchExcludes, common.strictParse = plan.targets, plan.excludes, true
+	var stdout, stderr bytes.Buffer
+	if code, err := runClass(append([]string{"--output", "attempt.puml"}, plan.args...), common, &stdout, &stderr); err != nil || code != exitOK {
+		t.Fatalf("planned generation: code=%d err=%v stderr=%s", code, err, stderr.String())
+	}
+	if content := packageCLIRead(t, "attempt.puml"); !strings.Contains(content, "Repo") || strings.Contains(content, "Generated") || strings.Contains(content, "Stub") {
+		t.Fatalf("planned generation used the wrong source scope:\n%s", content)
+	}
+}
+
 func TestWatchStagedExecutionRespectsOptionTerminatorAndFlagLikeTitle(t *testing.T) {
 	for _, diagram := range []string{"class", "package"} {
 		t.Run(diagram, func(t *testing.T) {
