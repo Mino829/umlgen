@@ -168,7 +168,7 @@ func runComponent(args []string, inherited commonOptions, stdout, stderr io.Writ
 	if err != nil {
 		return exitError, err
 	}
-	analysis := newSourceAnalysis(sourceAnalysisOptions{Config: cfg, Parser: backend, NoCache: o.noCache, CaptureSource: o.explain, Verbose: o.verbose}, stdout, stderr)
+	analysis := newSourceAnalysis(sourceAnalysisOptions{Parser: backend, NoCache: o.noCache, CaptureSource: o.explain, Verbose: o.verbose}, stdout, stderr)
 	sources := make([]packagegraph.Source, 0, len(files))
 	var failures []packagegraph.Diagnostic
 	contexts := make(map[string]string)

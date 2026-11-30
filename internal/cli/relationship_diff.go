@@ -79,7 +79,7 @@ func runRelationshipDiff(rev string, args []string, inherited commonOptions, std
 	if err != nil {
 		return exitArgs, err
 	}
-	analysis := newSourceAnalysis(sourceAnalysisOptions{Config: cfg, Parser: backend, NoCache: noCache, Verbose: inherited.verbose}, stderr, stderr)
+	analysis := newSourceAnalysis(sourceAnalysisOptions{Parser: backend, NoCache: noCache, Verbose: inherited.verbose}, stderr, stderr)
 	before, err := relationshipSnapshot(pair.Before, analysis, include, cfg.Exclude, enabled, details, stderr)
 	if err != nil {
 		return exitParse, err

@@ -232,7 +232,7 @@ func TestWatchModuleChangesRebindCachedSyntax(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	analysis := newSourceAnalysis(sourceAnalysisOptions{Config: config.Defaults(), Parser: backend}, io.Discard, io.Discard)
+	analysis := newSourceAnalysis(sourceAnalysisOptions{Parser: backend}, io.Discard, io.Discard)
 	before := watchTestPlan(t, req)
 	initial := analysis.parseFile(source)
 	if initial.Err != nil {

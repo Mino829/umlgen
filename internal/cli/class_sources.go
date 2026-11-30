@@ -19,7 +19,7 @@ type classSourceResult struct {
 
 func collectClassSources(files []string, o classOptions, cfg config.Config, sourceParser language.Parser, diffSelection *gitdiff.Result, explanation *explain.Report, stdout, stderr io.Writer) (classSourceResult, error) {
 	analysis := newSourceAnalysis(sourceAnalysisOptions{
-		Config: cfg, Parser: sourceParser, NoCache: o.noCache,
+		Parser: sourceParser, NoCache: o.noCache,
 		CaptureSource: o.explain, Verbose: o.verbose,
 	}, stdout, stderr)
 	var result classSourceResult

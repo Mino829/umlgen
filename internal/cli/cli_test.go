@@ -648,7 +648,7 @@ func (u *User) Find() *Target { return u.Target }
 func TestCacheCleanCommand(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "cache")
 	t.Setenv("UMLGEN_CACHE_DIR", root)
-	if _, err := javacache.Open(Version, nil); err != nil {
+	if _, err := javacache.Open(Version); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(root, "java", "entry.json"), []byte("{}"), 0o600); err != nil {

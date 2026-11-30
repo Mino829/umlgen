@@ -264,7 +264,7 @@ func runPackageMode(args []string, inherited commonOptions, stdout, stderr io.Wr
 			fmt.Fprintf(stdout, "Found: %s\n", file)
 		}
 	}
-	analysis := newSourceAnalysis(sourceAnalysisOptions{Config: cfg, Parser: backend, NoCache: o.noCache, CaptureSource: o.explain, Verbose: o.verbose}, stdout, stderr)
+	analysis := newSourceAnalysis(sourceAnalysisOptions{Parser: backend, NoCache: o.noCache, CaptureSource: o.explain, Verbose: o.verbose}, stdout, stderr)
 	var sources []packagegraph.Source
 	var readFailures []packagegraph.Diagnostic
 	warnings, succeeded := 0, 0

@@ -111,3 +111,51 @@ func TestWatchPreservesSuccessfulDiagramThroughPartialParseAndDeletion(t *testin
 		}
 	}
 }
+
+func TestParseCacheIsSharedAcrossScanScopeOutputAndWatch(t *testing.T) {
+	cache := filepath.Join(t.TempDir(), "cache")
+	t.Setenv("UMLGEN_CACHE_DIR", cache)
+	root := t.TempDir()
+	writeJava(t, root, "Type.java", "package sample; public class Type {}")
+	requireEntries := func() {
+		t.Helper()
+		entries, err := filepath.Glob(filepath.Join(cache, "java", "*.json"))
+		if err != nil || len(entries) != 1 {
+			t.Fatalf("cache entries=%v err=%v", entries, err)
+		}
+	}
+	runClass := func(wantStats string, extra ...string) {
+		t.Helper()
+		var stdout, stderr strings.Builder
+		args := append([]string{"class", root, "--verbose"}, extra...)
+		code, err := Run(args, &stdout, &stderr)
+		if err != nil || code != exitOK || stderr.Len() != 0 || !strings.Contains(stdout.String(), wantStats) {
+			t.Fatalf("%v: code=%d err=%v stdout=%s stderr=%s", extra, code, err, stdout.String(), stderr.String())
+		}
+		requireEntries()
+	}
+	runClass("Cache hits: 0, misses: 1", "-o", filepath.Join(root, "first.puml"))
+	runClass("Cache hits: 1, misses: 0", "-o", filepath.Join(t.TempDir(), "second.puml"), "--exclude", "**/vendor/**")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var logs watchLog
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		_, _ = runWatch([]string{"class", root, "--interval", "5ms", "--debounce", "15ms", "--verbose", "-o", filepath.Join(root, "watch.puml")}, commonOptions{ctx: ctx}, &logs, &logs)
+	}()
+	awaitWatch(t, func() bool { return logs.contains("Cache hits:") })
+	cancel()
+	select {
+	case <-stopped:
+	case <-time.After(10 * time.Second):
+		t.Fatal("watch did not stop after cancellation")
+	}
+	if !logs.contains("Cache hits: 1, misses: 0") || logs.contains("misses: 1") {
+		logs.mu.Lock()
+		defer logs.mu.Unlock()
+		t.Fatalf("watch missed the cache warmed by class:\n%s", logs.text.String())
+	}
+	requireEntries()
+}

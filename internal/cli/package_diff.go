@@ -105,7 +105,7 @@ func generatePackageDiff(rangeSpec string, targets []string, o packageOptions, c
 	if o.verbose {
 		fmt.Fprintf(stdout, "Language: %s\nBefore commit: %s\nAfter commit: %s\n", backend.DisplayName(), pair.Before.Revision, pair.After.Revision)
 	}
-	analysis := newSourceAnalysis(sourceAnalysisOptions{Config: cfg, Parser: backend, NoCache: o.noCache, CaptureSource: o.explain, Verbose: o.verbose}, stdout, stderr)
+	analysis := newSourceAnalysis(sourceAnalysisOptions{Parser: backend, NoCache: o.noCache, CaptureSource: o.explain, Verbose: o.verbose}, stdout, stderr)
 	// Compare complete selected graphs, before hiding external packages or
 	// cycle-only projection. Display filters cannot turn retained edges into removals.
 	fullOpts := viewOpts

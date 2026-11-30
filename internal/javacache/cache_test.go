@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Mino829/umlgen/internal/golang"
 	"github.com/Mino829/umlgen/internal/java"
@@ -19,7 +20,7 @@ func TestParseFileCachesAndInvalidatesContent(t *testing.T) {
 	source := filepath.Join(t.TempDir(), "Type.java")
 	writeSource(t, source, "package sample; class First {}")
 
-	cache, err := Open("1.0.0", map[string]string{"language": "java"})
+	cache, err := Open("1.0.0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +56,7 @@ func TestOpenForCachesGoSource(t *testing.T) {
 	source := filepath.Join(t.TempDir(), "user.go")
 	writeSource(t, source, "package sample\ntype User struct{}\n")
 
-	cache, err := OpenFor("1.0.0", "go", golang.SchemaVersion, nil, golang.ParseSource)
+	cache, err := OpenFor("1.0.0", "go", golang.SchemaVersion, golang.ParseSource)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,12 +70,12 @@ func TestOpenForCachesGoSource(t *testing.T) {
 	}
 }
 
-func TestCacheInvalidatesVersionAndSettings(t *testing.T) {
+func TestCacheInvalidatesVersionAndSchema(t *testing.T) {
 	t.Setenv(cacheDirectoryEnv, filepath.Join(t.TempDir(), "cache"))
 	source := filepath.Join(t.TempDir(), "Type.java")
 	writeSource(t, source, "package sample; class Type {}")
 
-	initial, err := Open("1.0.0", map[string]bool{"private": true})
+	initial, err := Open("1.0.0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +86,15 @@ func TestCacheInvalidatesVersionAndSettings(t *testing.T) {
 		t.Fatalf("warm = %#v, err = %v", result, parseErr)
 	}
 
-	newVersion, err := Open("1.1.0", map[string]bool{"private": true})
+	reopened, err := Open("1.0.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result, parseErr := reopened.ParseFile(source); parseErr != nil || !result.Hit {
+		t.Fatalf("reopened result = %#v, err = %v", result, parseErr)
+	}
+
+	newVersion, err := Open("1.1.0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,15 +102,7 @@ func TestCacheInvalidatesVersionAndSettings(t *testing.T) {
 		t.Fatalf("version result = %#v, err = %v", result, parseErr)
 	}
 
-	newSettings, err := Open("1.0.0", map[string]bool{"private": false})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result, parseErr := newSettings.ParseFile(source); parseErr != nil || result.Hit {
-		t.Fatalf("settings result = %#v, err = %v", result, parseErr)
-	}
-
-	newSchema, err := OpenFor("1.0.0", "java", "new-parser-schema", map[string]bool{"private": true}, initial.parse)
+	newSchema, err := OpenFor("1.0.0", "java", "new-parser-schema", initial.parse)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,12 +111,135 @@ func TestCacheInvalidatesVersionAndSettings(t *testing.T) {
 	}
 }
 
+func setNow(t *testing.T, current time.Time) {
+	t.Helper()
+	previous := now
+	now = func() time.Time { return current }
+	t.Cleanup(func() { now = previous })
+}
+
+func writeAged(t *testing.T, path string, modified time.Time) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, modified, modified); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestOpenPrunesEntriesUnusedForMaxAge(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "cache")
+	t.Setenv(cacheDirectoryEnv, root)
+	dir := filepath.Join(root, "java")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Date(2026, 1, 31, 12, 0, 0, 0, time.UTC)
+	stale := filepath.Join(dir, "stale.json")
+	abandoned := filepath.Join(dir, entryPrefix+"123")
+	fresh := filepath.Join(dir, "fresh.json")
+	foreign := filepath.Join(dir, "notes.txt")
+	writeAged(t, stale, start.Add(-entryMaxAge-time.Minute))
+	writeAged(t, abandoned, start.Add(-entryMaxAge-time.Minute))
+	writeAged(t, fresh, start.Add(-entryMaxAge+time.Minute))
+	writeAged(t, foreign, start.Add(-2*entryMaxAge))
+
+	setNow(t, start)
+	if _, err := Open("prune"); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]bool{stale: false, abandoned: false, fresh: true, foreign: true} {
+		if _, err := os.Stat(path); (err == nil) != want {
+			t.Fatalf("%s exists=%v, want %v (err=%v)", filepath.Base(path), err == nil, want, err)
+		}
+	}
+
+	// The stamp skips rescans within pruneInterval, even across processes.
+	writeAged(t, stale, start.Add(-entryMaxAge-time.Minute))
+	setNow(t, start.Add(pruneInterval-time.Minute))
+	if _, err := Open("prune"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(stale); err != nil {
+		t.Fatalf("pruned again within the interval: %v", err)
+	}
+	setNow(t, start.Add(pruneInterval))
+	if _, err := Open("prune"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Fatalf("stale entry survived the next scan: %v", err)
+	}
+	if _, err := os.Stat(fresh); !os.IsNotExist(err) {
+		t.Fatalf("entry unused for longer than the max age survived: %v", err)
+	}
+}
+
+func TestCacheHitKeepsEntryFromPruning(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "cache")
+	t.Setenv(cacheDirectoryEnv, root)
+	source := filepath.Join(t.TempDir(), "Type.java")
+	writeSource(t, source, "package sample; class Type {}")
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	setNow(t, start)
+	cache, err := Open("touch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result, parseErr := cache.ParseFile(source); parseErr != nil || result.Hit {
+		t.Fatalf("cold = %#v, err = %v", result, parseErr)
+	}
+	entries, err := filepath.Glob(filepath.Join(root, "java", "*"+entrySuffix))
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("entries = %v, err = %v", entries, err)
+	}
+	entry := entries[0]
+	modified := func() time.Time {
+		t.Helper()
+		info, statErr := os.Stat(entry)
+		if statErr != nil {
+			t.Fatal(statErr)
+		}
+		return info.ModTime()
+	}
+	stored := start.Add(-time.Hour)
+	if err := os.Chtimes(entry, stored, stored); err != nil {
+		t.Fatal(err)
+	}
+
+	// A recent use is not rewritten on every hit.
+	if result, parseErr := cache.ParseFile(source); parseErr != nil || !result.Hit {
+		t.Fatalf("warm = %#v, err = %v", result, parseErr)
+	}
+	if !modified().Equal(stored) {
+		t.Fatalf("recent entry was touched: %v", modified())
+	}
+
+	used := start.Add(entryMaxAge - time.Hour)
+	setNow(t, used)
+	if result, parseErr := cache.ParseFile(source); parseErr != nil || !result.Hit {
+		t.Fatalf("late hit = %#v, err = %v", result, parseErr)
+	}
+	if !modified().Equal(used) {
+		t.Fatalf("hit did not record its use: %v", modified())
+	}
+	setNow(t, start.Add(entryMaxAge+time.Hour))
+	reopened, err := Open("touch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result, parseErr := reopened.ParseFile(source); parseErr != nil || !result.Hit {
+		t.Fatalf("recently used entry was pruned: %#v, err = %v", result, parseErr)
+	}
+}
+
 func TestCorruptEntryIsReparsed(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "cache")
 	t.Setenv(cacheDirectoryEnv, root)
 	source := filepath.Join(t.TempDir(), "Type.java")
 	writeSource(t, source, "package sample; class Type {}")
-	cache, err := Open("1.0.0", nil)
+	cache, err := Open("1.0.0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +267,7 @@ func TestCorruptEntryIsReparsed(t *testing.T) {
 func TestCleanRemovesOnlyConfiguredRoot(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "cache")
 	t.Setenv(cacheDirectoryEnv, root)
-	if _, err := Open("1.0.0", nil); err != nil {
+	if _, err := Open("1.0.0"); err != nil {
 		t.Fatal(err)
 	}
 	writeSource(t, filepath.Join(root, "java", "entry.json"), "{}")
@@ -192,7 +316,7 @@ class Service extends Target implements Contract {
     Target load(
         Target input) { return null; }
 }`
-	cache, err := Open("explain", nil)
+	cache, err := Open("explain")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,7 +353,7 @@ func TestCapturedSourceAndCurrentFileDoNotShareStaleCacheContent(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "Type.java")
 	captured := []byte("package sample; class Captured {}")
 	writeSource(t, path, "package sample; class Current {}")
-	cache, err := Open("snapshots", nil)
+	cache, err := Open("snapshots")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -290,7 +414,7 @@ func TestSourceUnitCachePreservesFileScopeAtAnotherPath(t *testing.T) {
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			t.Setenv(cacheDirectoryEnv, filepath.Join(t.TempDir(), "cache"))
-			cache, err := OpenFor("source-units", scenario.language, scenario.schema, nil, scenario.parse)
+			cache, err := OpenFor("source-units", scenario.language, scenario.schema, scenario.parse)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -340,7 +464,7 @@ func TestOpenPreservesExistingLanguageDirectoryPermissions(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Setenv(cacheDirectoryEnv, root)
-			if _, err := Open("permissions", nil); err != nil {
+			if _, err := Open("permissions"); err != nil {
 				t.Fatal(err)
 			}
 			info, err := os.Stat(dir)
@@ -360,7 +484,7 @@ func TestOpenCreatesPrivateLanguageDirectory(t *testing.T) {
 	}
 	root := filepath.Join(t.TempDir(), "cache")
 	t.Setenv(cacheDirectoryEnv, root)
-	if _, err := Open("permissions", nil); err != nil {
+	if _, err := Open("permissions"); err != nil {
 		t.Fatal(err)
 	}
 	info, err := os.Stat(filepath.Join(root, "java"))

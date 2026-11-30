@@ -5,7 +5,6 @@ import (
 	"io"
 	"os"
 
-	"github.com/Mino829/umlgen/internal/config"
 	"github.com/Mino829/umlgen/internal/javacache"
 	"github.com/Mino829/umlgen/internal/language"
 	"github.com/Mino829/umlgen/internal/model"
@@ -13,7 +12,6 @@ import (
 )
 
 type sourceAnalysisOptions struct {
-	Config                          config.Config
 	Parser                          language.Parser
 	NoCache, CaptureSource, Verbose bool
 }
@@ -49,31 +47,7 @@ func newSourceAnalysis(opts sourceAnalysisOptions, stdout, stderr io.Writer) *so
 		}
 		return a
 	}
-	settings := opts.Config
-	// Preserve the existing syntax-cache contract while removing every display
-	// setting, including command-specific settings and YAML presence metadata.
-	settings.Output.File = ""
-	settings.Output.Format = ""
-	settings.Output.FileSet = false
-	settings.Visibility.Public = false
-	settings.Visibility.Protected = false
-	settings.Visibility.Private = false
-	settings.Visibility.PackagePrivate = false
-	settings.Members.Fields = false
-	settings.Members.Methods = false
-	settings.Relations.Inheritance = false
-	settings.Relations.Implementation = false
-	settings.Relations.FieldDependency = false
-	settings.Relations.ParameterDependency = false
-	settings.Relations.ReturnDependency = false
-	settings.Renderer.Type = ""
-	settings.Renderer.ServerURL = ""
-	settings.Renderer.Timeout = 0
-	settings.Layout.PackageGrouping = ""
-	settings.Layout.Direction = ""
-	settings.Layout.SkinParams = nil
-	settings.Diagrams = config.DiagramsConfig{}
-	cache, err := javacache.OpenFor(Version, opts.Parser.Name(), opts.Parser.CacheSchema(), settings, opts.Parser.ParseSource)
+	cache, err := javacache.OpenFor(Version, opts.Parser.Name(), opts.Parser.CacheSchema(), opts.Parser.ParseSource)
 	if err != nil {
 		fmt.Fprintf(stderr, "Warning: cache disabled: %v\n", err)
 	} else {
