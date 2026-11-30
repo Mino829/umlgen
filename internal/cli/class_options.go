@@ -144,14 +144,15 @@ func loadClassConfiguration(o classOptions, diff bool) (config.Config, plantuml.
 	if err != nil {
 		return cfg, opts, loadedPath, err
 	}
+	if diff && !cfg.Output.FileSet {
+		cfg.Output.File = "change-diagram.puml"
+	}
 	config.ResolvePaths(&cfg, loadedPath)
 	if o.language != "" {
 		cfg.Language = strings.ToLower(o.language)
 	}
 	if o.outputSet {
 		cfg.Output.File = o.output
-	} else if diff && cfg.Output.File == "class-diagram.puml" {
-		cfg.Output.File = "change-diagram.puml"
 	}
 	if o.formatSet {
 		cfg.Output.Format = strings.ToLower(o.format)
