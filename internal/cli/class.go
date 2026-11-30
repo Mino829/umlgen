@@ -39,6 +39,13 @@ func runClassMode(
 	if err != nil {
 		return exitArgs, err
 	}
+	renderOpts := renderer.Config{
+		Type: renderer.Type(cfg.Renderer.Type), ServerURL: cfg.Renderer.ServerURL,
+		Timeout: cfg.Renderer.Timeout, Context: o.ctx,
+	}
+	if err := renderOpts.Validate(); err != nil {
+		return exitArgs, err
+	}
 	targets := cfg.Source
 	if len(positional) == 1 {
 		targets = positional
@@ -209,8 +216,5 @@ func runClassMode(
 	if o.explain {
 		writeExplanation(stdout, explanation, analysis, opts)
 	}
-	return renderDiagram(cfg.Output.Format, pumlPath, renderer.Config{
-		Type: renderer.Type(cfg.Renderer.Type), ServerURL: cfg.Renderer.ServerURL,
-		Timeout: cfg.Renderer.Timeout, Context: o.ctx,
-	}, o.quiet, stdout, stderr)
+	return renderDiagram(cfg.Output.Format, pumlPath, renderOpts, o.quiet, stdout, stderr)
 }
