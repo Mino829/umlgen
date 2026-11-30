@@ -100,6 +100,49 @@ func TestResolveNestedType(t *testing.T) {
 	}
 }
 
+func TestResolveOwnMemberTypes(t *testing.T) {
+	types := []model.Type{
+		{
+			Package: "app", Name: "Outer",
+			Fields:  []model.Field{{Name: "inner", Type: "Inner"}},
+			Methods: []model.Method{{Name: "builder", ReturnType: "Builder", Static: true}},
+		},
+		{Package: "app", Enclosing: []string{"Outer"}, Name: "Inner"},
+		{Package: "app", Enclosing: []string{"Outer"}, Name: "Builder"},
+		{Package: "app", Name: "Inner"},
+	}
+	got := Analyze(Input{Types: types}, false).Relations
+	targets := map[string]bool{}
+	for _, r := range got {
+		targets[r.To] = true
+	}
+	if len(got) != 2 || !targets["app.Outer.Inner"] || !targets["app.Outer.Builder"] {
+		t.Fatalf("relations = %#v", got)
+	}
+}
+
+func TestResolveSingleTypeImportBeatsSamePackage(t *testing.T) {
+	types := []model.Type{
+		{Package: "com.acme", Name: "User"},
+		{Package: "com.other", Name: "User"},
+		{Package: "com.wild", Name: "Account"},
+		{Package: "com.acme", Name: "Account"},
+		{
+			Package: "com.acme", Name: "Service",
+			Imports: []model.Import{{Name: "com.other.User"}, {Name: "com.wild", Wildcard: true}},
+			Fields:  []model.Field{{Name: "user", Type: "User"}, {Name: "account", Type: "Account"}},
+		},
+	}
+	got := Analyze(Input{Types: types}, false).Relations
+	targets := map[string]bool{}
+	for _, r := range got {
+		targets[r.To] = true
+	}
+	if len(got) != 2 || !targets["com.other.User"] || !targets["com.acme.Account"] {
+		t.Fatalf("relations = %#v", got)
+	}
+}
+
 func TestMultiplicity(t *testing.T) {
 	cases := map[string]string{
 		"User":            "1",
