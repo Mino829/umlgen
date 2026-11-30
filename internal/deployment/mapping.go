@@ -31,7 +31,7 @@ func BindComponents(graph Graph, boundaryPath, mappingPath string) (Graph, error
 		if errors.As(err, &readError) {
 			return Graph{}, fmt.Errorf("read deployment boundary: %w", readError)
 		}
-		return Graph{}, fmt.Errorf("%w: component boundary definition is invalid", ErrInput)
+		return Graph{}, fmt.Errorf("%w: %w", ErrInput, err)
 	}
 	components := make(map[string]ID, len(definition.Components))
 	bound := make(map[string]bool)

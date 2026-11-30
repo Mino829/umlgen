@@ -97,8 +97,7 @@ func (p *kubernetesParser) resource(doc *yaml.Node, source Origin) error {
 	if !core && !apps && !batch {
 		// Unsupported resources are not interpreted, even when their bodies look
 		// like a supported kind. Their optional identity is only for duplicates.
-		if metadata, ok := resource["metadata"]; ok && metadata.Kind == yaml.MappingNode {
-			fields, _ := mapping(metadata)
+		if fields, err := mapping(resource["metadata"]); err == nil {
 			name, nameErr := text(fields["name"])
 			namespace := ""
 			var namespaceErr error
@@ -149,7 +148,7 @@ func (p *kubernetesParser) resource(doc *yaml.Node, source Origin) error {
 		return p.service(node, spec)
 	}
 	if kind == "Deployment" || kind == "StatefulSet" {
-		if declared := spec["replicas"]; declared != nil {
+		if declared := spec["replicas"]; !absent(declared) {
 			replicas, err := integer(declared)
 			if err != nil {
 				return err
@@ -218,7 +217,7 @@ func (p *kubernetesParser) containers(spec map[string]*yaml.Node, owner ID, sour
 	seen := make(map[string]bool)
 	for _, field := range []string{"containers", "initContainers", "ephemeralContainers"} {
 		list := spec[field]
-		if list == nil && field != "containers" {
+		if absent(list) && field != "containers" {
 			continue
 		}
 		if list == nil || list.Kind != yaml.SequenceNode || (field == "containers" && len(list.Content) == 0) {
@@ -258,7 +257,7 @@ func (p *kubernetesParser) containers(spec map[string]*yaml.Node, owner ID, sour
 }
 
 func (p *kubernetesParser) service(node Node, spec map[string]*yaml.Node) error {
-	if ports := spec["ports"]; ports != nil {
+	if ports := spec["ports"]; !absent(ports) {
 		if ports.Kind != yaml.SequenceNode {
 			return invalid(ports, "Service ports must be a sequence")
 		}

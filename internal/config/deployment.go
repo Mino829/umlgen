@@ -15,6 +15,9 @@ type DeploymentDiagramConfig struct {
 }
 
 func validateDeploymentDiagram(node *yaml.Node) error {
+	if node.Kind == yaml.AliasNode {
+		return validateDeploymentDiagram(node.Alias)
+	}
 	if node.Kind != yaml.MappingNode || node.Tag != "!!map" {
 		return fmt.Errorf("diagrams.deployment must be a mapping")
 	}
@@ -29,6 +32,9 @@ func validateDeploymentDiagram(node *yaml.Node) error {
 		case "manifest", "manifest_format", "boundary_config", "mapping_config":
 		default:
 			return fmt.Errorf("unknown diagrams.deployment key")
+		}
+		for value.Kind == yaml.AliasNode {
+			value = value.Alias
 		}
 		if value.Kind != yaml.ScalarNode || value.Tag != "!!str" {
 			return fmt.Errorf("diagrams.deployment.%s must be a string", key.Value)

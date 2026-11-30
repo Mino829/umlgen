@@ -129,7 +129,7 @@ func composeLiteralName(value string) bool {
 }
 
 func (p *composeParser) resources(n *yaml.Node, kind string, declared map[string]bool) error {
-	if n == nil {
+	if absent(n) {
 		return nil
 	}
 	resources, err := mapping(n)
@@ -192,7 +192,10 @@ func (p *composeParser) dependencies(owner ID, n *yaml.Node) error {
 			dependencies = append(dependencies, dependency{name, "service_started", value})
 		}
 	case yaml.MappingNode:
-		entries, _ := mapping(n)
+		entries, err := mapping(n)
+		if err != nil {
+			return err
+		}
 		for _, name := range keys(entries) {
 			fields, err := mapping(entries[name])
 			if err != nil {
@@ -263,7 +266,10 @@ func (p *composeParser) memberships(owner ID, n *yaml.Node, suppressDefault bool
 			origins = append(origins, value)
 		}
 	case yaml.MappingNode:
-		entries, _ := mapping(n)
+		entries, err := mapping(n)
+		if err != nil {
+			return err
+		}
 		for _, name := range keys(entries) {
 			if entries[name].Tag != "!!null" {
 				if _, err := mapping(entries[name]); err != nil {
@@ -296,7 +302,7 @@ func (p *composeParser) memberships(owner ID, n *yaml.Node, suppressDefault bool
 }
 
 func (p *composeParser) mounts(owner ID, n *yaml.Node) error {
-	if n == nil {
+	if absent(n) {
 		return nil
 	}
 	if n.Kind != yaml.SequenceNode {
@@ -305,8 +311,10 @@ func (p *composeParser) mounts(owner ID, n *yaml.Node) error {
 	for i, value := range n.Content {
 		kind, source := "volume", ""
 		if value.Kind == yaml.MappingNode {
-			fields, _ := mapping(value)
-			var err error
+			fields, err := mapping(value)
+			if err != nil {
+				return err
+			}
 			kind, err = text(fields["type"])
 			if err != nil {
 				return err
@@ -405,7 +413,7 @@ func composePortScalar(n *yaml.Node) (string, error) {
 }
 
 func (p *composeParser) ports(n *yaml.Node) ([]Port, error) {
-	if n == nil {
+	if absent(n) {
 		return nil, nil
 	}
 	if n.Kind != yaml.SequenceNode {
@@ -415,8 +423,10 @@ func (p *composeParser) ports(n *yaml.Node) ([]Port, error) {
 	for _, value := range n.Content {
 		port := Port{Scope: "host", Protocol: "tcp", Origin: at(p.source, value)}
 		if value.Kind == yaml.MappingNode {
-			fields, _ := mapping(value)
-			var err error
+			fields, err := mapping(value)
+			if err != nil {
+				return nil, err
+			}
 			port.Target, err = composePortScalar(fields["target"])
 			if err != nil {
 				return nil, err

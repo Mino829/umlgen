@@ -53,23 +53,37 @@ func decode(path, format string) ([]*yaml.Node, Origin, error) {
 	return docs, source, nil
 }
 
+// validateYAML rejects constructs whose meaning the parsers would silently
+// change (aliases, merges, custom tags, duplicate keys) anywhere in a document.
+// String keys are enforced by mapping only for mappings the parsers read, so
+// payloads that are never interpreted may use other scalar key types.
 func validateYAML(n *yaml.Node) error {
 	if n.Kind == yaml.AliasNode {
 		return invalid(n, "YAML aliases are unsupported")
 	}
 	switch n.Tag {
 	case "", "!!map", "!!seq", "!!str", "!!int", "!!bool", "!!null", "!!float", "!!timestamp":
+	case "!!merge":
+		return invalid(n, "YAML merge keys are unsupported")
 	default:
 		return invalid(n, "custom YAML tags are unsupported")
 	}
 	if n.Kind == yaml.MappingNode {
-		seen := make(map[string]bool, len(n.Content)/2)
+		type scalarKey struct{ tag, value string }
+		seen := make(map[scalarKey]bool, len(n.Content)/2)
 		for i := 0; i < len(n.Content); i += 2 {
 			key := n.Content[i]
-			if key.Kind != yaml.ScalarNode || key.Tag != "!!str" || seen[key.Value] {
-				return invalid(key, "non-string or duplicate YAML key")
+			if key.Kind != yaml.ScalarNode {
+				continue
 			}
-			seen[key.Value] = true
+			if key.Tag == "!!merge" {
+				return invalid(key, "YAML merge keys are unsupported")
+			}
+			id := scalarKey{key.Tag, key.Value}
+			if seen[id] {
+				return invalid(key, "duplicate YAML key")
+			}
+			seen[id] = true
 		}
 	}
 	for _, child := range n.Content {
@@ -87,15 +101,26 @@ func invalid(n *yaml.Node, reason string) error {
 	}
 	return fmt.Errorf("%w: %s at line %d (input values suppressed)", ErrInput, reason, line)
 }
+
+// mapping reads a mapping the parsers interpret; only those need string keys.
 func mapping(n *yaml.Node) (map[string]*yaml.Node, error) {
 	if n == nil || n.Kind != yaml.MappingNode {
 		return nil, invalid(n, "expected mapping")
 	}
 	m := make(map[string]*yaml.Node, len(n.Content)/2)
 	for i := 0; i < len(n.Content); i += 2 {
-		m[n.Content[i].Value] = n.Content[i+1]
+		key := n.Content[i]
+		if key.Kind != yaml.ScalarNode || key.Tag != "!!str" {
+			return nil, invalid(key, "non-string YAML key")
+		}
+		m[key.Value] = n.Content[i+1]
 	}
 	return m, nil
+}
+
+// absent reports an optional field that is omitted or explicitly null.
+func absent(n *yaml.Node) bool {
+	return n == nil || n.Tag == "!!null"
 }
 func text(n *yaml.Node) (string, error) {
 	if n == nil || n.Kind != yaml.ScalarNode || n.Tag != "!!str" {
