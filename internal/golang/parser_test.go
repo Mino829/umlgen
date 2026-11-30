@@ -219,6 +219,39 @@ func TestEmbeddedInterfaceMethodsAreRequired(t *testing.T) {
 	}
 }
 
+func TestUnresolvedEmbeddedInterfaceSkipsInference(t *testing.T) {
+	types := Finalize([]model.Type{
+		{
+			Package: "sample", Name: "Closer", Kind: model.Interface,
+			Methods: []model.Method{{Name: "Close", ReturnType: "error"}},
+		},
+		{
+			Package: "sample", Name: "ReadCloser", Kind: model.Interface,
+			Extends: []model.TypeReference{{Name: "io.Reader"}},
+			Methods: []model.Method{{Name: "Close", ReturnType: "error"}},
+		},
+		{
+			Package: "sample", Name: "LocalCloser", Kind: model.Interface,
+			Extends: []model.TypeReference{{Name: "Closer"}},
+		},
+		{
+			Package: "sample", Name: "File", Kind: model.Struct,
+			Methods: []model.Method{{Name: "Close", ReturnType: "error"}},
+		},
+	})
+	for _, parsedType := range types {
+		if parsedType.Name != "File" {
+			continue
+		}
+		if contains(parsedType.Implements, "sample.ReadCloser") {
+			t.Fatalf("File must not implement ReadCloser with unresolved io.Reader: %#v", parsedType.Implements)
+		}
+		if !contains(parsedType.Implements, "sample.LocalCloser") || !contains(parsedType.Implements, "sample.Closer") {
+			t.Fatalf("File should implement resolvable contracts: %#v", parsedType.Implements)
+		}
+	}
+}
+
 func TestPointerReceiverMethods(t *testing.T) {
 	// Test that pointer receiver methods are correctly handled
 	types := Finalize([]model.Type{
