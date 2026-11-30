@@ -69,7 +69,7 @@ umlgen diff main..HEAD
 umlgen diff main...HEAD --format svg
 ```
 
-デフォルトの出力先は `change-diagram.puml` です。
+デフォルトの出力先は `change-diagram.puml` です。設定ファイルを読み込んだ場合、既定の出力先と相対パスの `output.file` は設定ファイルのディレクトリが基準になります。明示した `output.file` は名前にかかわらず保持され、`--output` が指定された場合はそちらを優先します。
 
 ## クラス関係の差分レポート
 
