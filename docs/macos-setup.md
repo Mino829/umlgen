@@ -134,7 +134,7 @@ curl -fL https://raw.githubusercontent.com/Mino829/umlgen/main/scripts/uninstall
 bash "$uninstaller"
 ```
 
-umlgen本体と、インストーラーが`.zprofile`へ追加したPATH設定だけを削除します。`~/.local/bin`内のほかのファイルは削除しません。
+umlgen本体と、インストーラーが`.zprofile`へ追加したPATH設定（指定したインストール先の行と直前のコメント）だけを削除します。該当行がなければ`.zprofile`は変更せず、シンボリックリンクの`.zprofile`もリンクと権限を保ったまま更新します。`~/.local/bin`内のほかのファイルは削除しません。
 
 ## 困ったとき
 

@@ -154,6 +154,8 @@ jobs:
         if: runner.os == 'macOS'
         shell: bash
         run: |
+          python3 -m unittest discover -s scripts -p test_uninstall_macos.py
+
           install_dir="$RUNNER_TEMP/umlgen-installer-test"
           ./scripts/install-macos.sh \
             --version v0.3.0 \
@@ -179,6 +181,35 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
+          # The user Path must keep %VAR% entries unexpanded and stay REG_EXPAND_SZ.
+          function Get-UserPathEntry {
+            $key = Get-Item -LiteralPath 'HKCU:\Environment'
+            if ($key.GetValueKind('Path') -ne [Microsoft.Win32.RegistryValueKind]::ExpandString) {
+              throw "The user Path became $($key.GetValueKind('Path'))."
+            }
+            return @([string]$key.GetValue('Path', '', 'DoNotExpandEnvironmentNames') -split ';')
+          }
+          function Set-UserPathEntry([string[]]$Entries) {
+            Set-ItemProperty -LiteralPath 'HKCU:\Environment' -Name Path -Type ExpandString -Value ($Entries -join ';')
+          }
+          function Assert-UserPath([string]$Context, [string[]]$Present = @(), [string[]]$Absent = @()) {
+            $entries = @(Get-UserPathEntry)
+            foreach ($entry in $Present) {
+              if ($entries -cnotcontains $entry) {
+                throw "$Context did not keep '$entry' in the user Path: $($entries -join ';')"
+              }
+            }
+            foreach ($entry in $Absent) {
+              if ($entries -contains $entry) {
+                throw "$Context left '$entry' in the user Path."
+              }
+            }
+          }
+          # Hosted runners are disposable, so the test entries are not removed.
+          $originalUserPath = (Get-Item -LiteralPath 'HKCU:\Environment').GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+          $variableEntry = '%USERPROFILE%\umlgen-ci-bin'
+          Set-UserPathEntry (@($originalUserPath -split ';' | Where-Object { $_ }) + $variableEntry)
+
           # A shared -InstallDir: uninstall must keep files umlgen did not write.
           $installDir = Join-Path $env:RUNNER_TEMP 'umlgen-installer-test'
           New-Item -ItemType Directory -Path $installDir | Out-Null
@@ -187,8 +218,8 @@ jobs:
           ./scripts/install-windows.ps1 `
             -Version v0.3.0 `
             -InstallDir $installDir `
-            -InstallPlantUML `
-            -SkipPathUpdate
+            -InstallPlantUML
+          Assert-UserPath 'The Windows installer' -Present $variableEntry, $installDir
 
           $installedNames = @(
             Get-ChildItem -LiteralPath $installDir -Force |
@@ -203,6 +234,9 @@ jobs:
           }
           if ($manifest -notcontains 'umlgen.exe' -or $manifest -notcontains 'plantuml.exe') {
             throw 'The Windows installer manifest is missing umlgen.exe or plantuml.exe.'
+          }
+          if ($manifest -cnotcontains ':user-path') {
+            throw 'The Windows installer did not record the user Path entry it added.'
           }
 
           $env:Path = "$installDir;$env:Path"
@@ -222,15 +256,14 @@ jobs:
 
           ./scripts/uninstall-windows.ps1 `
             -InstallDir $installDir `
-            -SkipPathUpdate `
             -WhatIf
           if (-not (Test-Path -LiteralPath (Join-Path $installDir 'umlgen.exe'))) {
             throw 'The Windows uninstaller removed files under -WhatIf.'
           }
+          Assert-UserPath 'The Windows uninstaller under -WhatIf' -Present $variableEntry, $installDir
 
           ./scripts/uninstall-windows.ps1 `
             -InstallDir $installDir `
-            -SkipPathUpdate `
             -Confirm:$false
 
           foreach ($name in $installedNames) {
@@ -242,8 +275,10 @@ jobs:
               (Get-Content -LiteralPath $unrelatedFile) -cne 'not installed by umlgen') {
             throw 'The Windows uninstaller removed an unrelated file in the install directory.'
           }
+          Assert-UserPath 'The Windows uninstaller' -Present $variableEntry -Absent $installDir
 
-          # A dedicated directory is removed once the listed files are gone.
+          # A dedicated directory is removed once the listed files are gone. Its
+          # manifest has no Path record, so the user's own Path entry stays.
           $dedicatedDir = Join-Path $env:RUNNER_TEMP 'umlgen-uninstall-dedicated'
           New-Item -ItemType Directory -Path $dedicatedDir | Out-Null
           foreach ($name in 'umlgen.exe', 'plantuml.exe', 'plantuml-runtime.dll') {
@@ -251,22 +286,28 @@ jobs:
           }
           Set-Content -LiteralPath (Join-Path $dedicatedDir '.umlgen-files.txt') `
             -Value 'plantuml-runtime.dll', 'plantuml.exe', 'umlgen.exe'
-          ./scripts/uninstall-windows.ps1 -InstallDir $dedicatedDir -SkipPathUpdate -Confirm:$false
+          Set-UserPathEntry (@(Get-UserPathEntry) + $dedicatedDir)
+          ./scripts/uninstall-windows.ps1 -InstallDir $dedicatedDir -Confirm:$false
           if (Test-Path -LiteralPath $dedicatedDir) {
             throw 'The Windows uninstaller did not remove the emptied install directory.'
           }
+          Assert-UserPath 'The Windows uninstaller without a Path record' -Present $variableEntry, $dedicatedDir
 
-          # Installs from older installers have no manifest: remove only umlgen.exe.
+          # Installs from older installers have no manifest: remove only umlgen.exe,
+          # plus the Path entry those installers always added (matched expanded).
           $legacyDir = Join-Path $env:RUNNER_TEMP 'umlgen-uninstall-legacy'
+          $legacyEntry = '%RUNNER_TEMP%\umlgen-uninstall-legacy'
           New-Item -ItemType Directory -Path $legacyDir | Out-Null
           foreach ($name in 'umlgen.exe', 'plantuml.exe', 'unrelated.txt') {
             Set-Content -LiteralPath (Join-Path $legacyDir $name) -Value $name
           }
-          ./scripts/uninstall-windows.ps1 -InstallDir $legacyDir -SkipPathUpdate -Confirm:$false
+          Set-UserPathEntry (@(Get-UserPathEntry) + $legacyEntry)
+          ./scripts/uninstall-windows.ps1 -InstallDir $legacyDir -Confirm:$false
           $remaining = @(Get-ChildItem -LiteralPath $legacyDir -Force | ForEach-Object Name | Sort-Object)
           if (($remaining -join ',') -cne 'plantuml.exe,unrelated.txt') {
             throw "Legacy uninstall left unexpected files: $($remaining -join ', ')"
           }
+          Assert-UserPath 'The legacy Windows uninstall' -Present $variableEntry, $dedicatedDir -Absent $legacyEntry
       - name: Verify public demo
         if: runner.os == 'Linux'
         shell: bash
