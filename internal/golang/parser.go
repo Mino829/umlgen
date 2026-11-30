@@ -480,14 +480,16 @@ func inferImplementations(types []model.Type, withEvidence bool) {
 			if contract.Kind != model.Interface {
 				continue
 			}
-			required := methodSetForType(contract, index, map[string]bool{}, false)
-			if len(required) == 0 {
+			// An interface embedding an unresolved type (e.g. io.Reader) has an
+			// unknown method set; skip it rather than match a partial contract.
+			required, complete := methodSetForType(contract, index, map[string]bool{}, false)
+			if !complete || len(required) == 0 {
 				continue
 			}
 			// Check if either the value type or pointer type implements the interface
 			// In UML, a struct represents both T and *T
-			valueMethods := methodSetForType(*candidate, index, map[string]bool{}, false)
-			pointerMethods := methodSetForType(*candidate, index, map[string]bool{}, true)
+			valueMethods, _ := methodSetForType(*candidate, index, map[string]bool{}, false)
+			pointerMethods, _ := methodSetForType(*candidate, index, map[string]bool{}, true)
 			matchedMethods := valueMethods
 			if !implements(valueMethods, required) {
 				if !implements(pointerMethods, required) {
@@ -506,14 +508,17 @@ func inferImplementations(types []model.Type, withEvidence bool) {
 	}
 }
 
-func methodSetForType(current model.Type, index *relations.Index, seen map[string]bool, includePointer bool) []model.Method {
+// methodSetForType returns the method set of current including embedded types.
+// complete is false when any embedded type cannot be resolved locally.
+func methodSetForType(current model.Type, index *relations.Index, seen map[string]bool, includePointer bool) (methods []model.Method, complete bool) {
 	qualified := current.QualifiedName()
 	if seen[qualified] {
-		return nil
+		return nil, true
 	}
 	seen[qualified] = true
+	complete = true
 	// Filter methods based on whether we're checking value or pointer type
-	methods := make([]model.Method, 0, len(current.Methods))
+	methods = make([]model.Method, 0, len(current.Methods))
 	for _, method := range current.Methods {
 		if includePointer || !method.PointerReceiver {
 			methods = append(methods, method)
@@ -522,15 +527,19 @@ func methodSetForType(current model.Type, index *relations.Index, seen map[strin
 	for _, embedded := range current.Extends {
 		resolved, ok := index.Resolve(current, embedded.Name)
 		if !ok {
+			complete = false
 			continue
 		}
 		parent, ok := index.Type(resolved)
 		if !ok {
+			complete = false
 			continue
 		}
-		methods = appendUniqueMethods(methods, methodSetForType(parent, index, seen, includePointer)...)
+		parentMethods, parentComplete := methodSetForType(parent, index, seen, includePointer)
+		complete = complete && parentComplete
+		methods = appendUniqueMethods(methods, parentMethods...)
 	}
-	return methods
+	return methods, complete
 }
 
 func implements(methods, required []model.Method) bool {
