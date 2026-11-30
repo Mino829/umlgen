@@ -13,28 +13,25 @@ import (
 	"time"
 
 	"github.com/Mino829/umlgen/internal/config"
-	"github.com/Mino829/umlgen/internal/focus"
 	"github.com/Mino829/umlgen/internal/fsidentity"
 	"github.com/Mino829/umlgen/internal/language"
-	"github.com/Mino829/umlgen/internal/packagegraph"
-	"github.com/Mino829/umlgen/internal/plantuml"
 	"github.com/Mino829/umlgen/internal/renderer"
 	"github.com/Mino829/umlgen/internal/scanner"
 	"github.com/Mino829/umlgen/internal/watch"
 )
 
-// The child flag registrations remain the authority for names, arity and defaults.
-// The common projection below contains only options used to resolve watch scope.
+// The child flag registrations remain the authority for names, arity and
+// defaults; planning resolves configuration with the child's own loader.
 type watchParsedOptions struct {
+	diagram            string
 	class              classOptions
 	pkg                packageOptions
 	fs                 *flag.FlagSet
-	set                map[string]bool
 	interval, debounce time.Duration
 }
 
 func parseWatchOptions(diagram string, args []string, inherited commonOptions) (watchParsedOptions, []string, error) {
-	o := watchParsedOptions{interval: 500 * time.Millisecond, debounce: 250 * time.Millisecond}
+	o := watchParsedOptions{diagram: diagram, interval: 500 * time.Millisecond, debounce: 250 * time.Millisecond}
 	o.fs = flag.NewFlagSet("watch "+diagram, flag.ContinueOnError)
 	o.fs.SetOutput(io.Discard)
 	if diagram == "package" {
@@ -56,19 +53,17 @@ func parseWatchOptions(diagram string, args []string, inherited commonOptions) (
 		}
 		return o, nil, cleanFlagError(err)
 	}
-	o.set = make(map[string]bool)
-	o.fs.Visit(func(f *flag.Flag) { o.set[f.Name] = true })
-	if diagram == "package" {
-		p := o.pkg
-		o.class = classOptions{
-			commonOptions: p.commonOptions, output: p.output, format: p.format,
-			language: p.language, title: p.title, focus: p.focus, direction: p.direction,
-			relationKinds: p.relationKinds, depth: p.depth, excludes: p.excludes,
-			layoutDirection: p.layoutDirection, skinParams: p.skinParams,
-			rendererType: p.rendererType, serverURL: p.serverURL, renderTimeout: p.renderTimeout,
-		}
-	}
+	set := make(map[string]bool)
+	o.fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	o.class.set, o.pkg.set = set, set
 	return o, normalized, nil
+}
+
+func (o watchParsedOptions) common() commonOptions {
+	if o.diagram == "package" {
+		return o.pkg.commonOptions
+	}
+	return o.class.commonOptions
 }
 
 func parseWatchRequest(args []string, inherited commonOptions) (watchRequest, bool, error) {
@@ -93,7 +88,7 @@ func parseWatchRequest(args []string, inherited commonOptions) (watchRequest, bo
 		return watchRequest{}, false, &watchAttemptError{code: exitArgs, err: err}
 	}
 	child := watchWithoutFlags(normalized, o.fs, "interval", "debounce")
-	return watchRequest{diagram: diagram, args: child, common: o.class.commonOptions, interval: o.interval, debounce: o.debounce}, false, nil
+	return watchRequest{diagram: diagram, args: child, common: o.common(), interval: o.interval, debounce: o.debounce}, false, nil
 }
 
 // Consume values using registered arity, not their spelling: --title --output
@@ -127,41 +122,30 @@ func watchWithoutFlags(args []string, definitions *flag.FlagSet, names ...string
 }
 
 func validateWatchOptions(diagram string, o watchParsedOptions) error {
-	c := o.class
 	if o.interval <= 0 {
 		return errors.New("--interval must be greater than zero")
 	}
 	if o.debounce < 0 {
 		return errors.New("--debounce must be zero or greater")
 	}
-	if c.verbose && c.quiet {
-		return errors.New("--verbose and --quiet cannot be used together")
-	}
-	if o.fs.NArg() > 1 {
-		return fmt.Errorf("%s accepts at most one target", diagram)
-	}
-	if c.depth < 0 {
-		return errors.New("--depth must be zero or greater")
-	}
-	if o.set["depth"] && c.focus == "" {
-		return errors.New("--depth requires --focus")
-	}
-	if diagram == "package" && o.set["focus"] && c.focus == "" {
-		return errors.New("--focus must not be empty")
-	}
-	if _, err := focus.ParseDirection(c.direction); err != nil {
-		return err
-	}
-	if c.direction != "both" && c.focus == "" {
-		return errors.New("--direction requires --focus")
-	}
-	if c.noRelations && c.relationKinds != "" {
-		return errors.New("--relations and --no-relations cannot be used together")
-	}
-	if c.relationKinds != "" || diagram == "package" && o.set["relations"] {
-		if _, err := parseRelationKinds(c.relationKinds); err != nil {
+	// Relation kinds are checked here too, so a typo fails before any
+	// configuration or filesystem access.
+	if diagram == "package" {
+		if err := validatePackageRequest(o.pkg, o.fs.NArg(), ""); err != nil {
 			return err
 		}
+		if o.pkg.set["relations"] {
+			_, err := parseRelationKinds(o.pkg.relationKinds)
+			return err
+		}
+		return nil
+	}
+	if _, err := validateClassRequest(o.class, o.fs.NArg(), false); err != nil {
+		return err
+	}
+	if o.class.relationKinds != "" {
+		_, err := parseRelationKinds(o.class.relationKinds)
+		return err
 	}
 	return nil
 }
@@ -186,8 +170,8 @@ func resolveWatchPlanInputs(req watchRequest) (watchPlan, error) {
 	if err := validateWatchOptions(req.diagram, o); err != nil {
 		return watchPlan{}, err
 	}
-	c := o.class
-	configPath := c.configPath
+	common := o.common()
+	configPath := common.configPath
 	if configPath == "" {
 		configPath = config.DefaultFile
 	}
@@ -199,48 +183,30 @@ func resolveWatchPlanInputs(req watchRequest) (watchPlan, error) {
 	if err := watchSnapshotFile(configSnapshot, configPath, true); err != nil {
 		return watchPlan{}, err
 	}
-	cfg, loadedPath, err := config.Load(c.configPath, c.configPath != "")
-	if err != nil {
-		return watchPlan{}, err
-	}
-	if req.diagram == "package" && !cfg.Output.FileSet {
-		cfg.Output.File = "package-diagram.puml"
-	}
-	config.ResolvePaths(&cfg, loadedPath)
-	if c.language != "" || req.diagram == "package" && o.set["language"] {
-		cfg.Language = strings.ToLower(c.language)
-		if req.diagram == "package" {
-			cfg.Language = strings.TrimSpace(cfg.Language)
+	// Resolve with the child's loader so the plan and each generation agree
+	// on precedence, validation and error text.
+	var cfg config.Config
+	var render renderer.Config
+	var title string
+	if req.diagram == "package" {
+		s, err := loadPackageConfiguration(o.pkg, "")
+		if err != nil {
+			return watchPlan{}, err
 		}
-	}
-	if o.set["output"] || o.set["o"] {
-		cfg.Output.File = c.output
-	}
-	if o.set["format"] || o.set["f"] {
-		cfg.Output.Format = strings.ToLower(c.format)
-		if req.diagram == "package" {
-			cfg.Output.Format = strings.TrimSpace(cfg.Output.Format)
+		cfg, render, title = s.cfg, s.render, s.plant.Title
+	} else {
+		s, err := loadClassConfiguration(o.class, false)
+		if err != nil {
+			return watchPlan{}, err
 		}
+		cfg, render, title = s.cfg, s.render, s.opts.Title
 	}
-	if err := validateOutputPath(cfg.Output.File); err != nil {
-		return watchPlan{}, err
-	}
-	if cfg.Output.Format != "plantuml" && cfg.Output.Format != "svg" && cfg.Output.Format != "png" {
-		return watchPlan{}, fmt.Errorf("unsupported format %q: expected plantuml, svg or png", cfg.Output.Format)
-	}
-	if o.set["exclude"] {
-		cfg.Exclude = append([]string(nil), c.excludes...)
-	}
-	if err := validateWatchConfig(req.diagram, o, &cfg); err != nil {
-		return watchPlan{}, err
-	}
-	configured := strings.ToLower(strings.TrimSpace(cfg.Language))
+	configured := cfg.Language
 	// Execution-ready arguments omit original output flags so the runner can
 	// prepend its staged --output safely, including before a user's -- delimiter.
-	plan := watchPlan{diagram: req.diagram, args: watchWithoutFlags(req.args, o.fs, "output", "o"), common: c.commonOptions,
-		output: diagramOutputPath(cfg.Output.File), format: cfg.Output.Format, title: c.title, snapshot: make(watch.Snapshot)}
+	plan := watchPlan{diagram: req.diagram, args: watchWithoutFlags(req.args, o.fs, "output", "o"), common: common,
+		output: diagramOutputPath(cfg.Output.File), format: cfg.Output.Format, title: title, renderer: render, snapshot: make(watch.Snapshot)}
 	plan.explain = o.fs.Lookup("explain").Value.String() == "true"
-	plan.renderer = renderer.Config{Type: renderer.Type(cfg.Renderer.Type), ServerURL: cfg.Renderer.ServerURL, Timeout: cfg.Renderer.Timeout, Context: c.ctx}
 	outputs := []string{plan.output}
 	if plan.format != "plantuml" {
 		outputs = append(outputs, strings.TrimSuffix(plan.output, filepath.Ext(plan.output))+"."+plan.format)
@@ -285,13 +251,7 @@ func resolveWatchPlanInputs(req watchRequest) (watchPlan, error) {
 	if plan.snapshot[configPath] != configSnapshot[configPath] {
 		return watchPlan{}, errors.New("configuration changed while resolving watch inputs")
 	}
-	targets := cfg.Source
-	if o.fs.NArg() == 1 {
-		targets = []string{o.fs.Arg(0)}
-	}
-	if len(targets) == 0 {
-		targets = []string{"."}
-	}
+	targets := diagramTargets(cfg.Source, o.fs.Args())
 	var liveTargets []string
 	directories := make(map[string]bool)
 	var markerDirectories map[string]bool
@@ -472,76 +432,6 @@ func resolveWatchPlanInputs(req watchRequest) (watchPlan, error) {
 		}
 	}
 	return plan, nil
-}
-
-func validateWatchConfig(diagram string, o watchParsedOptions, cfg *config.Config) error {
-	c := o.class
-	if c.packageGrouping != "" {
-		cfg.Layout.PackageGrouping = c.packageGrouping
-	}
-	if c.layoutDirection != "" || diagram == "package" && o.set["layout-direction"] {
-		cfg.Layout.Direction = c.layoutDirection
-	}
-	for _, setting := range c.skinParams {
-		key, value, ok := strings.Cut(setting, "=")
-		if !ok || strings.ContainsAny(setting, "\r\n") {
-			return errors.New("--skinparam requires a single-line key=value")
-		}
-		if cfg.Layout.SkinParams == nil {
-			cfg.Layout.SkinParams = make(map[string]string)
-		}
-		cfg.Layout.SkinParams[strings.TrimSpace(key)] = strings.TrimSpace(value)
-	}
-	if diagram == "package" {
-		p := o.pkg
-		if o.set["dependency-source"] {
-			cfg.Diagrams.Package.DependencySource = p.dependencySource
-		}
-		if o.set["external"] {
-			cfg.Diagrams.Package.External = p.external
-		}
-		if o.set["cycles"] {
-			cfg.Diagrams.Package.Cycles = p.cycles
-		}
-		mode := packagegraph.DependencySource(strings.ToLower(strings.TrimSpace(cfg.Diagrams.Package.DependencySource)))
-		if mode != packagegraph.DeclaredTypes && mode != packagegraph.Imports && mode != packagegraph.Both {
-			return fmt.Errorf("unsupported dependency source %q", mode)
-		}
-		external := strings.ToLower(strings.TrimSpace(cfg.Diagrams.Package.External))
-		if external != "hide" && external != "show" {
-			return fmt.Errorf("unsupported external visibility %q: expected hide or show", external)
-		}
-		cycles := packagegraph.CycleMode(strings.ToLower(strings.TrimSpace(cfg.Diagrams.Package.Cycles)))
-		if cycles != packagegraph.CyclesOff && cycles != packagegraph.CyclesMark && cycles != packagegraph.CyclesOnly {
-			return fmt.Errorf("unsupported cycle mode %q", cycles)
-		}
-		if o.set["relations"] && mode == packagegraph.Imports {
-			return errors.New("--relations cannot be combined with imports-only dependencies")
-		}
-		delete(cfg.Layout.SkinParams, "classAttributeIconSize")
-		// Explicit package skinparams do not inherit the class-only exception.
-		for _, setting := range c.skinParams {
-			key, _, _ := strings.Cut(setting, "=")
-			if strings.TrimSpace(key) == "classAttributeIconSize" {
-				return errors.New("unsupported package skinparam classAttributeIconSize")
-			}
-		}
-		if err := (plantuml.PackageOptions{Title: c.title, LayoutDirection: cfg.Layout.Direction, SkinParams: cfg.Layout.SkinParams}).Validate(); err != nil {
-			return err
-		}
-	} else if err := (plantuml.Options{PackageGrouping: cfg.Layout.PackageGrouping, LayoutDirection: cfg.Layout.Direction, SkinParams: cfg.Layout.SkinParams}).ValidateLayout(); err != nil {
-		return err
-	}
-	if o.set["renderer"] {
-		cfg.Renderer.Type = strings.ToLower(c.rendererType)
-	}
-	if o.set["server-url"] {
-		cfg.Renderer.ServerURL = c.serverURL
-	}
-	if o.set["render-timeout"] {
-		cfg.Renderer.Timeout = c.renderTimeout
-	}
-	return (renderer.Config{Type: renderer.Type(cfg.Renderer.Type), ServerURL: cfg.Renderer.ServerURL, Timeout: cfg.Renderer.Timeout}).Validate()
 }
 
 func watchAncestorDirectories(directories map[string]bool, directory string) {

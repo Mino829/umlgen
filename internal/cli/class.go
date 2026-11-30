@@ -14,7 +14,6 @@ import (
 	"github.com/Mino829/umlgen/internal/model"
 	"github.com/Mino829/umlgen/internal/plantuml"
 	"github.com/Mino829/umlgen/internal/relations"
-	"github.com/Mino829/umlgen/internal/renderer"
 )
 
 func runClass(args []string, inherited commonOptions, stdout, stderr io.Writer) (int, error) {
@@ -35,10 +34,11 @@ func runClassMode(
 	if err != nil {
 		return exitArgs, err
 	}
-	cfg, opts, loadedPath, err := loadClassConfiguration(o, diffSelection != nil)
+	settings, err := loadClassConfiguration(o, diffSelection != nil)
 	if err != nil {
 		return exitArgs, err
 	}
+	cfg, opts := settings.cfg, settings.opts
 	targets := cfg.Source
 	if len(positional) == 1 {
 		targets = positional
@@ -71,8 +71,8 @@ func runClassMode(
 		diffSelection.Deleted = matchingFiles(diffSelection.Deleted, sourceParser.MatchesPath)
 	}
 	if o.verbose {
-		if loadedPath != "" {
-			fmt.Fprintf(stdout, "Config file: %s\n", loadedPath)
+		if settings.loadedPath != "" {
+			fmt.Fprintf(stdout, "Config file: %s\n", settings.loadedPath)
 		}
 		for _, target := range targets {
 			fmt.Fprintf(stdout, "Target: %s\n", target)
@@ -209,8 +209,5 @@ func runClassMode(
 	if o.explain {
 		writeExplanation(stdout, explanation, analysis, opts)
 	}
-	return renderDiagram(cfg.Output.Format, pumlPath, renderer.Config{
-		Type: renderer.Type(cfg.Renderer.Type), ServerURL: cfg.Renderer.ServerURL,
-		Timeout: cfg.Renderer.Timeout, Context: o.ctx,
-	}, o.quiet, stdout, stderr)
+	return renderDiagram(cfg.Output.Format, pumlPath, settings.render, o.quiet, stdout, stderr)
 }

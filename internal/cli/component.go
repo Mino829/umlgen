@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/Mino829/umlgen/internal/component"
 	"github.com/Mino829/umlgen/internal/config"
@@ -19,55 +18,35 @@ import (
 	"github.com/Mino829/umlgen/internal/language"
 	"github.com/Mino829/umlgen/internal/packagegraph"
 	"github.com/Mino829/umlgen/internal/plantuml"
-	"github.com/Mino829/umlgen/internal/renderer"
 )
 
 type componentOptions struct {
 	commonOptions
-	boundary, output, format, language, title, mode, external string
-	rendererType, serverURL                                   string
-	renderTimeout                                             time.Duration
-	excludes                                                  stringList
-	noCache, explain                                          bool
+	diagramFlags
+	boundary, title, mode, external string
+	noCache, explain                bool
 }
 
 func runComponent(args []string, inherited commonOptions, stdout, stderr io.Writer) (int, error) {
 	o := componentOptions{commonOptions: inherited}
 	fs := flag.NewFlagSet("component", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	fs.StringVar(&o.boundary, "boundary-config", "", "")
 	fs.StringVar(&o.mode, "dependency-source", "", "")
 	fs.StringVar(&o.external, "external", "", "")
-	fs.StringVar(&o.language, "language", "", "")
-	fs.StringVar(&o.output, "output", "", "")
-	fs.StringVar(&o.output, "o", "", "")
-	fs.StringVar(&o.format, "format", "", "")
-	fs.StringVar(&o.format, "f", "", "")
 	fs.StringVar(&o.title, "title", "", "")
-	fs.StringVar(&o.rendererType, "renderer", "", "")
-	fs.StringVar(&o.serverURL, "server-url", "", "")
-	fs.DurationVar(&o.renderTimeout, "render-timeout", 0, "")
-	fs.Var(&o.excludes, "exclude", "")
 	fs.BoolVar(&o.noCache, "no-cache", false, "")
 	fs.BoolVar(&o.explain, "explain", false, "")
-	fs.StringVar(&o.configPath, "config", o.configPath, "")
-	fs.BoolVar(&o.quiet, "quiet", o.quiet, "")
-	fs.BoolVar(&o.quiet, "q", o.quiet, "")
-	fs.BoolVar(&o.verbose, "verbose", o.verbose, "")
-	fs.BoolVar(&o.verbose, "v", o.verbose, "")
-	normalized, err := normalizeDiagramArgs(args, fs)
+	o.registerOutput(fs)
+	o.registerSources(fs)
+	registerCommonFlags(fs, &o.commonOptions)
+	set, err := parseDiagramFlags(fs, args)
+	if errors.Is(err, flag.ErrHelp) {
+		printComponentHelp(stdout)
+		return exitOK, nil
+	}
 	if err != nil {
 		return exitArgs, err
 	}
-	if err = fs.Parse(normalized); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			printComponentHelp(stdout)
-			return exitOK, nil
-		}
-		return exitArgs, cleanFlagError(err)
-	}
-	set := make(map[string]bool)
-	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
 	if o.quiet && o.verbose {
 		return exitArgs, errors.New("--verbose and --quiet cannot be used together")
 	}
@@ -110,44 +89,11 @@ func runComponent(args []string, inherited commonOptions, stdout, stderr io.Writ
 	if external != "hide" && external != "show" {
 		return exitArgs, fmt.Errorf("unsupported external visibility %q", external)
 	}
-	if set["language"] {
-		cfg.Language = strings.ToLower(strings.TrimSpace(o.language))
-	}
-	if set["output"] || set["o"] {
-		cfg.Output.File = o.output
-	}
-	if set["format"] || set["f"] {
-		cfg.Output.Format = strings.ToLower(strings.TrimSpace(o.format))
-	}
-	if set["exclude"] {
-		cfg.Exclude = append([]string(nil), o.excludes...)
-	}
-	if set["renderer"] {
-		cfg.Renderer.Type = strings.ToLower(strings.TrimSpace(o.rendererType))
-	}
-	if set["server-url"] {
-		cfg.Renderer.ServerURL = o.serverURL
-	}
-	if set["render-timeout"] {
-		cfg.Renderer.Timeout = o.renderTimeout
-	}
-	if err := validateOutputPath(cfg.Output.File); err != nil {
+	renderOpts, err := applyDiagramFlags(o.ctx, &cfg, o.diagramFlags, set)
+	if err != nil {
 		return exitArgs, err
 	}
-	if cfg.Output.Format != "plantuml" && cfg.Output.Format != "svg" && cfg.Output.Format != "png" {
-		return exitArgs, fmt.Errorf("unsupported format %q: expected plantuml, svg or png", cfg.Output.Format)
-	}
-	renderOpts := renderer.Config{Type: renderer.Type(cfg.Renderer.Type), ServerURL: cfg.Renderer.ServerURL, Timeout: cfg.Renderer.Timeout}
-	if err = renderOpts.Validate(); err != nil {
-		return exitArgs, err
-	}
-	targets := cfg.Source
-	if fs.NArg() == 1 {
-		targets = []string{fs.Arg(0)}
-	}
-	if len(targets) == 0 {
-		targets = []string{"."}
-	}
+	targets := diagramTargets(cfg.Source, fs.Args())
 	backend, err := language.Select(cfg.Language, targets, cfg.Exclude, nil)
 	if err != nil {
 		return exitArgs, err
@@ -241,25 +187,17 @@ func runComponent(args []string, inherited commonOptions, stdout, stderr io.Writ
 	for _, d := range graph.Diagnostics {
 		fmt.Fprintf(stderr, "Warning: %s:%d: %s: %s\n", definition.Source, d.Line, d.Code, d.Message)
 	}
-	content, err := plantuml.GenerateComponent(graph, plantuml.ComponentOptions{Title: o.title})
-	if err != nil {
+	result := diagramResult{summary: fmt.Sprintf("Configured components: %d; displayed nodes: %d; inter-boundary dependencies: %d\n", len(definition.Components), len(graph.Nodes), len(graph.Dependencies))}
+	if result.content, err = plantuml.GenerateComponent(graph, plantuml.ComponentOptions{Title: o.title}); err != nil {
 		return exitError, err
 	}
-	path := diagramOutputPath(cfg.Output.File)
-	if err = writeDiagram(path, content); err != nil {
-		return exitOutput, err
-	}
-	if !o.quiet {
-		fmt.Fprintf(stdout, "Configured components: %d; displayed nodes: %d; inter-boundary dependencies: %d\nGenerated %s\n", len(definition.Components), len(graph.Nodes), len(graph.Dependencies), path)
-	}
 	if o.explain {
-		fmt.Fprint(stdout, explain.FormatComponent(report))
+		result.explanation = explain.FormatComponent(report)
 	}
-	var incomplete error
 	if len(report.Failures) > 0 {
-		incomplete = errors.New("component source analysis is incomplete; diagram and diagnostics were preserved")
+		result.incomplete = errors.New("component source analysis is incomplete; diagram and diagnostics were preserved")
 	}
-	return renderIncompleteDiagram(cfg.Output.Format, path, renderOpts, o.quiet, stdout, stderr, incomplete)
+	return finishDiagram(cfg, renderOpts, o.quiet, result, stdout, stderr)
 }
 
 func captureComponentModules(graph packagegraph.Graph) ([]component.Module, error) {
