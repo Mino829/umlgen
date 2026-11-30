@@ -137,7 +137,7 @@ P1-05の内部APIに続き、P1-06で実際の`package` CLIからもlocal PlantU
 
 [gitdiff/gitdiff.go](../internal/gitdiff/gitdiff.go)は`git diff --name-status --find-renames`でJava/Goの変更パスを取得する。削除ファイルは比較元から`git show`で読み、追加／変更側は**現在の作業ツリー**から解析する。triple-dotの比較元はmerge-base。untrackedも追加対象へ含める。
 
-したがって、既定class図の`diff A..B`を「AとBの完全な静的モデル比較」と解釈してはいけない。rename/copyは新しいパスを変更扱いにし、変更されたファイルの全型に同じ変更区分を付ける。既存class diffには、変更ファイル内だけで削除された型・辺を完全復元する処理や、辺独自の追加／削除モデルはない。
+したがって、既定class図の`diff A..B`を「AとBの完全な静的モデル比較」と解釈してはいけない。renameは旧パスを削除・新パスを追加として完全修飾名で照合し、copyは新しいパスを変更扱いにし、変更されたファイルの全型に同じ変更区分を付ける。既存class diffには、変更ファイル内だけで削除された型・辺を完全復元する処理や、辺独自の追加／削除モデルはない。
 
 **Phase 1B実装済み:** `diff --diagram package`は別の`internal/gitsnapshot`経路で、両側の完全な選択ソースとmodule文脈を固定commitから読み、`internal/packagediff`で比較する。未変更ファイルに残る根拠も含め、根拠の減少と辺の消滅を分ける。既存class diffの既定・作業ツリー規約は変更しない。
 

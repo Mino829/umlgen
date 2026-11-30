@@ -2,9 +2,12 @@ package cli
 
 import (
 	"bytes"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Mino829/umlgen/internal/gitdiff"
 )
 
 func TestClassDiffScopesDeletedSourcesAndAutoLanguage(t *testing.T) {
@@ -153,6 +156,116 @@ func TestClassDiffScopesRenames(t *testing.T) {
 			checkColor(diagram, "MovedOut", "#lightcoral")
 			if !strings.Contains(strings.ToLower(diagram), "historical") {
 				t.Errorf("base declaration missing for moved file:\n%s", diagram)
+			}
+		})
+	}
+}
+
+func TestClassDiffReconcilesMovedDeclarations(t *testing.T) {
+	// Pad sources so Git's similarity check pairs the renamed files.
+	padding := func(language string) string {
+		var b strings.Builder
+		for i := range 12 {
+			if language == "java" {
+				fmt.Fprintf(&b, "    int helper%d() { return %d; }\n", i, i)
+			} else {
+				fmt.Fprintf(&b, "func helper%d() int { return %d }\n", i, i)
+			}
+		}
+		return b.String()
+	}
+	type step struct {
+		write  map[string]string
+		move   [2]string
+		remove string
+	}
+	tests := []struct {
+		name, language string
+		before         map[string]string
+		after          step
+		renamed        bool
+		want           map[string]string
+		absent         []string
+	}{
+		{
+			name: "go type moved between files", language: "go",
+			before: map[string]string{"review/a.go": "package review\n\ntype Server struct{ Old int }\n"},
+			after: step{remove: "review/a.go", write: map[string]string{
+				"review/b.go": "package review\n\ntype Server struct {\n\tNew  string\n\tPort int\n}\n\nfunc (s *Server) Start() error { return nil }\n",
+			}},
+			want:   map[string]string{"Server": "#lightyellow"},
+			absent: []string{"Old"},
+		},
+		{
+			name: "go rename drops type", language: "go",
+			before: map[string]string{"review/a.go": "package review\n\ntype Keep struct{ Kept int }\n\ntype Gone struct{ Lost int }\n\n" + padding("go")},
+			after: step{move: [2]string{"review/a.go", "review/b.go"}, write: map[string]string{
+				"review/b.go": "package review\n\ntype Keep struct{ Kept int }\n\ntype Fresh struct{ Born int }\n\n" + padding("go"),
+			}},
+			renamed: true,
+			want:    map[string]string{"Keep": "#lightyellow", "Gone": "#lightcoral", "Fresh": "#palegreen"},
+		},
+		{
+			name: "java move changes package", language: "java",
+			before: map[string]string{"src/a/Foo.java": "package a;\n\nclass Foo {\n" + padding("java") + "}\n"},
+			after: step{move: [2]string{"src/a/Foo.java", "src/b/Foo.java"}, write: map[string]string{
+				"src/b/Foo.java": "package b;\n\nclass Foo {\n" + padding("java") + "}\n",
+			}},
+			renamed: true,
+			want:    map[string]string{"a.Foo": "#lightcoral", "b.Foo": "#palegreen"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := packageDiffRepo(t, tt.language)
+			for name, content := range tt.before {
+				packageCLIWrite(t, filepath.Join(root, name), content)
+			}
+			base := packageDiffCommit(t, root, "before move")
+			if tt.after.move[0] != "" {
+				packageCLIWrite(t, filepath.Join(root, tt.after.move[1]), "")
+				runGit(t, root, "mv", "-f", "--", tt.after.move[0], tt.after.move[1])
+			}
+			if tt.after.remove != "" {
+				runGit(t, root, "rm", "--", tt.after.remove)
+			}
+			for name, content := range tt.after.write {
+				packageCLIWrite(t, filepath.Join(root, name), content)
+			}
+			head := packageDiffCommit(t, root, "after move")
+			selection, err := gitdiff.Analyze(root, base+".."+head)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if renamed := len(selection.RenamedFrom) != 0; renamed != tt.renamed {
+				t.Fatalf("Git rename detected = %v; want %v (%v)", renamed, tt.renamed, selection.RenamedFrom)
+			}
+			output := filepath.Join(t.TempDir(), "change.puml")
+			var stdout, stderr bytes.Buffer
+			code, err := Run([]string{"diff", base + ".." + head, "--no-cache", "--quiet", "-o", output}, &stdout, &stderr)
+			if code != exitOK || err != nil {
+				t.Fatalf("diff: %d %v\n%s\n%s", code, err, &stdout, &stderr)
+			}
+			diagram := packageCLIRead(t, output)
+			for name, color := range tt.want {
+				pkg, simple, qualified := strings.Cut(name, ".")
+				if !qualified {
+					simple = pkg
+				}
+				var matches []string
+				for line := range strings.SplitSeq(diagram, "\n") {
+					if strings.Contains(line, `"`+simple+`" as `) && (!qualified || strings.Contains(line, " as T_"+pkg+"_"+simple+" ")) {
+						matches = append(matches, line)
+					}
+				}
+				if len(matches) != 1 || !strings.Contains(matches[0], color) {
+					t.Errorf("%s: want one declaration colored %s, got %q:\n%s", name, color, matches, diagram)
+				}
+			}
+			for _, unwanted := range tt.absent {
+				if strings.Contains(diagram, unwanted) {
+					t.Errorf("stale member %q in diagram:\n%s", unwanted, diagram)
+				}
 			}
 		})
 	}

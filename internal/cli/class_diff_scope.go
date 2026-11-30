@@ -93,14 +93,15 @@ func scopeClassDiff(selection *gitdiff.Result, targets, excludes []string) (live
 				break
 			}
 		}
+		// Compare a rename like a deletion plus an addition: base declarations
+		// still present become modified, vanished names deleted, new names added.
 		if from, ok := selection.RenamedFrom[name]; ok {
 			basePath := filepath.Join(root, filepath.FromSlash(from))
-			wasIncluded := includesBase(basePath)
-			switch {
-			case wasIncluded && !included:
+			if includesBase(basePath) {
 				deleted = append(deleted, from)
 				changed = append(changed, basePath)
-			case !wasIncluded && included:
+			}
+			if included {
 				selection.Current[name] = model.Added
 			}
 		}
