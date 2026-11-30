@@ -534,3 +534,36 @@ func TestAbsoluteRootAliasPreservesDeletedTargetsAndSourceSymlinkPolicy(t *testi
 		t.Fatal("source symlink through a root alias was widened to a repository scan")
 	}
 }
+
+func TestCaseInsensitiveCheckoutsMapTargetsToTreeSpelling(t *testing.T) {
+	root := repository(t)
+	put(t, root, "Src/Main/App.java", "package Main; class App {}")
+	before := commit(t, root, "mixed-case source")
+	want := filepath.Join(root, "Src", "Main", "App.java")
+	git(t, root, "config", "core.ignorecase", "false")
+	if _, err := gitsnapshot.Load(before, []string{"src/main"}, nil); err == nil || !strings.Contains(err.Error(), "either Git snapshot") {
+		t.Fatalf("case-sensitive checkout accepted another spelling: %v", err)
+	}
+	git(t, root, "config", "core.ignorecase", "true")
+	for _, target := range []string{"src/main", "SRC/MAIN/app.JAVA", filepath.Join(root, "src", "main")} {
+		pair := load(t, before, []string{target}, nil)
+		if got := files(pair.After); len(got) != 1 || got[want] == "" {
+			t.Fatalf("target %q did not select the tree spelling %s: %#v", target, want, got)
+		}
+		if pair.After.Files[0].Context != filepath.Dir(want) {
+			t.Fatalf("context does not use the tree spelling: %q", pair.After.Files[0].Context)
+		}
+	}
+	// A case variant only in the index: ignorecase would fold its directory.
+	git(t, root, "config", "core.ignorecase", "false")
+	blob := git(t, root, "hash-object", "-w", "--", "Src/Main/App.java")
+	git(t, root, "update-index", "--add", "--cacheinfo", "100644,"+blob+",src/main/Other.java")
+	git(t, root, "commit", "-q", "-m", "case variant")
+	git(t, root, "config", "core.ignorecase", "true")
+	if pair := load(t, before+"..HEAD", []string{"Src/Main"}, nil); len(pair.After.Files) != 1 || pair.After.Files[0].Path != want {
+		t.Fatalf("exact tree spelling did not win: %#v", pair.After.Files)
+	}
+	if _, err := gitsnapshot.Load(before+"..HEAD", []string{"SRC/MAIN"}, nil); err == nil || !strings.Contains(err.Error(), "differing only in case") {
+		t.Fatalf("ambiguous case variants were not rejected: %v", err)
+	}
+}
