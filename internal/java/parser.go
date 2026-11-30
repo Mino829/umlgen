@@ -348,8 +348,10 @@ func parseParameters(parameters *sitter.Node, source []byte) []model.Parameter {
 		default:
 			continue
 		}
-		nameNode := param.ChildByFieldName("name")
-		typeNode := param.ChildByFieldName("type")
+		nameNode, typeNode := param.ChildByFieldName("name"), param.ChildByFieldName("type")
+		if param.Kind() == "spread_parameter" {
+			nameNode, typeNode = spreadParameterParts(param)
+		}
 		if nameNode == nil || typeNode == nil {
 			continue
 		}
@@ -565,4 +567,23 @@ func SortTypes(types []model.Type) {
 	sort.Slice(types, func(i, j int) bool {
 		return types[i].QualifiedName() < types[j].QualifiedName()
 	})
+}
+
+// spreadParameterParts returns the name and type nodes of a varargs parameter.
+// tree-sitter-java's spread_parameter has no name/type fields: the type is the
+// first child that is not modifiers, and the name lives in variable_declarator.
+func spreadParameterParts(param *sitter.Node) (name, typ *sitter.Node) {
+	for i := uint(0); i < param.NamedChildCount(); i++ {
+		child := param.NamedChild(i)
+		switch child.Kind() {
+		case "modifiers", "annotation", "marker_annotation":
+		case "variable_declarator":
+			name = child.ChildByFieldName("name")
+		default:
+			if typ == nil {
+				typ = child
+			}
+		}
+	}
+	return name, typ
 }
