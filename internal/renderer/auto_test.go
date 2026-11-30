@@ -86,9 +86,10 @@ func installRendererHelpers(t *testing.T, names ...string) string {
 }
 
 func TestRenderAutoAvailableCommandFailure(t *testing.T) {
-	dir := installRendererHelpers(t, "plantuml")
+	dir := installRendererHelpers(t, "plantuml", "java")
 	t.Setenv("PATH", dir)
-	t.Setenv("PLANTUML_JAR", "")
+	t.Setenv("PLANTUML_JAR", filepath.Join(dir, "plantuml.jar"))
+	t.Setenv("UMLGEN_RENDERER_HELPER_JAVA", "success")
 	t.Setenv("UMLGEN_RENDERER_HELPER", "1")
 	for _, tc := range []struct {
 		mode string
@@ -117,6 +118,9 @@ func TestRenderAutoAvailableCommandFailure(t *testing.T) {
 			if strings.Contains(err.Error(), "renderer was not found") || strings.Contains(err.Error(), "Install the plantuml command") {
 				t.Fatalf("available command failure was reported as unavailable: %v", err)
 			}
+			if strings.Contains(err.Error(), "PLANTUML_JAR:") {
+				t.Fatalf("attempted a JAR fallback after local rendering failed: %v", err)
+			}
 			switch tc.mode {
 			case "failure":
 				var exitErr *exec.ExitError
@@ -140,50 +144,57 @@ func TestRenderAutoAvailableCommandFailure(t *testing.T) {
 	}
 }
 
-func TestRenderAutoJarFallback(t *testing.T) {
-	available := installRendererHelpers(t, "plantuml", "java")
-	missing := installRendererHelpers(t, "java")
+func TestRenderAutoJarFallbackWhenLocalCommandMissing(t *testing.T) {
+	t.Setenv("PATH", installRendererHelpers(t, "java"))
 	t.Setenv("UMLGEN_RENDERER_HELPER", "1")
-	t.Setenv("UMLGEN_RENDERER_HELPER_PLANTUML", "failure")
-	for _, local := range []string{"available", "missing"} {
-		for _, jar := range []string{"success", "failure"} {
-			t.Run(local+"/"+jar, func(t *testing.T) {
-				path := filepath.Join(t.TempDir(), "diagram.puml")
-				if err := os.WriteFile(path, []byte("@startuml\n@enduml\n"), 0o644); err != nil {
+	for _, jar := range []string{"success", "failure"} {
+		t.Run(jar, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "diagram.puml")
+			if err := os.WriteFile(path, []byte("@startuml\n@enduml\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PLANTUML_JAR", filepath.Join(filepath.Dir(path), "plantuml.jar"))
+			t.Setenv("UMLGEN_RENDERER_HELPER_JAVA", jar)
+			out, err := Render("png", path, Config{Type: TypeAuto, Timeout: 5 * time.Second})
+			if jar == "success" {
+				if err != nil {
 					t.Fatal(err)
 				}
-				commandDir := available
-				if local == "missing" {
-					commandDir = missing
+				data, readErr := os.ReadFile(out)
+				if readErr != nil || string(data) != "mock image" {
+					t.Fatalf("unexpected fallback output: data=%q err=%v", data, readErr)
 				}
-				t.Setenv("PATH", commandDir)
-				t.Setenv("PLANTUML_JAR", filepath.Join(filepath.Dir(path), "plantuml.jar"))
-				t.Setenv("UMLGEN_RENDERER_HELPER_JAVA", jar)
-				out, err := Render("png", path, Config{Type: TypeAuto, Timeout: 5 * time.Second})
-				if jar == "success" {
-					if err != nil {
-						t.Fatal(err)
-					}
-					data, readErr := os.ReadFile(out)
-					if readErr != nil || string(data) != "mock image" {
-						t.Fatalf("unexpected fallback output: data=%q err=%v", data, readErr)
-					}
-					return
-				}
-				if err == nil || !strings.Contains(err.Error(), "local command:") || !strings.Contains(err.Error(), "PLANTUML_JAR:") || !strings.Contains(err.Error(), "Syntax error at line 3") {
-					t.Fatalf("fallback failure lost renderer diagnostics: %v", err)
-				}
-				var exitErr *exec.ExitError
-				if !errors.As(err, &exitErr) || exitErr.ExitCode() != 7 {
-					t.Fatalf("fallback exit cause was lost: %v", err)
-				}
-				if local == "missing" && !errors.Is(err, exec.ErrNotFound) {
-					t.Fatalf("local lookup cause was lost: %v", err)
-				}
-				if strings.Contains(err.Error(), "Install the plantuml command") {
-					t.Fatalf("fallback execution failure recommended installation: %v", err)
-				}
-			})
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "local command:") || !strings.Contains(err.Error(), "PLANTUML_JAR:") || !strings.Contains(err.Error(), "Syntax error at line 3") {
+				t.Fatalf("fallback failure lost renderer diagnostics: %v", err)
+			}
+			var exitErr *exec.ExitError
+			if !errors.As(err, &exitErr) || exitErr.ExitCode() != 7 {
+				t.Fatalf("fallback exit cause was lost: %v", err)
+			}
+			if !errors.Is(err, exec.ErrNotFound) {
+				t.Fatalf("local lookup cause was lost: %v", err)
+			}
+			if strings.Contains(err.Error(), "Install the plantuml command") {
+				t.Fatalf("fallback execution failure recommended installation: %v", err)
+			}
+		})
+	}
+}
+
+func TestIsWindowsBatchShim(t *testing.T) {
+	for _, tc := range []struct {
+		goos, binary string
+		want         bool
+	}{
+		{"windows", "plantuml.bat", true},
+		{"windows", "plantuml.CMD", true},
+		{"windows", "plantuml.exe", false},
+		{"darwin", "plantuml.bat", false},
+	} {
+		if got := isWindowsBatchShim(tc.goos, tc.binary); got != tc.want {
+			t.Errorf("isWindowsBatchShim(%q, %q) = %t, want %t", tc.goos, tc.binary, got, tc.want)
 		}
 	}
 }

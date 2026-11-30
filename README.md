@@ -998,7 +998,7 @@ Get-Command umlgen
 
 ### SVG/PNGが生成されない
 
-`auto`レンダラーは、コマンド未検出と実行失敗を区別して表示します。`renderer was not found`の場合はPlantUMLのインストールとPATHを確認してください。`renderer failed`の場合は、併記された構文エラー・終了ステータス・タイムアウトなどの原因を確認してください。`PLANTUML_JAR`が設定されている場合のフォールバックは維持し、画像生成に失敗しても元の`.puml`ファイルは残します。
+`auto`レンダラーは、コマンド未検出と実行失敗を区別して表示します。`renderer was not found`の場合はPlantUMLのインストールとPATHを確認してください。`renderer failed`の場合は、併記された構文エラー・終了ステータス・タイムアウトなどの原因を確認してください。ローカルコマンドを検出できない場合や、Scoop のように直接起動できない Windows バッチ shim しかない場合に限り、設定済みの `PLANTUML_JAR` を使います。ローカルコマンドの実行失敗やタイムアウトを JAR で再試行せず、元の `.puml` ファイルは残します。
 
 ```bash
 # macOS

@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -100,14 +101,25 @@ func Render(format, pumlPath string, cfg Config) (string, error) {
 	case TypeLocal:
 		return renderLocal(ctx, format, pumlPath)
 	default: // auto
-		return renderAuto(ctx, format, pumlPath, cfg)
+		return renderAuto(ctx, format, pumlPath)
 	}
 }
 
-func renderAuto(ctx context.Context, format, pumlPath string, cfg Config) (string, error) {
-	localPath, localErr := renderLocal(ctx, format, pumlPath)
+func renderAuto(ctx context.Context, format, pumlPath string) (string, error) {
+	binary, localErr := exec.LookPath("plantuml")
 	if localErr == nil {
-		return localPath, nil
+		if isWindowsBatchShim(runtime.GOOS, binary) {
+			localErr = fmt.Errorf("local PlantUML batch shim cannot be run directly: %w", exec.ErrNotFound)
+		} else {
+			path, err := runCommand(ctx, exec.CommandContext(ctx, binary, typeFlag(format), pumlPath), format, pumlPath)
+			if err != nil {
+				return "", fmt.Errorf("PlantUML renderer failed. local command: %w", err)
+			}
+			return path, nil
+		}
+	}
+	if !errors.Is(localErr, exec.ErrNotFound) {
+		return "", fmt.Errorf("PlantUML renderer failed. local command: %w", localErr)
 	}
 	if jar := os.Getenv("PLANTUML_JAR"); jar != "" {
 		jarPath, jarErr := renderJar(ctx, format, pumlPath)
@@ -116,9 +128,6 @@ func renderAuto(ctx context.Context, format, pumlPath string, cfg Config) (strin
 		}
 		return "", fmt.Errorf("PlantUML renderer failed. local command: %w; PLANTUML_JAR: %w", localErr, jarErr)
 	}
-	if !errors.Is(localErr, exec.ErrNotFound) {
-		return "", fmt.Errorf("PlantUML renderer failed. local command: %w", localErr)
-	}
 	return "", fmt.Errorf(`PlantUML renderer was not found.
 local command error: %w
 To render images, choose one of:
@@ -126,6 +135,13 @@ To render images, choose one of:
   2. Set PLANTUML_JAR to the path of plantuml.jar.
   3. Set renderer to "server" in .umlgen.yaml and provide server_url.
 The .puml file has still been generated.`, localErr)
+}
+
+// Windows batch shims (such as Scoop's) cannot be run directly by
+// exec.CommandContext. Treat them as unavailable in auto mode only.
+func isWindowsBatchShim(goos, binary string) bool {
+	ext := strings.ToLower(filepath.Ext(binary))
+	return goos == "windows" && (ext == ".bat" || ext == ".cmd")
 }
 
 func renderLocal(ctx context.Context, format, pumlPath string) (string, error) {
