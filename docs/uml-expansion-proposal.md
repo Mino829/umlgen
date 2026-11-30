@@ -143,7 +143,7 @@ P1-05の内部APIに続き、P1-06で実際の`package` CLIからもlocal PlantU
 
 #### 解析キャッシュ
 
-[javacache/cache.go](../internal/javacache/cache.go)は名前にJavaを含むが両言語で使う。parser schema、バージョン、解析設定からsignatureを作り、signatureとソース内容のSHA-256をキーにする。図の表示・renderer等はCLI側で解析キーから除外する。P1-02では`SourceUnit`をJSON保存し、型0件もhitにする。読み込み時にunit／宣言のパスと型のファイル別import参照を復元する。AST・ソース本文・パス・実行時PackagePathは保存しない。
+[javacache/cache.go](../internal/javacache/cache.go)は名前にJavaを含むが両言語で使う。parser schemaとバージョンからsignatureを作り、signatureとソース内容のSHA-256をキーにする。設定（解析対象・exclude・図の表示・renderer等）は解析結果に影響しないためキーに含めない。P1-02では`SourceUnit`をJSON保存し、型0件もhitにする。読み込み時にunit／宣言のパスと型のファイル別import参照を復元する。AST・ソース本文・パス・実行時PackagePathは保存しない。
 
 **初回調査で再現した問題（P1-01で修正済み）:** 同じ`package domain; type User ...`のバイト列を、`module example.com/a`と`module example.com/b`へ配置し、共通の空キャッシュでA→Bの順に実行した。Bはcache hitになり`example.com/a.User`を出した。Bを`--no-cache`で実行すると正しく`example.com/b.User`になった。ファイル内容のキーにmodule文脈がなく、読み込み時にも`Type.Package`を再計算しないためだった。
 

@@ -94,7 +94,7 @@ PlantUML aliasは出力時の局所名。クラスは安全化した完全名の
 
 `--explain`の抜粋は解析に渡した同一バイト列から作り、現在のファイルを再読込しない。削除ファイルはGit比較元のバイト列と出典を使う。ソース本文・AST・端末向け文章は共通宣言モデルやcacheへ入れない。ファイルの解析失敗、未対応構文、参照の未解決／既知の範囲外、意味解析の型エラーは別の情報であり、欠落した辺を「依存なし」と解釈しない。
 
-`internal/javacache`は名前によらず両言語の構文cacheで、version／parser schema／解析設定と内容hashをキーにする。`SourceUnit`を保存し、hit時に物理パスとimport参照を復元した後、現在のGo module等を再束縛する。表示条件・rendererは解析設定から外す。今回の変更はcache形式やparser schemaを変更せず、関係解析と投影を実行ごとに行う。cold／warm／無効の意味が一致することが契約である。意味解析backendはこの構文cacheを流用しない。
+`internal/javacache`は名前によらず両言語の構文cacheで、version／parser schemaと内容hashをキーにする。parserは内容以外の入力に依存しないため、設定（解析対象・exclude・出力・表示条件・renderer）はキーに含めず、class／package／component／watchで同じエントリーを共有する。`SourceUnit`を保存し、hit時に物理パスとimport参照を復元した後、現在のGo module等を再束縛する。エントリーの最終利用はファイルの更新日時で記録し、30日間使われないエントリーを1日1回までの走査で削除する。関係解析と投影は実行ごとに行う。cold／warm／無効の意味が一致することが契約である。意味解析backendはこの構文cacheを流用しない。
 
 class diffは変更ファイルの型に色を付け、現在の作業ツリーと削除ファイルのGit baseを使う既存方式。変更型を複数seedにして同じ解析graphをfocusする。完全な二snapshot構造比較には変換しない。package diffは既存の固定commit snapshot＋文脈付きpackage graphの別経路を維持する。
 

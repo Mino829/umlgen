@@ -95,7 +95,7 @@ func BenchmarkWarmJavaCache(b *testing.B) {
 	if err := os.WriteFile(sourcePath, source, 0o600); err != nil {
 		b.Fatal(err)
 	}
-	cache, err := javacache.Open("benchmark", map[string]string{"language": "java"})
+	cache, err := javacache.Open("benchmark")
 	if err != nil {
 		b.Fatal(err)
 	}

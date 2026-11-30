@@ -146,7 +146,7 @@ func TestCommittedSourcesAndModuleRenameIgnoreAllWorkingState(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("UMLGEN_CACHE_DIR", t.TempDir())
-	cache, err := javacache.OpenFor("snapshot-test", "go", golang.SchemaVersion, nil, golang.ParseSource)
+	cache, err := javacache.OpenFor("snapshot-test", "go", golang.SchemaVersion, golang.ParseSource)
 	if err != nil {
 		t.Fatal(err)
 	}
