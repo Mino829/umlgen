@@ -663,3 +663,43 @@ class Outer {
 		t.Fatalf("annotation argument changed method modifiers: %#v", got.Methods)
 	}
 }
+
+func TestParseVarargsParameters(t *testing.T) {
+	source := `package sample;
+
+class Converter<T> {
+    U conv(List<? extends B> in, B... rest) { return null; }
+    void names(final @NonNull String... xs) {}
+    void generic(List<T>... lists) {}
+    void arrays(int[]... rows) {}
+}`
+
+	unit, err := ParseSource("Converter.java", []byte(source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(unit.Types) != 1 {
+		t.Fatalf("types = %#v", unit.Types)
+	}
+	want := [][]model.Parameter{
+		{{Name: "in", Type: "List<? extends B>"}, {Name: "rest", Type: "B..."}},
+		{{Name: "xs", Type: "String..."}},
+		{{Name: "lists", Type: "List<T>..."}},
+		{{Name: "rows", Type: "int[]..."}},
+	}
+	methods := unit.Types[0].Methods
+	if len(methods) != len(want) {
+		t.Fatalf("methods = %#v", methods)
+	}
+	for i, method := range methods {
+		if len(method.Parameters) != len(want[i]) {
+			t.Fatalf("method %s parameters = %#v, want %#v", method.Name, method.Parameters, want[i])
+		}
+		for j, parameter := range method.Parameters {
+			if parameter.Name != want[i][j].Name || parameter.Type != want[i][j].Type {
+				t.Errorf("method %s parameter %d = %s: %s, want %s: %s", method.Name, j,
+					parameter.Name, parameter.Type, want[i][j].Name, want[i][j].Type)
+			}
+		}
+	}
+}
