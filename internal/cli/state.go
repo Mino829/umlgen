@@ -144,8 +144,8 @@ func runState(args []string, inherited commonOptions, stdout, stderr io.Writer) 
 	if set["render-timeout"] {
 		cfg.Renderer.Timeout = o.renderTimeout
 	}
-	if cfg.Output.File == "" {
-		return exitArgs, errors.New("output path must not be empty")
+	if err := validateOutputPath(cfg.Output.File); err != nil {
+		return exitArgs, err
 	}
 	if cfg.Output.Format != "plantuml" && cfg.Output.Format != "svg" && cfg.Output.Format != "png" {
 		return exitArgs, fmt.Errorf("unsupported format %q: expected plantuml, svg or png", cfg.Output.Format)

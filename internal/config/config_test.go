@@ -409,6 +409,16 @@ func TestResolvePathsPreservesAbsolutePaths(t *testing.T) {
 	}
 }
 
+func TestResolvePathsKeepsOutputTrailingSeparator(t *testing.T) {
+	dir := t.TempDir()
+	cfg := Defaults()
+	cfg.Output.File = "diagrams" + string(filepath.Separator)
+	ResolvePaths(&cfg, filepath.Join(dir, ".umlgen.yaml"))
+	if want := filepath.Join(dir, "diagrams") + string(filepath.Separator); cfg.Output.File != want {
+		t.Fatalf("resolved output = %q, want %q", cfg.Output.File, want)
+	}
+}
+
 func TestTemplateLeavesCommandOutputDefaultsAvailable(t *testing.T) {
 	cfg, path := loadConfigYAML(t, Template)
 	if cfg.Output.FileSet || cfg.Output.File != "class-diagram.puml" || cfg.Output.Format != "plantuml" {

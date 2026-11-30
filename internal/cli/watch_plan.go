@@ -218,8 +218,8 @@ func resolveWatchPlanInputs(req watchRequest) (watchPlan, error) {
 			cfg.Output.Format = strings.TrimSpace(cfg.Output.Format)
 		}
 	}
-	if cfg.Output.File == "" {
-		return watchPlan{}, errors.New("output path must not be empty")
+	if err := validateOutputPath(cfg.Output.File); err != nil {
+		return watchPlan{}, err
 	}
 	if cfg.Output.Format != "plantuml" && cfg.Output.Format != "svg" && cfg.Output.Format != "png" {
 		return watchPlan{}, fmt.Errorf("unsupported format %q: expected plantuml, svg or png", cfg.Output.Format)

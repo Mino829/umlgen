@@ -12,6 +12,7 @@ import (
 	"github.com/Mino829/umlgen/internal/focus"
 	"github.com/Mino829/umlgen/internal/plantuml"
 	"github.com/Mino829/umlgen/internal/relations"
+	"github.com/Mino829/umlgen/internal/renderer"
 )
 
 type classOptions struct {
@@ -212,6 +213,12 @@ func loadClassConfiguration(o classOptions, diff bool) (config.Config, plantuml.
 	}
 	if cfg.Output.Format != "plantuml" && cfg.Output.Format != "svg" && cfg.Output.Format != "png" {
 		return cfg, opts, loadedPath, fmt.Errorf("unsupported format: %s\nSupported formats: plantuml, svg, png", cfg.Output.Format)
+	}
+	if err := validateOutputPath(cfg.Output.File); err != nil {
+		return cfg, opts, loadedPath, err
+	}
+	if err := (renderer.Config{Type: renderer.Type(cfg.Renderer.Type), ServerURL: cfg.Renderer.ServerURL, Timeout: cfg.Renderer.Timeout}).Validate(); err != nil {
+		return cfg, opts, loadedPath, err
 	}
 	opts = plantuml.Options{
 		Title: o.title, ShowFields: cfg.Members.Fields, ShowMethods: cfg.Members.Methods,

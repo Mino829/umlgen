@@ -272,8 +272,13 @@ func ResolvePaths(c *Config, configPath string) {
 			c.Source[i] = filepath.Join(base, source)
 		}
 	}
-	if c.Output.File != "" && !filepath.IsAbs(c.Output.File) {
-		c.Output.File = filepath.Join(base, c.Output.File)
+	if file := c.Output.File; file != "" && !filepath.IsAbs(file) {
+		c.Output.File = filepath.Join(base, file)
+		// Join drops a trailing separator; keep it so the CLI still rejects a
+		// directory-like output instead of writing a sibling ".puml" file.
+		if os.IsPathSeparator(file[len(file)-1]) {
+			c.Output.File += string(filepath.Separator)
+		}
 	}
 	if path := c.Diagrams.State.StateConfig; path != "" && !filepath.IsAbs(path) {
 		c.Diagrams.State.StateConfig = filepath.Join(base, path)
