@@ -174,6 +174,28 @@ func TestMethodsFromSeparateFilesAreMerged(t *testing.T) {
 	}
 }
 
+func TestMergedChangeIsIndependentOfDeclarationOrder(t *testing.T) {
+	for _, parts := range [][2]model.ChangeKind{
+		{model.Added, model.Unchanged}, {model.Unchanged, model.Added},
+		{model.Modified, model.Added}, {model.Added, model.Modified},
+	} {
+		types := Finalize([]model.Type{
+			{Package: "sample", Name: "Server", Kind: model.Struct, Source: "server.go", Line: 1, Change: parts[0]},
+			{Package: "sample", Name: "Server", Kind: model.Struct, Source: "start.go", ReceiverOnly: true, Change: parts[1]},
+		})
+		if len(types) != 1 || types[0].Change != model.Modified {
+			t.Errorf("parts %q merged to %#v; want one modified type", parts, types)
+		}
+	}
+	types := Finalize([]model.Type{
+		{Package: "sample", Name: "Server", Kind: model.Struct, Change: model.Added},
+		{Package: "sample", Name: "Server", Kind: model.Struct, ReceiverOnly: true, Change: model.Added},
+	})
+	if len(types) != 1 || types[0].Change != model.Added {
+		t.Errorf("added parts merged to %#v; want one added type", types)
+	}
+}
+
 func TestEmbeddedInterfaceMethodsAreRequired(t *testing.T) {
 	types := Finalize([]model.Type{
 		{

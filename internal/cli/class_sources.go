@@ -23,6 +23,10 @@ func collectClassSources(files []string, o classOptions, cfg config.Config, sour
 		CaptureSource: o.explain, Verbose: o.verbose,
 	}, stdout, stderr)
 	var result classSourceResult
+	var liveNames map[string]bool
+	if diffSelection != nil {
+		liveNames = make(map[string]bool)
+	}
 	for _, file := range files {
 		if o.ctx != nil && o.ctx.Err() != nil {
 			return result, o.ctx.Err()
@@ -54,6 +58,9 @@ func collectClassSources(files []string, o classOptions, cfg config.Config, sour
 			result.knownTypes = append(result.knownTypes, found...)
 		}
 		for _, t := range found {
+			if liveNames != nil {
+				liveNames[t.QualifiedName()] = true
+			}
 			if includePackage(t.Package, o.include) && !excludePackage(t.Package, cfg.Exclude) {
 				if diffSelection != nil {
 					if change, ok := diffSelection.ChangeFor(t.Source); ok {
@@ -71,6 +78,10 @@ func collectClassSources(files []string, o classOptions, cfg config.Config, sour
 	if diffSelection == nil {
 		return result, nil
 	}
+	// A base declaration whose name still exists moved between files (or is one
+	// part of a split Go type): the current type changed and the copy is stale.
+	liveCount := len(result.types)
+	moved := map[string]bool{}
 	for _, deleted := range diffSelection.Deleted {
 		content, err := diffSelection.ReadDeleted(deleted)
 		if err != nil {
@@ -94,14 +105,25 @@ func collectClassSources(files []string, o classOptions, cfg config.Config, sour
 			continue
 		}
 		sourceParser.BindContext(unit)
-		found := unit.Types
-		if o.explain {
-			result.knownTypes = append(result.knownTypes, found...)
-		}
-		for _, t := range found {
+		for _, t := range unit.Types {
+			name := t.QualifiedName()
+			if liveNames[name] {
+				moved[name] = true
+				continue
+			}
+			if o.explain {
+				result.knownTypes = append(result.knownTypes, t)
+			}
 			if includePackage(t.Package, o.include) && !excludePackage(t.Package, cfg.Exclude) {
 				t.Change = model.Deleted
 				result.types = append(result.types, t)
+			}
+		}
+	}
+	if len(moved) != 0 {
+		for i := range result.types[:liveCount] {
+			if moved[result.types[i].QualifiedName()] {
+				result.types[i].Change = model.Modified
 			}
 		}
 	}

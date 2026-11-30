@@ -440,8 +440,10 @@ func mergeType(target *model.Type, source model.Type) {
 	target.Methods = appendUniqueMethods(target.Methods, source.Methods...)
 	target.Extends = appendUnique(target.Extends, source.Extends...)
 	target.Implements = appendUnique(target.Implements, source.Implements...)
-	if source.Change != model.Unchanged {
-		target.Change = source.Change
+	// Parts of one type from files with different changes mean the type existed
+	// before and still exists, so it was modified regardless of merge order.
+	if source.Change != target.Change {
+		target.Change = model.Modified
 	}
 	for _, imported := range source.Imports {
 		found := false
