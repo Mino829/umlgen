@@ -418,7 +418,7 @@ umlgen diff HEAD~1..HEAD ./src --diagram package --language go \
 - package差分の単一revisionは`revision..HEAD`。`A..B`は両commit、`A...B`はmerge-baseとBを比較し、完全なSHAを図・説明に残します。working tree・staged・untrackedは含めません。
 - 辺の追加／削除、同じ辺の根拠変更、変更なしの文脈を区別し、`types`／`imports`を比較前後別に表示します。行移動・ソースhashだけの変化は依存変更にしません。ファイルrenameは根拠変更、package／module identityの変更は削除＋追加で、renameの推測統合はしません。
 - `--external`／`--cycles only`は比較後の両側unionを絞る表示条件です。片側で循環から外れただけの辺を削除扱いにしません。型関係の`--relations`とimportの独立性も維持します。
-- 部分解析失敗は不確かな差分と診断を生成して終了コード3、片側全件失敗は既存出力を保持して終了コード3。未解決／曖昧な参照があるpackageの辺や関係する循環では、不確かな追加・削除・解消を断定しません。
+- 部分解析失敗は不確かな差分と診断を生成して終了コード3、片側全件失敗は既存出力を保持して終了コード3。未解決／曖昧な参照が届き得るpackageへの辺や関係する循環では、不確かな追加・削除・解消を断定しません。JDK等の解析対象外を明示importした型や、Goで解析対象のpackage名に該当しない`time.Time`等の外部selectorは、他の辺の判定を妨げません。
 - invocation時の設定・include／excludeを両commitへ同じ条件で適用します。対象はGit repo内のパス。片側で削除済みの対象も指定でき、選択したsource symlink／submoduleは明示エラーにします。build条件や外部本文は解析しません。
 - package差分では`--focus`／`--depth`／`--direction`とclass専用flagを拒否します。全体package図のfocusと既存class diffの近傍指定は従来どおりです。
 

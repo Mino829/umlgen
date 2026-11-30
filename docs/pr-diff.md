@@ -123,7 +123,7 @@ package差分ではGitの`refs/replace`を無効にしてrevision解決・merge-
 - 根拠の意味と元ファイルをmultisetとして比較します。行番号・byte span・ソースhash・順序だけの変化は無視し、重複importの件数は保持します。ソースfileのrenameは根拠変更、package名・module名・moduleディレクトリの変更はidentityの削除＋追加。曖昧なrenameの推測はしません。
 - `--explain`は追加／削除根拠の位置・hash・各Git snapshotの最大3行の抜粋と、両側の失敗・未解決・既知の非表示対象を表示します。現在のファイルを再読込せず、説明の有無で図は変えません。
 - `--external hide|show`と`--cycles off|mark|only`は通常package図と共通ですが、**比較は表示を絞る前の両側graph**で行います。cycles-onlyはどちらかの側で循環に属するpackageのunionを表示し、残っている辺を偽の削除へ変換しません。
-- SCCは種類とメンバー集合で比較し、分割／統合はグループの削除／追加として表示します。呼出経路やコンパイル可否ではありません。解析失敗時は不確か、未解決／曖昧参照があるsource packageの辺や関係する循環も確定的な追加・削除・解消にしません。無関係のpackageまで一律に未解決扱いにはしません。
+- SCCは種類とメンバー集合で比較し、分割／統合はグループの削除／追加として表示します。呼出経路やコンパイル可否ではありません。解析失敗時は不確か、未解決／曖昧参照が届き得る辺（曖昧参照の候補package、または解析対象のpackageへ束縛し得る未解決参照を持つsource packageの辺）や関係する循環も確定的な追加・削除・解消にしません。解析対象外だけに束縛される参照（JDK等の明示import、Goの外部selector）は判定を妨げず、無関係のpackageまで一律に未解決扱いにはしません。
 - 未対応のJava module宣言等でpackage所属の完全性を確認できない場合、辺や循環だけでなくpackage自体の追加・削除も不確かとして表示します。未対応入力から「packageが消滅した」と断定しません。
 
 対応flagは`--dependency-source`、`--external`、`--cycles`、`--relations`、`--include`、`--exclude`、`--language`、`--no-cache`、`--explain`、配置・出力・renderer設定。`--focus`／`--depth`／`--direction`とclass専用flagは拒否します。関数呼出しや外部依存本文の比較は対象外です。

@@ -262,3 +262,87 @@ func TestPackageDiffUnresolvedTargetKeepsCycleChangeUncertain(t *testing.T) {
 		})
 	}
 }
+
+func packageDiffEdgeKind(t *testing.T, diagram, from, to string) string {
+	t.Helper()
+	nodes := packageCLINodes(diagram)
+	alias := func(name string) string {
+		for label, id := range nodes {
+			if strings.HasPrefix(label, name+`\n`) {
+				return id
+			}
+		}
+		t.Fatalf("missing endpoint %q:\n%s", name, diagram)
+		return ""
+	}
+	prefix := alias(from) + " -["
+	for _, line := range strings.Split(diagram, "\n") {
+		if !strings.HasPrefix(line, prefix) || !strings.Contains(line, "]-> "+alias(to)+" : [") {
+			continue
+		}
+		_, label, _ := strings.Cut(line, " : [")
+		kind, _, _ := strings.Cut(label, "]")
+		return kind
+	}
+	t.Fatalf("missing dependency change %s -> %s:\n%s", from, to, diagram)
+	return ""
+}
+
+func TestPackageDiffExternalReferencesDoNotBlockRemoval(t *testing.T) {
+	for _, language := range []string{"java", "go"} {
+		t.Run(language, func(t *testing.T) {
+			root := packageDiffRepo(t, language)
+			first := filepath.Join(root, "a", "First.java")
+			before := "package a;\nimport java.time.Instant;\nimport b.Model;\nimport c.Other;\nclass First { Instant at; Model model; Other other; }\n"
+			// The JDK import is external; Model is ambiguous only because the
+			// unknown on-demand import may also declare it, and still reaches b.
+			after := "package a;\nimport java.time.Instant;\nimport b.*;\nimport missing.*;\nclass First { Instant at; Model model; }\n"
+			// Go removes both edges first; a later selector reaching b through an
+			// unindexed alias declaration may denote any package again.
+			reaching := ""
+			if language == "go" {
+				first = filepath.Join(root, "a", "first.go")
+				before = "package a\nimport (\n    \"time\"\n    \"example.test/diff/b\"\n    \"example.test/diff/c\"\n)\ntype First struct {\n    At time.Time\n    Model b.Model\n    Other c.Other\n}\n"
+				after = "package a\nimport \"time\"\ntype First struct {\n    At time.Time\n}\n"
+				reaching = "package a\nimport (\n    \"time\"\n    \"example.test/diff/b\"\n)\ntype First struct {\n    At time.Time\n    Model b.Alias\n}\n"
+			}
+			packageCLIWrite(t, first, before)
+			packageDiffSource(t, root, language, "b", "Model", "")
+			packageDiffSource(t, root, language, "c", "Other", "")
+			base := packageDiffCommit(t, root, "external and internal dependencies")
+			packageCLIWrite(t, first, after)
+			head := packageDiffCommit(t, root, "drop internal dependencies")
+			output := filepath.Join(t.TempDir(), "external.puml")
+			name := func(pkg string) string { return pkg }
+			if language == "go" {
+				name = func(pkg string) string { return "example.test/diff/" + pkg }
+			}
+			kinds := func(revisions string) (string, string) {
+				t.Helper()
+				packageCLISuccess(t, "diff", revisions, "--diagram=package", "--language", language, "--quiet", "-o", output)
+				diagram := packageCLIRead(t, output)
+				return packageDiffEdgeKind(t, diagram, name("a"), name("b")), packageDiffEdgeKind(t, diagram, name("a"), name("c"))
+			}
+			toB, toC := kinds(base + ".." + head)
+			if toC != "removed" {
+				t.Errorf("external reference blocked removal a -> c: %q", toC)
+			}
+			wantB := "uncertain; incomplete analysis"
+			if language == "go" {
+				wantB = "removed"
+			}
+			if toB != wantB {
+				t.Errorf("a -> b = %q; want %q", toB, wantB)
+			}
+			if reaching == "" {
+				return
+			}
+			packageCLIWrite(t, first, reaching)
+			packageCLIWrite(t, filepath.Join(root, "b", "alias.go"), "package b\ntype Alias = Model\n")
+			last := packageDiffCommit(t, root, "reference b through an alias")
+			if toB, toC = kinds(base + ".." + last); toB != "uncertain; incomplete analysis" || toC != "uncertain; incomplete analysis" {
+				t.Errorf("selector reaching b proved removals: a -> b %q, a -> c %q", toB, toC)
+			}
+		})
+	}
+}

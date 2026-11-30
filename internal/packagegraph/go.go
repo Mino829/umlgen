@@ -12,11 +12,11 @@ func (i *resolverIndex) resolveGoImport(source Source, imported model.Import) re
 	if len(packages) == 0 {
 		return resolutionResult{Status: External, Target: Target{Package: PackageID{
 			Language: "go", Context: source.Context, Name: imported.Name,
-		}}}
+		}}, Exhaustive: true}
 	}
 	for _, id := range packages {
 		if id.Context == source.Context {
-			return resolutionResult{Status: Resolved, Target: Target{Package: id}}
+			return resolutionResult{Status: Resolved, Target: Target{Package: id}, Exhaustive: true}
 		}
 	}
 	targets := make([]Target, len(packages))
@@ -50,7 +50,7 @@ func (i *resolverIndex) resolveGoType(source Source, reference string, inferred 
 		if unknownDotPackage && result.Status == Resolved {
 			// An unavailable dot import may export this name too. A known
 			// singleton is evidence, not proof that ownership is unique.
-			return resolutionResult{Status: Ambiguous, Candidates: []Target{result.Target}}
+			return resolutionResult{Status: Ambiguous, Candidates: []Target{result.Target}, Exhaustive: result.Exhaustive}
 		}
 		return result
 	}
@@ -89,6 +89,9 @@ func (i *resolverIndex) resolveGoType(source Source, reference string, inferred 
 		if matched {
 			return mergeGoResolutions(results)
 		}
+		// Every analyzed import has a known package name, so an unmatched
+		// qualifier (such as time in time.Time) cannot denote an analyzed package.
+		return resolutionResult{Status: Unresolved, Exhaustive: true}
 	}
 
 	return resolutionResult{Status: Unresolved}
@@ -118,7 +121,7 @@ func (i *resolverIndex) goImportedType(source Source, imported model.Import, nam
 	packages := i.resolveGoImport(source, imported)
 	if packages.Status == External {
 		if !allowExternal {
-			return resolutionResult{Status: Unresolved}
+			return resolutionResult{Status: Unresolved, Exhaustive: true}
 		}
 		packages.Target.Type = imported.Name + "." + name
 		return packages
@@ -128,13 +131,14 @@ func (i *resolverIndex) goImportedType(source Source, imported model.Import, nam
 
 func (i *resolverIndex) goTypesFromPackages(packages resolutionResult, reference string) resolutionResult {
 	var targets []Target
-	found := false
+	found, missing := false, false
 	for _, target := range goResolutionTargets(packages) {
 		types := i.goTypesInPackage(target.Package, reference)
 		if len(types) == 0 {
 			// Preserve uncertain package ownership rather than selecting another
 			// context merely because its snapshot includes this declaration.
 			targets = append(targets, target)
+			missing = true
 			continue
 		}
 		found = true
@@ -143,7 +147,10 @@ func (i *resolverIndex) goTypesFromPackages(packages resolutionResult, reference
 	if !found {
 		return resolutionResult{Status: Unresolved}
 	}
-	return resolveTargets(targets)
+	// A package without the indexed declaration may alias it to any package.
+	result := resolveTargets(targets)
+	result.Exhaustive = result.Exhaustive && !missing
+	return result
 }
 
 func goResolutionTargets(result resolutionResult) []Target {
@@ -163,6 +170,9 @@ func mergeGoResolutions(results []resolutionResult) resolutionResult {
 		targets = append(targets, goResolutionTargets(result)...)
 	}
 	resolved := resolveTargets(targets)
+	for _, result := range results {
+		resolved.Exhaustive = resolved.Exhaustive && result.Exhaustive
+	}
 	if resolved.Status == Resolved {
 		for _, result := range results {
 			if result.Status == External && result.Target == resolved.Target {
