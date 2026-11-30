@@ -410,14 +410,7 @@ class CompilerBridge {
             if(select instanceof MemberSelectTree member) {
                 TreePath path=paths.get(member.getExpression());
                 if(path!=null) receiver=trees.getTypeMirror(path);
-            } else if(select!=null) {
-                TreePath path=paths.get(tree);
-                while(path!=null && !(path.getLeaf() instanceof ClassTree)) path=path.getParentPath();
-                if(path!=null) {
-                    Element enclosing=trees.getElement(path);
-                    if(enclosing!=null) receiver=enclosing.asType();
-                }
-            }
+            } else if(select!=null) receiver=implicitReceiver(paths.get(tree),method);
             boolean finalReceiver=receiver instanceof DeclaredType type && type.asElement().getModifiers().contains(Modifier.FINAL);
             boolean direct=method.getKind()==ElementKind.CONSTRUCTOR || flags.contains(Modifier.STATIC) || flags.contains(Modifier.PRIVATE) || flags.contains(Modifier.FINAL) || method.getEnclosingElement().getModifiers().contains(Modifier.FINAL) || finalReceiver || superCall;
             Decl local=methods.get(method);
@@ -443,6 +436,16 @@ class CompilerBridge {
                 e.put("label",selector(method));
             }
             out.add(e);
+        }
+        /** javac binds an unqualified call to the innermost enclosing class having the method as a member, e.g. Outer.this from inner, local and anonymous classes. */
+        TypeMirror implicitReceiver(TreePath path,ExecutableElement method) {
+            TypeMirror innermost=null,owner=types.erasure(method.getEnclosingElement().asType());
+            for(;path!=null;path=path.getParentPath()) {
+                if(!(path.getLeaf() instanceof ClassTree) || !(trees.getElement(path) instanceof TypeElement type)) continue;
+                if(innermost==null) innermost=type.asType();
+                if(types.isSubtype(types.erasure(type.asType()),owner)) return type.asType();
+            }
+            return innermost;
         }
         Map<String,Object> program() throws Exception {
             List<Object> files=new ArrayList<>(),callables=new ArrayList<>();
