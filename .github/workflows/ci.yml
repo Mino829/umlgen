@@ -179,12 +179,31 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
+          # A shared -InstallDir: uninstall must keep files umlgen did not write.
           $installDir = Join-Path $env:RUNNER_TEMP 'umlgen-installer-test'
+          New-Item -ItemType Directory -Path $installDir | Out-Null
+          $unrelatedFile = Join-Path $installDir 'unrelated.txt'
+          Set-Content -LiteralPath $unrelatedFile -Value 'not installed by umlgen'
           ./scripts/install-windows.ps1 `
             -Version v0.3.0 `
             -InstallDir $installDir `
             -InstallPlantUML `
             -SkipPathUpdate
+
+          $installedNames = @(
+            Get-ChildItem -LiteralPath $installDir -Force |
+              Where-Object Name -ne 'unrelated.txt' |
+              ForEach-Object Name
+          )
+          $manifest = @(Get-Content -LiteralPath (Join-Path $installDir '.umlgen-files.txt'))
+          foreach ($name in ($installedNames | Where-Object { $_ -ne '.umlgen-files.txt' })) {
+            if ($manifest -notcontains $name) {
+              throw "The Windows installer did not record '$name' in its manifest."
+            }
+          }
+          if ($manifest -notcontains 'umlgen.exe' -or $manifest -notcontains 'plantuml.exe') {
+            throw 'The Windows installer manifest is missing umlgen.exe or plantuml.exe.'
+          }
 
           $env:Path = "$installDir;$env:Path"
           & "$installDir\umlgen.exe" version
@@ -204,10 +223,49 @@ jobs:
           ./scripts/uninstall-windows.ps1 `
             -InstallDir $installDir `
             -SkipPathUpdate `
+            -WhatIf
+          if (-not (Test-Path -LiteralPath (Join-Path $installDir 'umlgen.exe'))) {
+            throw 'The Windows uninstaller removed files under -WhatIf.'
+          }
+
+          ./scripts/uninstall-windows.ps1 `
+            -InstallDir $installDir `
+            -SkipPathUpdate `
             -Confirm:$false
 
-          if (Test-Path $installDir) {
-            throw 'The Windows uninstaller did not remove the install directory.'
+          foreach ($name in $installedNames) {
+            if (Test-Path -LiteralPath (Join-Path $installDir $name)) {
+              throw "The Windows uninstaller left '$name'."
+            }
+          }
+          if (-not (Test-Path -LiteralPath $unrelatedFile -PathType Leaf) -or
+              (Get-Content -LiteralPath $unrelatedFile) -cne 'not installed by umlgen') {
+            throw 'The Windows uninstaller removed an unrelated file in the install directory.'
+          }
+
+          # A dedicated directory is removed once the listed files are gone.
+          $dedicatedDir = Join-Path $env:RUNNER_TEMP 'umlgen-uninstall-dedicated'
+          New-Item -ItemType Directory -Path $dedicatedDir | Out-Null
+          foreach ($name in 'umlgen.exe', 'plantuml.exe', 'plantuml-runtime.dll') {
+            Set-Content -LiteralPath (Join-Path $dedicatedDir $name) -Value $name
+          }
+          Set-Content -LiteralPath (Join-Path $dedicatedDir '.umlgen-files.txt') `
+            -Value 'plantuml-runtime.dll', 'plantuml.exe', 'umlgen.exe'
+          ./scripts/uninstall-windows.ps1 -InstallDir $dedicatedDir -SkipPathUpdate -Confirm:$false
+          if (Test-Path -LiteralPath $dedicatedDir) {
+            throw 'The Windows uninstaller did not remove the emptied install directory.'
+          }
+
+          # Installs from older installers have no manifest: remove only umlgen.exe.
+          $legacyDir = Join-Path $env:RUNNER_TEMP 'umlgen-uninstall-legacy'
+          New-Item -ItemType Directory -Path $legacyDir | Out-Null
+          foreach ($name in 'umlgen.exe', 'plantuml.exe', 'unrelated.txt') {
+            Set-Content -LiteralPath (Join-Path $legacyDir $name) -Value $name
+          }
+          ./scripts/uninstall-windows.ps1 -InstallDir $legacyDir -SkipPathUpdate -Confirm:$false
+          $remaining = @(Get-ChildItem -LiteralPath $legacyDir -Force | ForEach-Object Name | Sort-Object)
+          if (($remaining -join ',') -cne 'plantuml.exe,unrelated.txt') {
+            throw "Legacy uninstall left unexpected files: $($remaining -join ', ')"
           }
       - name: Verify public demo
         if: runner.os == 'Linux'

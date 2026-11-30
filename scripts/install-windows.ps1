@@ -252,6 +252,31 @@ function Add-UserPathEntry {
     }
 }
 
+function Read-InstalledFileManifest {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Path
+    )
+
+    if (-not (Test-Path -LiteralPath $Path)) {
+        return @()
+    }
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+        throw "The install manifest '$Path' must be a regular file."
+    }
+    $names = @()
+    foreach ($line in [IO.File]::ReadAllLines($Path)) {
+        if ([string]::IsNullOrWhiteSpace($line)) {
+            continue
+        }
+        if ($line -cnotmatch '\A[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9_-])?\z') {
+            throw "The install manifest '$Path' contains an invalid file name."
+        }
+        $names += $line
+    }
+    return $names
+}
+
 # PowerShell's location can differ from the process working directory used by
 # System.IO; resolve once so staging and atomic replacement use the same path.
 $InstallDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($InstallDir)
@@ -306,6 +331,16 @@ try {
             -DestinationDirectory $plantUMLExtractDir -IncludeDlls
     }
 
+    # The uninstaller deletes only files listed here (plus umlgen.exe), so a
+    # shared -InstallDir keeps unrelated files. Keep earlier entries: a
+    # reinstall without -InstallPlantUML leaves those files in place.
+    $manifestPath = Join-Path $InstallDir '.umlgen-files.txt'
+    $installedFiles = [Collections.Generic.SortedSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($name in @(Read-InstalledFileManifest -Path $manifestPath)) {
+        [void]$installedFiles.Add($name)
+    }
+    [void]$installedFiles.Add('umlgen.exe')
+
     # Stage on the destination filesystem. Replace is atomic for an existing
     # executable, so validation/copy errors leave the previous install intact.
     New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
@@ -327,9 +362,22 @@ try {
     $stagedInstall = $null
 
     if ($InstallPlantUML) {
-        Get-ChildItem -LiteralPath $plantUMLExtractDir -File |
-            Copy-Item -Destination $InstallDir -Force
+        $plantUMLFiles = @(Get-ChildItem -LiteralPath $plantUMLExtractDir -File)
+        $plantUMLFiles | Copy-Item -Destination $InstallDir -Force
+        foreach ($file in $plantUMLFiles) {
+            [void]$installedFiles.Add($file.Name)
+        }
     }
+
+    $stagedInstall = Join-Path $InstallDir ('.umlgen-install-' + [Guid]::NewGuid().ToString('N') + '.tmp')
+    [IO.File]::WriteAllLines($stagedInstall, [string[]]@($installedFiles))
+    if ([IO.File]::Exists($manifestPath)) {
+        [IO.File]::Replace($stagedInstall, $manifestPath, $null)
+    }
+    else {
+        [IO.File]::Move($stagedInstall, $manifestPath)
+    }
+    $stagedInstall = $null
 
     if (-not $SkipPathUpdate) {
         Add-UserPathEntry -Directory $InstallDir
