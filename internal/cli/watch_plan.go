@@ -40,11 +40,9 @@ func parseWatchOptions(diagram string, args []string, inherited commonOptions) (
 	if diagram == "package" {
 		o.pkg.commonOptions = inherited
 		registerPackageFlags(o.fs, &o.pkg)
-	} else if diagram == "class" {
+	} else {
 		o.class.commonOptions = inherited
 		registerClassFlags(o.fs, &o.class)
-	} else {
-		return o, nil, fmt.Errorf("watch supports only class and package diagrams, not %q", diagram)
 	}
 	o.fs.DurationVar(&o.interval, "interval", o.interval, "")
 	o.fs.DurationVar(&o.debounce, "debounce", o.debounce, "")
@@ -75,8 +73,14 @@ func parseWatchOptions(diagram string, args []string, inherited commonOptions) (
 
 func parseWatchRequest(args []string, inherited commonOptions) (watchRequest, bool, error) {
 	diagram := "class"
-	if len(args) > 0 && (args[0] == "class" || args[0] == "package") {
-		diagram, args = args[0], args[1:]
+	if len(args) > 0 {
+		switch args[0] {
+		case "class", "package":
+			diagram, args = args[0], args[1:]
+		case "sequence", "activity", "state", "component", "deployment":
+			// Never reinterpret another diagram kind as a class watch target.
+			return watchRequest{}, false, &watchAttemptError{code: exitArgs, err: fmt.Errorf("watch supports only class and package diagrams, not %q; to watch a directory with that name, use ./%s", args[0], args[0])}
+		}
 	}
 	o, normalized, err := parseWatchOptions(diagram, args, inherited)
 	if errors.Is(err, flag.ErrHelp) {
@@ -241,6 +245,9 @@ func resolveWatchPlanInputs(req watchRequest) (watchPlan, error) {
 	if plan.format != "plantuml" {
 		outputs = append(outputs, strings.TrimSuffix(plan.output, filepath.Ext(plan.output))+"."+plan.format)
 	}
+	// Resolve outputs once per plan; collision checks then inspect each input
+	// only, instead of resolving and stat-ing both names per input and output.
+	outputInfos := make([]os.FileInfo, len(outputs))
 	for i := range outputs {
 		if filepath.Base(outputs[i]) == "go.mod" {
 			return watchPlan{}, fmt.Errorf("watch output must not overwrite Go module metadata: %s", outputs[i])
@@ -257,6 +264,9 @@ func resolveWatchPlanInputs(req watchRequest) (watchPlan, error) {
 		}
 		if statErr == nil && !info.Mode().IsRegular() {
 			return watchPlan{}, fmt.Errorf("watch output must be a regular file, not a symlink or directory: %s", outputs[i])
+		}
+		if statErr == nil {
+			outputInfos[i] = info
 		}
 		physical, err := fsidentity.Resolve(outputs[i])
 		if err != nil {
@@ -388,6 +398,7 @@ func resolveWatchPlanInputs(req watchRequest) (watchPlan, error) {
 	watchExcludes = append(watchExcludes, outputs...)
 	plan.excludes = watchExcludes
 	var selected []string
+	checked := make(map[string]bool, len(candidates))
 	if configured != "" && configured != "auto" || len(candidates) > 0 {
 		backend, err := language.Select(cfg.Language, liveTargets, watchExcludes, nil)
 		if err != nil {
@@ -397,15 +408,14 @@ func resolveWatchPlanInputs(req watchRequest) (watchPlan, error) {
 		// reclassified as disposable generated content by the output exclusion.
 		for _, file := range candidates {
 			if backend.MatchesPath(file) {
-				for _, output := range outputs {
-					collides, err := watchSameFile(file, output)
-					if err != nil {
-						return watchPlan{}, err
-					}
-					if collides {
-						return watchPlan{}, fmt.Errorf("watch output %s collides with source input %s", output, file)
-					}
+				output, err := watchOutputCollision(file, outputs, outputInfos)
+				if err != nil {
+					return watchPlan{}, err
 				}
+				if output != "" {
+					return watchPlan{}, fmt.Errorf("watch output %s collides with source input %s", output, file)
+				}
+				checked[file] = true
 			}
 		}
 		selected, err = scanSourceFiles(liveTargets, watchExcludes, backend)
@@ -449,15 +459,16 @@ func resolveWatchPlanInputs(req watchRequest) (watchPlan, error) {
 			}
 		}
 	}
-	for _, output := range outputs {
-		for input := range plan.snapshot {
-			collides, err := watchSameFile(input, output)
-			if err != nil {
-				return watchPlan{}, err
-			}
-			if collides {
-				return watchPlan{}, fmt.Errorf("watch output %s collides with input %s", output, input)
-			}
+	for input := range plan.snapshot {
+		if checked[input] {
+			continue
+		}
+		output, err := watchOutputCollision(input, outputs, outputInfos)
+		if err != nil {
+			return watchPlan{}, err
+		}
+		if output != "" {
+			return watchPlan{}, fmt.Errorf("watch output %s collides with input %s", output, input)
 		}
 	}
 	return plan, nil
@@ -571,6 +582,38 @@ func watchSnapshotFile(snapshot watch.Snapshot, path string, optional bool) erro
 func watchStagePath(path string) bool {
 	slash := filepath.ToSlash(path)
 	return strings.HasPrefix(slash, ".umlgen-watch-") || strings.Contains(slash, "/.umlgen-watch-")
+}
+
+// watchOutputCollision returns the output that input names, or "". Outputs are
+// physical paths with their Lstat results from planning (nil while absent).
+// Polling therefore costs one Lstat per input; only links, whose physical name
+// may differ, and case-only name matches need watchSameFile's full resolution.
+func watchOutputCollision(input string, outputs []string, infos []os.FileInfo) (string, error) {
+	info, statErr := os.Lstat(input)
+	if statErr != nil && !os.IsNotExist(statErr) {
+		return "", statErr
+	}
+	exists := statErr == nil
+	for i, output := range outputs {
+		var collides bool
+		var err error
+		switch {
+		case exists && info.Mode()&os.ModeSymlink != 0:
+			collides, err = watchSameFile(input, output)
+		case exists && infos[i] != nil:
+			collides = os.SameFile(info, infos[i])
+		case strings.EqualFold(filepath.Base(input), filepath.Base(output)):
+			// An absent name has no inode; keep the case-only collision check.
+			collides, err = watchSameFile(input, output)
+		}
+		if err != nil {
+			return "", err
+		}
+		if collides {
+			return output, nil
+		}
+	}
+	return "", nil
 }
 
 func watchSameFile(a, b string) (bool, error) {

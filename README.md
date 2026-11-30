@@ -655,7 +655,7 @@ umlgen watch package ./src --language java --dependency-source both \
 umlgen watch class ./src --interval 1s --debounce 300ms --verbose
 ```
 
-- **Ctrl+Cで終了**します。進行中のrendererをキャンセルし、未公開stageを破棄して終了コード0で戻ります。通常のCLIと同じrenderer設定・期限・明示server送信規約を維持します。
+- **Ctrl+CまたはSIGTERMで終了**します（WindowsではconsoleのClose／logoff／shutdownもSIGTERM扱い）。進行中のrendererをキャンセルし、未公開stageを破棄して終了コード0で戻ります。通常のCLIと同じrenderer設定・期限・明示server送信規約を維持します。
 - `--interval`は内容snapshotのポーリング間隔で既定`500ms`、正数。`--debounce`は最後の変更後の静穏期間で既定`250ms`、0以上。連続保存をまとめ、世代を並行実行しません。生成中の変更も次の観測で処理し、入力が変わっていない失敗を無限retryしません。
 - 対象sourceの内容とファイル集合、共有設定ファイル（省略時`.umlgen.yaml`の新規作成も）、関係する`go.mod`とauto言語選択markerを監視します。同じmtimeを保った保存も内容hashで検知します。include／focusで非表示になる型も通常解析に必要なsourceなら対象です。exclude・Goのtest file除外は通常の規約を維持します。
 - 設定は毎回再読込し、source範囲・output・renderer等の変更を適用します。新しい出力先へ成功図を公開しても、以前の出力先は勝手に削除しません。起動時は有効な設定と存在するtargetが必要ですが、空directoryは明示的な空図を生成できます。開始後の最後のsource削除やroot削除でも古い型を空図へ置き換えます。
@@ -665,7 +665,7 @@ umlgen watch class ./src --interval 1s --debounce 300ms --verbose
 - Windowsの内容監視用読み取りは、読み取り中の入力の削除を妨げません。閲覧中の出力の置換がアクセス拒否になった場合は短時間だけ再試行し、置換できなければ失敗をstderrに記録します。
 - `--quiet`は通常の更新通知を抑え、失敗はstderrへ残します。`--explain`・`--verbose`・`--no-cache`も通常どおり利用できます。watchの時間設定はCLI専用で、新しいYAML namespaceは追加しません。
 
-変更がない回も、選択sourceの内容と関連metadataを読みます。大きなrepositoryでは対象／exclude／間隔を調整してください。Javaの構文解析はJDK不要ですが、画像はrenderer要件に従います。sequence／activity／state／component／deployment、Git diff、ブラウザ自動更新、任意commandの監視は対象外です。
+変更がない回も、選択sourceの内容と関連metadataを読みます。大きなrepositoryでは対象／exclude／間隔を調整してください。Javaの構文解析はJDK不要ですが、画像はrenderer要件に従います。sequence／activity／state／component／deployment、Git diff、ブラウザ自動更新、任意commandの監視は対象外です。`watch sequence`などの図種名は引数エラー（終了コード2）で、同名directoryを監視するには`./state`のように指定します。
 
 ## 解析キャッシュ
 
