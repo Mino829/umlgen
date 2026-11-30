@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/Mino829/umlgen/internal/config"
 	"github.com/Mino829/umlgen/internal/explain"
@@ -22,22 +21,31 @@ import (
 
 type packageOptions struct {
 	commonOptions
-	output, format, language, include, title string
-	dependencySource, external, cycles       string
-	focus, direction, relationKinds          string
-	depth                                    int
-	excludes, skinParams                     stringList
-	noCache, explain                         bool
-	layoutDirection, rendererType, serverURL string
-	renderTimeout                            time.Duration
+	diagramFlags
+	include, title                     string
+	dependencySource, external, cycles string
+	focus, direction, relationKinds    string
+	depth                              int
+	skinParams                         stringList
+	noCache, explain                   bool
+	layoutDirection                    string
+	set                                map[string]bool // flags given on the command line
+}
+
+// packageSettings is the resolved package-diagram configuration shared by
+// package generation, package diff and watch planning.
+type packageSettings struct {
+	cfg        config.Config
+	loadedPath string
+	mode       packagegraph.DependencySource
+	view       packagegraph.ViewOptions
+	plant      plantuml.PackageOptions
+	render     renderer.Config
 }
 
 func registerPackageFlags(fs *flag.FlagSet, o *packageOptions) {
-	fs.StringVar(&o.output, "output", "", "")
-	fs.StringVar(&o.output, "o", "", "")
-	fs.StringVar(&o.format, "format", "", "")
-	fs.StringVar(&o.format, "f", "", "")
-	fs.StringVar(&o.language, "language", "", "")
+	o.registerOutput(fs)
+	o.registerSources(fs)
 	fs.StringVar(&o.include, "include", "", "")
 	fs.StringVar(&o.title, "title", "", "")
 	fs.StringVar(&o.dependencySource, "dependency-source", "", "")
@@ -47,19 +55,11 @@ func registerPackageFlags(fs *flag.FlagSet, o *packageOptions) {
 	fs.StringVar(&o.direction, "direction", "both", "")
 	fs.StringVar(&o.relationKinds, "relations", "", "")
 	fs.IntVar(&o.depth, "depth", 1, "")
-	fs.Var(&o.excludes, "exclude", "")
 	fs.Var(&o.skinParams, "skinparam", "")
 	fs.BoolVar(&o.noCache, "no-cache", false, "")
 	fs.BoolVar(&o.explain, "explain", false, "")
 	fs.StringVar(&o.layoutDirection, "layout-direction", "", "")
-	fs.StringVar(&o.rendererType, "renderer", "", "")
-	fs.StringVar(&o.serverURL, "server-url", "", "")
-	fs.DurationVar(&o.renderTimeout, "render-timeout", 0, "")
-	fs.StringVar(&o.configPath, "config", o.configPath, "")
-	fs.BoolVar(&o.verbose, "verbose", o.verbose, "")
-	fs.BoolVar(&o.verbose, "v", o.verbose, "")
-	fs.BoolVar(&o.quiet, "quiet", o.quiet, "")
-	fs.BoolVar(&o.quiet, "q", o.quiet, "")
+	registerCommonFlags(fs, &o.commonOptions)
 }
 
 func runPackage(args []string, inherited commonOptions, stdout, stderr io.Writer) (int, error) {
@@ -69,158 +69,31 @@ func runPackage(args []string, inherited commonOptions, stdout, stderr io.Writer
 func runPackageMode(args []string, inherited commonOptions, stdout, stderr io.Writer, revision string) (int, error) {
 	o := packageOptions{commonOptions: inherited}
 	fs := flag.NewFlagSet("package", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	registerPackageFlags(fs, &o)
-	normalized, err := normalizeDiagramArgs(args, fs)
+	var err error
+	o.set, err = parseDiagramFlags(fs, args)
+	if errors.Is(err, flag.ErrHelp) {
+		printPackageHelp(stdout)
+		return exitOK, nil
+	}
 	if err != nil {
 		return exitArgs, err
 	}
-	if err := fs.Parse(normalized); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			printPackageHelp(stdout)
-			return exitOK, nil
-		}
-		return exitArgs, cleanFlagError(err)
+	if err := validatePackageRequest(o, fs.NArg(), revision); err != nil {
+		return exitArgs, err
 	}
-	set := make(map[string]bool)
-	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
-	if o.verbose && o.quiet {
-		return exitArgs, errors.New("--verbose and --quiet cannot be used together")
-	}
-	if fs.NArg() > 1 {
-		return exitArgs, errors.New("package accepts at most one target")
-	}
-	if revision != "" && (set["focus"] || set["depth"] || set["direction"]) {
-		return exitArgs, errors.New("package diff does not support --focus, --depth or --direction")
-	}
-	if o.depth < 0 {
-		return exitArgs, errors.New("--depth must be zero or greater")
-	}
-	if set["depth"] && o.focus == "" {
-		return exitArgs, errors.New("--depth requires --focus")
-	}
-	if set["focus"] && o.focus == "" {
-		return exitArgs, errors.New("--focus must not be empty")
-	}
-	if o.direction != "in" && o.direction != "out" && o.direction != "both" {
-		return exitArgs, fmt.Errorf("unsupported package direction %q", o.direction)
-	}
-	if o.direction != "both" && o.focus == "" {
-		return exitArgs, errors.New("--direction requires --focus")
-	}
-	cfg, loadedPath, err := config.Load(o.configPath, o.configPath != "")
+	s, err := loadPackageConfiguration(o, revision)
 	if err != nil {
 		return exitArgs, err
 	}
-	if !cfg.Output.FileSet {
-		cfg.Output.File = "package-diagram.puml"
-		if revision != "" {
-			cfg.Output.File = "package-change-diagram.puml"
-		}
-	}
-	config.ResolvePaths(&cfg, loadedPath)
-	if set["language"] {
-		cfg.Language = strings.ToLower(strings.TrimSpace(o.language))
-	}
-	if set["output"] || set["o"] {
-		cfg.Output.File = o.output
-	}
-	if set["format"] || set["f"] {
-		cfg.Output.Format = strings.ToLower(strings.TrimSpace(o.format))
-	}
-	if err := validateOutputPath(cfg.Output.File); err != nil {
-		return exitArgs, err
-	}
-	if cfg.Output.Format != "plantuml" && cfg.Output.Format != "svg" && cfg.Output.Format != "png" {
-		return exitArgs, fmt.Errorf("unsupported format %q: expected plantuml, svg or png", cfg.Output.Format)
-	}
-	if set["exclude"] {
-		cfg.Exclude = append([]string(nil), o.excludes...)
-	}
-	if o.watchExcludes != nil {
-		cfg.Exclude = o.watchExcludes
-	}
-	if set["dependency-source"] {
-		cfg.Diagrams.Package.DependencySource = o.dependencySource
-	}
-	if set["external"] {
-		cfg.Diagrams.Package.External = o.external
-	}
-	if set["cycles"] {
-		cfg.Diagrams.Package.Cycles = o.cycles
-	}
-	mode := packagegraph.DependencySource(strings.ToLower(strings.TrimSpace(cfg.Diagrams.Package.DependencySource)))
-	if mode != packagegraph.DeclaredTypes && mode != packagegraph.Imports && mode != packagegraph.Both {
-		return exitArgs, fmt.Errorf("unsupported dependency source %q", mode)
-	}
-	external := strings.ToLower(strings.TrimSpace(cfg.Diagrams.Package.External))
-	if external != "hide" && external != "show" {
-		return exitArgs, fmt.Errorf("unsupported external visibility %q: expected hide or show", external)
-	}
-	cycles := packagegraph.CycleMode(strings.ToLower(strings.TrimSpace(cfg.Diagrams.Package.Cycles)))
-	if cycles != packagegraph.CyclesOff && cycles != packagegraph.CyclesMark && cycles != packagegraph.CyclesOnly {
-		return exitArgs, fmt.Errorf("unsupported cycle mode %q", cycles)
-	}
-	viewOpts := packagegraph.ViewOptions{Depth: o.depth, Direction: packagegraph.Direction(o.direction), ShowExternal: external == "show", Cycles: cycles}
-	if set["relations"] {
-		if mode == packagegraph.Imports {
-			return exitArgs, errors.New("--relations cannot be combined with imports-only dependencies")
-		}
-		kinds, err := parseRelationKinds(o.relationKinds)
-		if err != nil {
-			return exitArgs, err
-		}
-		for kind := range kinds {
-			viewOpts.Relations = append(viewOpts.Relations, kind)
-		}
-		slices.Sort(viewOpts.Relations)
-	}
-	if set["layout-direction"] {
-		cfg.Layout.Direction = o.layoutDirection
-	}
-	style := make(map[string]string, len(cfg.Layout.SkinParams)+len(o.skinParams))
-	for key, value := range cfg.Layout.SkinParams {
-		if key != "classAttributeIconSize" {
-			style[key] = value
-		}
-	}
-	for _, setting := range o.skinParams {
-		key, value, ok := strings.Cut(setting, "=")
-		if !ok || strings.ContainsAny(setting, "\r\n") {
-			return exitArgs, errors.New("--skinparam requires a single-line key=value")
-		}
-		style[strings.TrimSpace(key)] = strings.TrimSpace(value)
-	}
-	plantOpts := plantuml.PackageOptions{Title: o.title, LayoutDirection: cfg.Layout.Direction, SkinParams: style}
-	if err := plantOpts.Validate(); err != nil {
-		return exitArgs, err
-	}
-	if set["renderer"] {
-		cfg.Renderer.Type = strings.ToLower(o.rendererType)
-	}
-	if set["server-url"] {
-		cfg.Renderer.ServerURL = o.serverURL
-	}
-	if set["render-timeout"] {
-		cfg.Renderer.Timeout = o.renderTimeout
-	}
-	renderOpts := renderer.Config{Type: renderer.Type(cfg.Renderer.Type), ServerURL: cfg.Renderer.ServerURL, Timeout: cfg.Renderer.Timeout, Context: o.ctx}
-	if err := renderOpts.Validate(); err != nil {
-		return exitArgs, err
-	}
-	targets := cfg.Source
-	if fs.NArg() == 1 {
-		targets = []string{fs.Arg(0)}
-	}
-	if len(targets) == 0 {
-		targets = []string{"."}
-	}
+	targets := diagramTargets(s.cfg.Source, fs.Args())
 	if o.watchTargets != nil {
 		targets = o.watchTargets
 	}
 	if revision != "" {
-		return generatePackageDiff(revision, targets, o, cfg, mode, viewOpts, plantOpts, renderOpts, stdout, stderr)
+		return generatePackageDiff(revision, targets, o, s, stdout, stderr)
 	}
+	cfg, mode, viewOpts := s.cfg, s.mode, s.view
 	backend, err := language.Select(cfg.Language, targets, cfg.Exclude, nil)
 	if err != nil {
 		return exitArgs, err
@@ -230,8 +103,8 @@ func runPackageMode(args []string, inherited commonOptions, stdout, stderr io.Wr
 		report.Sources = make(map[string]explain.Source)
 	}
 	if o.verbose {
-		if loadedPath != "" {
-			fmt.Fprintf(stdout, "Config file: %s\n", loadedPath)
+		if s.loadedPath != "" {
+			fmt.Fprintf(stdout, "Config file: %s\n", s.loadedPath)
 		}
 		for _, target := range targets {
 			fmt.Fprintf(stdout, "Target: %s\n", target)
@@ -335,7 +208,7 @@ func runPackageMode(args []string, inherited commonOptions, stdout, stderr io.Wr
 		return exitArgs, err
 	}
 	report.View = view
-	content, err := plantuml.GeneratePackage(view, plantOpts)
+	content, err := plantuml.GeneratePackage(view, s.plant)
 	if err != nil {
 		return exitError, err
 	}
@@ -354,7 +227,109 @@ func runPackageMode(args []string, inherited commonOptions, stdout, stderr io.Wr
 	if o.explain {
 		fmt.Fprint(stdout, explain.FormatPackage(report))
 	}
-	return renderDiagram(cfg.Output.Format, path, renderOpts, o.quiet, stdout, stderr)
+	return renderDiagram(cfg.Output.Format, path, s.render, o.quiet, stdout, stderr)
+}
+
+// validatePackageRequest checks package flags that need no configuration, for
+// the package and package diff commands and for watch requests.
+func validatePackageRequest(o packageOptions, targets int, revision string) error {
+	if o.verbose && o.quiet {
+		return errors.New("--verbose and --quiet cannot be used together")
+	}
+	if targets > 1 {
+		return errors.New("package accepts at most one target")
+	}
+	if revision != "" && (o.set["focus"] || o.set["depth"] || o.set["direction"]) {
+		return errors.New("package diff does not support --focus, --depth or --direction")
+	}
+	if o.depth < 0 {
+		return errors.New("--depth must be zero or greater")
+	}
+	if o.set["depth"] && o.focus == "" {
+		return errors.New("--depth requires --focus")
+	}
+	if o.set["focus"] && o.focus == "" {
+		return errors.New("--focus must not be empty")
+	}
+	if o.direction != "in" && o.direction != "out" && o.direction != "both" {
+		return fmt.Errorf("unsupported package direction %q", o.direction)
+	}
+	if o.direction != "both" && o.focus == "" {
+		return errors.New("--direction requires --focus")
+	}
+	return nil
+}
+
+func loadPackageConfiguration(o packageOptions, revision string) (packageSettings, error) {
+	var s packageSettings
+	var err error
+	s.cfg, s.loadedPath, err = config.Load(o.configPath, o.configPath != "")
+	if err != nil {
+		return s, err
+	}
+	cfg := &s.cfg
+	if !cfg.Output.FileSet {
+		cfg.Output.File = "package-diagram.puml"
+		if revision != "" {
+			cfg.Output.File = "package-change-diagram.puml"
+		}
+	}
+	config.ResolvePaths(cfg, s.loadedPath)
+	if s.render, err = applyDiagramFlags(o.ctx, cfg, o.diagramFlags, o.set); err != nil {
+		return s, err
+	}
+	if o.watchExcludes != nil {
+		cfg.Exclude = o.watchExcludes
+	}
+	if o.set["dependency-source"] {
+		cfg.Diagrams.Package.DependencySource = o.dependencySource
+	}
+	if o.set["external"] {
+		cfg.Diagrams.Package.External = o.external
+	}
+	if o.set["cycles"] {
+		cfg.Diagrams.Package.Cycles = o.cycles
+	}
+	s.mode = packagegraph.DependencySource(strings.ToLower(strings.TrimSpace(cfg.Diagrams.Package.DependencySource)))
+	if s.mode != packagegraph.DeclaredTypes && s.mode != packagegraph.Imports && s.mode != packagegraph.Both {
+		return s, fmt.Errorf("unsupported dependency source %q", s.mode)
+	}
+	external := strings.ToLower(strings.TrimSpace(cfg.Diagrams.Package.External))
+	if external != "hide" && external != "show" {
+		return s, fmt.Errorf("unsupported external visibility %q: expected hide or show", external)
+	}
+	cycles := packagegraph.CycleMode(strings.ToLower(strings.TrimSpace(cfg.Diagrams.Package.Cycles)))
+	if cycles != packagegraph.CyclesOff && cycles != packagegraph.CyclesMark && cycles != packagegraph.CyclesOnly {
+		return s, fmt.Errorf("unsupported cycle mode %q", cycles)
+	}
+	s.view = packagegraph.ViewOptions{Depth: o.depth, Direction: packagegraph.Direction(o.direction), ShowExternal: external == "show", Cycles: cycles}
+	if o.set["relations"] {
+		if s.mode == packagegraph.Imports {
+			return s, errors.New("--relations cannot be combined with imports-only dependencies")
+		}
+		kinds, err := parseRelationKinds(o.relationKinds)
+		if err != nil {
+			return s, err
+		}
+		for kind := range kinds {
+			s.view.Relations = append(s.view.Relations, kind)
+		}
+		slices.Sort(s.view.Relations)
+	}
+	if o.set["layout-direction"] {
+		cfg.Layout.Direction = o.layoutDirection
+	}
+	style := make(map[string]string, len(cfg.Layout.SkinParams)+len(o.skinParams))
+	for key, value := range cfg.Layout.SkinParams {
+		if key != "classAttributeIconSize" {
+			style[key] = value
+		}
+	}
+	if style, err = applySkinParams(style, o.skinParams); err != nil {
+		return s, err
+	}
+	s.plant = plantuml.PackageOptions{Title: o.title, LayoutDirection: cfg.Layout.Direction, SkinParams: style}
+	return s, s.plant.Validate()
 }
 
 func emptyPackageView(mode packagegraph.DependencySource, opts packagegraph.ViewOptions) packagegraph.View {

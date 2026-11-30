@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Mino829/umlgen/internal/config"
 	"github.com/Mino829/umlgen/internal/renderer"
 )
 
@@ -112,13 +113,30 @@ func renderDiagram(format, path string, cfg renderer.Config, quiet bool, stdout,
 	return exitOK, nil
 }
 
-// renderIncompleteDiagram renders a diagram written from analysis that may be
-// incomplete. Incomplete analysis (exit 3) outranks a render failure (exit 5):
-// the render warning is still printed and the incomplete error is returned.
-func renderIncompleteDiagram(format, path string, cfg renderer.Config, quiet bool, stdout, stderr io.Writer, incomplete error) (int, error) {
-	code, err := renderDiagram(format, path, cfg, quiet, stdout, stderr)
-	if incomplete != nil {
-		return exitParse, incomplete
+// diagramResult is generated diagram content with its progress summary and
+// requested explanation.
+type diagramResult struct {
+	content     string
+	summary     string // progress lines printed before "Generated <path>" unless quiet
+	explanation string // printed after the summary even when quiet; empty without --explain
+	incomplete  error  // non-nil when the diagram was generated from partial analysis
+}
+
+// finishDiagram writes and reports a diagram, then renders the requested
+// image. Incomplete analysis (exit 3) outranks a render failure (exit 5): the
+// render warning is still printed and the incomplete error is returned.
+func finishDiagram(cfg config.Config, render renderer.Config, quiet bool, result diagramResult, stdout, stderr io.Writer) (int, error) {
+	path := diagramOutputPath(cfg.Output.File)
+	if err := writeDiagram(path, result.content); err != nil {
+		return exitOutput, err
+	}
+	if !quiet {
+		fmt.Fprintf(stdout, "%sGenerated %s\n", result.summary, path)
+	}
+	fmt.Fprint(stdout, result.explanation)
+	code, err := renderDiagram(cfg.Output.Format, path, render, quiet, stdout, stderr)
+	if result.incomplete != nil {
+		return exitParse, result.incomplete
 	}
 	return code, err
 }

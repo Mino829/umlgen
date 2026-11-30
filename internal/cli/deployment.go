@@ -6,49 +6,33 @@ import (
 	"fmt"
 	"io"
 	"strings"
-	"time"
 
 	"github.com/Mino829/umlgen/internal/config"
 	"github.com/Mino829/umlgen/internal/deployment"
 	"github.com/Mino829/umlgen/internal/explain"
 	"github.com/Mino829/umlgen/internal/plantuml"
-	"github.com/Mino829/umlgen/internal/renderer"
 )
 
 func runDeployment(args []string, common commonOptions, stdout, stderr io.Writer) (int, error) {
-	var manifest, manifestFormat, boundary, mapping, output, format, title, rendererType, serverURL string
-	var timeout time.Duration
+	var manifest, manifestFormat, boundary, mapping, title string
+	var flags diagramFlags
 	var showExplain bool
 	fs := flag.NewFlagSet("deployment", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	fs.StringVar(&manifest, "manifest", "", "")
 	fs.StringVar(&manifestFormat, "manifest-format", "", "")
 	fs.StringVar(&boundary, "boundary-config", "", "")
 	fs.StringVar(&mapping, "mapping-config", "", "")
-	fs.StringVar(&output, "output", "", "")
-	fs.StringVar(&output, "o", "", "")
-	fs.StringVar(&format, "format", "", "")
-	fs.StringVar(&format, "f", "", "")
 	fs.StringVar(&title, "title", "", "")
-	fs.StringVar(&rendererType, "renderer", "", "")
-	fs.StringVar(&serverURL, "server-url", "", "")
-	fs.DurationVar(&timeout, "render-timeout", 0, "")
 	fs.BoolVar(&showExplain, "explain", false, "")
-	fs.StringVar(&common.configPath, "config", common.configPath, "")
-	fs.BoolVar(&common.quiet, "quiet", common.quiet, "")
-	fs.BoolVar(&common.quiet, "q", common.quiet, "")
-	fs.BoolVar(&common.verbose, "verbose", common.verbose, "")
-	fs.BoolVar(&common.verbose, "v", common.verbose, "")
-	normalized, err := normalizeDiagramArgs(args, fs)
+	flags.registerOutput(fs)
+	registerCommonFlags(fs, &common)
+	set, err := parseDiagramFlags(fs, args)
+	if errors.Is(err, flag.ErrHelp) {
+		printDeploymentHelp(stdout)
+		return exitOK, nil
+	}
 	if err != nil {
 		return exitArgs, err
-	}
-	if err = fs.Parse(normalized); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			printDeploymentHelp(stdout)
-			return exitOK, nil
-		}
-		return exitArgs, cleanFlagError(err)
 	}
 	if fs.NArg() != 0 {
 		return exitArgs, errors.New("deployment accepts no positional targets; use --manifest")
@@ -56,8 +40,6 @@ func runDeployment(args []string, common commonOptions, stdout, stderr io.Writer
 	if common.quiet && common.verbose {
 		return exitArgs, errors.New("--verbose and --quiet cannot be used together")
 	}
-	set := make(map[string]bool)
-	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
 	cfg, loadedPath, err := config.Load(common.configPath, common.configPath != "")
 	if err != nil {
 		return exitArgs, err
@@ -91,31 +73,8 @@ func runDeployment(args []string, common commonOptions, stdout, stderr io.Writer
 	if settings.MappingConfig != "" && settings.BoundaryConfig == "" {
 		return exitArgs, errors.New("deployment mapping requires a boundary configuration")
 	}
-	if set["output"] || set["o"] {
-		cfg.Output.File = output
-	}
-	if set["format"] || set["f"] {
-		cfg.Output.Format = strings.ToLower(strings.TrimSpace(format))
-	}
-	if set["renderer"] {
-		cfg.Renderer.Type = strings.ToLower(strings.TrimSpace(rendererType))
-	}
-	if set["server-url"] {
-		cfg.Renderer.ServerURL = serverURL
-	}
-	if set["render-timeout"] {
-		cfg.Renderer.Timeout = timeout
-	}
-	if err := validateOutputPath(cfg.Output.File); err != nil {
-		return exitArgs, err
-	}
-	switch cfg.Output.Format {
-	case "plantuml", "svg", "png":
-	default:
-		return exitArgs, errors.New("format must be plantuml, svg or png")
-	}
-	renderOpts := renderer.Config{Type: renderer.Type(cfg.Renderer.Type), ServerURL: cfg.Renderer.ServerURL, Timeout: cfg.Renderer.Timeout}
-	if err = renderOpts.Validate(); err != nil {
+	renderOpts, err := applyDiagramFlags(common.ctx, &cfg, flags, set)
+	if err != nil {
 		return exitArgs, err
 	}
 	graph, err := deployment.LoadManifest(settings.Manifest, settings.ManifestFormat)
@@ -132,25 +91,17 @@ func runDeployment(args []string, common commonOptions, stdout, stderr io.Writer
 	for _, d := range graph.Diagnostics {
 		fmt.Fprintf(stderr, "Warning: %s:%d: %s: %s\n", d.Origin.File, d.Origin.Line, d.Code, d.Message)
 	}
-	content, err := plantuml.GenerateDeployment(graph, plantuml.DeploymentOptions{Title: title})
-	if err != nil {
+	result := diagramResult{summary: fmt.Sprintf("Declared deployment nodes: %d; declared relationships: %d\n", len(graph.Nodes), len(graph.Edges))}
+	if result.content, err = plantuml.GenerateDeployment(graph, plantuml.DeploymentOptions{Title: title}); err != nil {
 		return exitError, err
 	}
-	path := diagramOutputPath(cfg.Output.File)
-	if err = writeDiagram(path, content); err != nil {
-		return exitOutput, err
-	}
-	if !common.quiet {
-		fmt.Fprintf(stdout, "Declared deployment nodes: %d; declared relationships: %d\nGenerated %s\n", len(graph.Nodes), len(graph.Edges), path)
-	}
 	if showExplain {
-		fmt.Fprint(stdout, explain.FormatDeployment(graph))
+		result.explanation = explain.FormatDeployment(graph)
 	}
-	var incomplete error
 	if graph.Incomplete {
-		incomplete = errors.New("declared deployment topology is incomplete; diagram and diagnostics were preserved")
+		result.incomplete = errors.New("declared deployment topology is incomplete; diagram and diagnostics were preserved")
 	}
-	return renderIncompleteDiagram(cfg.Output.Format, path, renderOpts, common.quiet, stdout, stderr, incomplete)
+	return finishDiagram(cfg, renderOpts, common.quiet, result, stdout, stderr)
 }
 
 func deploymentError(err error) (int, error) {
@@ -176,7 +127,7 @@ Options:
   --format, -f FORMAT             plantuml, svg or png
   --title TEXT                   Diagram title
   --explain                      Explain declared evidence and limitations
-  --renderer TYPE                auto, local or server
+  --renderer TYPE                auto, local, jar or server
   --server-url URL               PlantUML server
   --render-timeout DURATION      Rendering timeout (default 30s; 0 disables timeout)
   --config FILE                  Shared configuration

@@ -32,16 +32,16 @@ func TestLoadClassConfigurationDiffDefaultOutput(t *testing.T) {
 		{"diff default in config dir", classOptions{commonOptions: commonOptions{configPath: unset}}, true, filepath.Join(dir, "cfg", "change-diagram.puml")},
 		{"class default", classOptions{commonOptions: commonOptions{configPath: unset}}, false, filepath.Join(dir, "cfg", "class-diagram.puml")},
 		{"diff explicit config file", classOptions{commonOptions: commonOptions{configPath: explicit}}, true, filepath.Join(dir, "cfg", "class-diagram.puml")},
-		{"diff -o", classOptions{commonOptions: commonOptions{configPath: unset}, output: "out.puml", outputSet: true}, true, "out.puml"},
+		{"diff -o", classOptions{commonOptions: commonOptions{configPath: unset}, diagramFlags: diagramFlags{output: "out.puml"}, set: map[string]bool{"output": true}}, true, "out.puml"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg, _, _, err := loadClassConfiguration(tt.o, tt.diff)
+			settings, err := loadClassConfiguration(tt.o, tt.diff)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if cfg.Output.File != tt.want {
-				t.Fatalf("output = %q, want %q", cfg.Output.File, tt.want)
+			if settings.cfg.Output.File != tt.want {
+				t.Fatalf("output = %q, want %q", settings.cfg.Output.File, tt.want)
 			}
 		})
 	}

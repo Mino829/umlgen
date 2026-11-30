@@ -14,7 +14,6 @@ import (
 	"github.com/Mino829/umlgen/internal/packagediff"
 	"github.com/Mino829/umlgen/internal/packagegraph"
 	"github.com/Mino829/umlgen/internal/plantuml"
-	"github.com/Mino829/umlgen/internal/renderer"
 )
 
 // Use registered flags to distinguish selectors from values such as
@@ -93,7 +92,8 @@ type packageSnapshotAnalysis struct {
 	failed   int
 }
 
-func generatePackageDiff(rangeSpec string, targets []string, o packageOptions, cfg config.Config, mode packagegraph.DependencySource, viewOpts packagegraph.ViewOptions, plantOpts plantuml.PackageOptions, renderOpts renderer.Config, stdout, stderr io.Writer) (int, error) {
+func generatePackageDiff(rangeSpec string, targets []string, o packageOptions, s packageSettings, stdout, stderr io.Writer) (int, error) {
+	cfg, mode, viewOpts := s.cfg, s.mode, s.view
 	pair, err := gitsnapshot.Load(rangeSpec, targets, cfg.Exclude)
 	if err != nil {
 		return exitError, err
@@ -131,27 +131,17 @@ func generatePackageDiff(rangeSpec string, targets []string, o packageOptions, c
 		}
 		return exitParse, errors.New("package diff could not parse any selected source in at least one snapshot; previous output retained")
 	}
-	content, err := plantuml.GeneratePackageDiff(result, plantOpts)
-	if err != nil {
+	diagram := diagramResult{summary: fmt.Sprintf("Compared Git commits %s..%s\nWorking-tree, staged and untracked changes are excluded; invocation filters apply to both commits.\nBefore: %d files; after: %d files\n", pair.Before.Revision, pair.After.Revision, before.files, after.files)}
+	if diagram.content, err = plantuml.GeneratePackageDiff(result, s.plant); err != nil {
 		return exitError, err
 	}
-	path := diagramOutputPath(cfg.Output.File)
-	if err := writeDiagram(path, content); err != nil {
-		return exitOutput, err
-	}
-	if !o.quiet {
-		fmt.Fprintf(stdout, "Compared Git commits %s..%s\n", pair.Before.Revision, pair.After.Revision)
-		fmt.Fprintln(stdout, "Working-tree, staged and untracked changes are excluded; invocation filters apply to both commits.")
-		fmt.Fprintf(stdout, "Before: %d files; after: %d files\nGenerated %s\n", before.files, after.files, path)
-	}
 	if o.explain {
-		fmt.Fprint(stdout, explain.FormatPackageDiff(report))
+		diagram.explanation = explain.FormatPackageDiff(report)
 	}
-	var incomplete error
 	if before.failed+after.failed != 0 {
-		incomplete = fmt.Errorf("package diff is incomplete: %d source parse failure(s); uncertain differences must not establish dependency or cycle removal", before.failed+after.failed)
+		diagram.incomplete = fmt.Errorf("package diff is incomplete: %d source parse failure(s); uncertain differences must not establish dependency or cycle removal", before.failed+after.failed)
 	}
-	return renderIncompleteDiagram(cfg.Output.Format, path, renderOpts, o.quiet, stdout, stderr, incomplete)
+	return finishDiagram(cfg, s.render, o.quiet, diagram, stdout, stderr)
 }
 
 // Auto language selection uses only the pinned source sets, never the current
