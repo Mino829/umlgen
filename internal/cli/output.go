@@ -48,3 +48,14 @@ func renderDiagram(format, path string, cfg renderer.Config, quiet bool, stdout,
 	}
 	return exitOK, nil
 }
+
+// renderIncompleteDiagram renders a diagram written from analysis that may be
+// incomplete. Incomplete analysis (exit 3) outranks a render failure (exit 5):
+// the render warning is still printed and the incomplete error is returned.
+func renderIncompleteDiagram(format, path string, cfg renderer.Config, quiet bool, stdout, stderr io.Writer, incomplete error) (int, error) {
+	code, err := renderDiagram(format, path, cfg, quiet, stdout, stderr)
+	if incomplete != nil {
+		return exitParse, incomplete
+	}
+	return code, err
+}

@@ -128,6 +128,13 @@ func TestDefinitionDisplayContractsAreInert(t *testing.T) {
 	}
 }
 
+func TestLoadDefinitionReadFailureIsNotBoundaryError(t *testing.T) {
+	_, err := LoadDefinition(filepath.Join(t.TempDir(), "missing.yaml"))
+	if !errors.Is(err, os.ErrNotExist) || errors.Is(err, ErrBoundary) {
+		t.Fatalf("read failure misclassified as an invalid boundary: %v", err)
+	}
+}
+
 func TestManualDefinitionValidation(t *testing.T) {
 	valid := func() Definition {
 		return Definition{Version: 1, Components: []Boundary{{Name: "Root", Match: []Selector{{Language: "java", SourceRoot: "."}}}}}

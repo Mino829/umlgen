@@ -146,13 +146,11 @@ func runDeployment(args []string, common commonOptions, stdout, stderr io.Writer
 	if showExplain {
 		fmt.Fprint(stdout, explain.FormatDeployment(graph))
 	}
-	if code, err := renderDiagram(cfg.Output.Format, path, renderOpts, common.quiet, stdout, stderr); code != exitOK || err != nil {
-		return code, err
-	}
+	var incomplete error
 	if graph.Incomplete {
-		return exitParse, errors.New("declared deployment topology is incomplete; diagram and diagnostics were preserved")
+		incomplete = errors.New("declared deployment topology is incomplete; diagram and diagnostics were preserved")
 	}
-	return exitOK, nil
+	return renderIncompleteDiagram(cfg.Output.Format, path, renderOpts, common.quiet, stdout, stderr, incomplete)
 }
 
 func deploymentError(err error) (int, error) {
