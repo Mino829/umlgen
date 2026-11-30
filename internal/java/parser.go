@@ -467,8 +467,15 @@ func modifierWords(node *sitter.Node, source []byte) map[string]bool {
 		if child.Kind() != "modifiers" {
 			continue
 		}
-		for _, word := range strings.Fields(child.Utf8Text(source)) {
-			result[word] = true
+		// Collect only keyword tokens; annotation arguments may contain
+		// modifier-like words (e.g. @Schema(description = "public")).
+		for j := uint(0); j < child.ChildCount(); j++ {
+			token := child.Child(j)
+			switch token.Kind() {
+			case "annotation", "marker_annotation", "line_comment", "block_comment":
+				continue
+			}
+			result[token.Utf8Text(source)] = true
 		}
 		break
 	}

@@ -626,3 +626,40 @@ class Outside {
 		t.Fatalf("generic relations = %#v, want %#v", got, want)
 	}
 }
+
+func TestParseIgnoresModifierWordsInAnnotationArguments(t *testing.T) {
+	source := `package sample;
+@Schema(description = "an abstract thing, the public view")
+class Outer {
+    @Schema(description = "the public static id") private String id;
+    @Deprecated public static final int COUNT = 1;
+    @Schema(description = "abstract public") protected void run() {}
+}`
+	path := filepath.Join(t.TempDir(), "Outer.java")
+	if err := os.WriteFile(path, []byte(source), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	unit, err := ParseFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(unit.Types) != 1 {
+		t.Fatalf("got %d types", len(unit.Types))
+	}
+	got := unit.Types[0]
+	if got.Abstract || got.Visibility != model.Package {
+		t.Fatalf("annotation argument changed type modifiers: %#v", got)
+	}
+	if len(got.Fields) != 2 {
+		t.Fatalf("unexpected fields: %#v", got.Fields)
+	}
+	if f := got.Fields[0]; f.Visibility != model.Private || f.Static {
+		t.Fatalf("annotation argument changed field modifiers: %#v", f)
+	}
+	if f := got.Fields[1]; f.Visibility != model.Public || !f.Static {
+		t.Fatalf("real modifiers after annotation lost: %#v", f)
+	}
+	if len(got.Methods) != 1 || got.Methods[0].Visibility != model.Protected || got.Methods[0].Abstract {
+		t.Fatalf("annotation argument changed method modifiers: %#v", got.Methods)
+	}
+}
