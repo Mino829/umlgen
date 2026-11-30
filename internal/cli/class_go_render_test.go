@@ -107,6 +107,40 @@ func TestDefaultPackageClassesRenderSVG(t *testing.T) {
 	}
 }
 
+func TestFlatPackageFullNamesRenderSVG(t *testing.T) {
+	if _, err := exec.LookPath("plantuml"); err != nil {
+		t.Skip("real PlantUML command is not installed")
+	}
+	root := t.TempDir()
+	source := filepath.Join(root, "src")
+	packageCLIWrite(t, filepath.Join(source, "Default.java"), "public class Default {}")
+	packageCLIWrite(t, filepath.Join(source, "com", "acme", "A.java"), "package com.acme; public class A {}")
+	packageCLIWrite(t, filepath.Join(source, "com", "other", "B.java"), "package com.other; public class B {}")
+	output := filepath.Join(root, "diagram.svg")
+	var stdout, stderr bytes.Buffer
+	code, err := Run([]string{"class", source, "--language", "java", "--format", "svg",
+		"--renderer", "local", "--package-grouping", "flat", "--no-cache", "--output", output,
+	}, &stdout, &stderr)
+	if err != nil || code != exitOK {
+		t.Fatalf("code=%d err=%v stderr=%s", code, err, stderr.String())
+	}
+	labels := readSVGLabels(t, output)
+	seen := map[string]bool{}
+	for _, label := range labels {
+		seen[label] = true
+	}
+	for _, want := range []string{"com.acme", "com.other", "A", "B", "Default"} {
+		if !seen[want] {
+			t.Errorf("rendered SVG lacks label %q; labels: %q", want, labels)
+		}
+	}
+	for _, split := range []string{"com", "acme", "other"} {
+		if seen[split] {
+			t.Errorf("flat grouping split a package into nested label %q; labels: %q", split, labels)
+		}
+	}
+}
+
 func readSVGLabels(t *testing.T, path string) []string {
 	t.Helper()
 	data, err := os.ReadFile(path)

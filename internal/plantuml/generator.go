@@ -130,14 +130,22 @@ func Generate(analysis relations.Analysis, opts Options) string {
 	case "hierarchical":
 		writeHierarchy(&b, types, aliases, opts)
 	default:
+		// PlantUML splits an unaliased package name at "." into nested boxes;
+		// aliasing keeps one box per full name. P_ aliases never collide with
+		// T_ type aliases. Qualified-name order can interleave a package with
+		// its subpackages (a.b.X between a.a and a.c), so keep each package
+		// contiguous to avoid two aliased boxes with the same label.
+		sort.SliceStable(types, func(i, j int) bool { return types[i].Package < types[j].Package })
 		lastPackage := "\x00"
+		nextPackage := 0
 		for _, t := range types {
 			if t.Package != lastPackage {
 				if lastPackage != "\x00" && lastPackage != "" {
 					b.WriteString("}\n\n")
 				}
 				if t.Package != "" {
-					fmt.Fprintf(&b, "package %q {\n", t.Package)
+					nextPackage++
+					fmt.Fprintf(&b, "package %q as P_%d {\n", t.Package, nextPackage)
 				}
 				lastPackage = t.Package
 			}

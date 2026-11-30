@@ -47,6 +47,46 @@ func TestGenerate(t *testing.T) {
 	}
 }
 
+// PlantUML nests an unaliased "com.acme" package as com › acme, so flat
+// grouping must alias every box to keep one box per full package name.
+func TestGenerateFlatPackagesUseFullNameBoxes(t *testing.T) {
+	types := []model.Type{
+		{Name: "P_1", Kind: model.Class},
+		{Package: "com.acme", Name: "a", Kind: model.Class},
+		{Package: "com.acme.b", Name: "X", Kind: model.Class},
+		// Sorts after com.acme.b.X by qualified name, yet belongs in com.acme.
+		{Package: "com.acme", Name: "c", Kind: model.Class},
+		{Package: "example.com/g3", Name: "T", Kind: model.Struct, Source: "g3/t.go"},
+	}
+	got := Generate(relations.Analyze(relations.Input{Types: types}, false), Options{})
+	want := `@startuml
+
+class "P_1" as T_P_1 {
+}
+package "com.acme" as P_1 {
+  class "a" as T_com_acme_a {
+  }
+  class "c" as T_com_acme_c {
+  }
+}
+
+package "com.acme.b" as P_2 {
+  class "X" as T_com_acme_b_X {
+  }
+}
+
+package "example.com/g3" as P_3 {
+  class "T" as T_example_com_g3_T <<struct>> {
+  }
+}
+
+@enduml
+`
+	if got != want {
+		t.Fatalf("flat grouping output:\n%s\nwant:\n%s", got, want)
+	}
+}
+
 func TestGenerateCommonJavaModifiersAndMembers(t *testing.T) {
 	project := model.Project{Types: []model.Type{
 		{
