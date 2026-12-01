@@ -192,13 +192,7 @@ func writeType(b *strings.Builder, t model.Type, alias, indent string, opts Opti
 				if strings.Contains(f.Name+typeText, "(") {
 					modifier = "{field} " + modifier
 				}
-				if typeText == "" {
-					// A TypeScript or Kotlin property may omit its type, which a
-					// Kotlin property may infer from an initializer.
-					fmt.Fprintf(b, "%s  %s%s%s\n", indent, modifier, visibilitySymbol(f.Visibility), f.Name)
-					continue
-				}
-				fmt.Fprintf(b, "%s  %s%s%s: %s\n", indent, modifier, visibilitySymbol(f.Visibility), f.Name, typeText)
+				fmt.Fprintf(b, "%s  %s%s%s%s\n", indent, modifier, visibilitySymbol(f.Visibility), f.Name, typeSuffix(typeText))
 			}
 		}
 	}
@@ -209,7 +203,7 @@ func writeType(b *strings.Builder, t model.Type, alias, indent string, opts Opti
 			}
 			var params []string
 			for _, p := range m.Parameters {
-				params = append(params, p.Name+": "+memberTypeText(p.Type))
+				params = append(params, p.Name+typeSuffix(memberTypeText(p.Type)))
 			}
 			showAbstract := m.Abstract && t.Kind != model.Interface && t.Kind != model.Annotation
 			fmt.Fprintf(b, "%s  %s%s%s(%s)", indent, memberModifier(m.Static, showAbstract), visibilitySymbol(m.Visibility), m.Name, strings.Join(params, ", "))
@@ -220,6 +214,16 @@ func writeType(b *strings.Builder, t model.Type, alias, indent string, opts Opti
 		}
 	}
 	fmt.Fprintf(b, "%s}\n", indent)
+}
+
+// typeSuffix renders a member's ": type". A member without a type, such as an
+// unannotated TypeScript or Python member or a Kotlin property whose type is
+// inferred from its initializer, shows its name alone.
+func typeSuffix(typeText string) string {
+	if typeText == "" {
+		return ""
+	}
+	return ": " + typeText
 }
 
 // Structural Go types may span lines and contain braces, tags and method

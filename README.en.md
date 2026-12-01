@@ -2,9 +2,9 @@ English | [日本語](README.md)
 
 # umlgen
 
-**Generate editable PlantUML diagrams from Java, Go, C#, TypeScript, and Kotlin source code, and deployment diagrams from Compose/Kubernetes manifests.**
+**Generate editable PlantUML diagrams from Java, Go, C#, TypeScript, Kotlin, and Python source code, and deployment diagrams from Compose/Kubernetes manifests.**
 
-umlgen is a command-line tool that analyzes Java, Go, C#, TypeScript, and Kotlin projects locally and writes PlantUML class, package, sequence, activity, state, component, and deployment diagrams, optionally rendered to SVG or PNG (C#, TypeScript, and Kotlin: class, package, and component diagrams). Analysis never executes, builds, or downloads your code. Generated PlantUML leaves your machine only if you explicitly select the `server` renderer, and deployment diagrams never read environment, Secret, or ConfigMap values. It can also diff diagrams between Git commits and publish them from a reusable GitHub Actions workflow.
+umlgen is a command-line tool that analyzes Java, Go, C#, TypeScript, Kotlin, and Python projects locally and writes PlantUML class, package, sequence, activity, state, component, and deployment diagrams, optionally rendered to SVG or PNG (C#, TypeScript, Kotlin, and Python: class, package, and component diagrams). Analysis never executes, imports, builds, or downloads your code. Generated PlantUML leaves your machine only if you explicitly select the `server` renderer, and deployment diagrams never read environment, Secret, or ConfigMap values. It can also diff diagrams between Git commits and publish them from a reusable GitHub Actions workflow.
 
 The latest stable release is [v0.7.2](https://github.com/Mino829/umlgen/releases/tag/v0.7.2). This English README is a concise overview; the [Japanese README](README.md) is the complete reference.
 
@@ -23,6 +23,9 @@ umlgen class . --language typescript
 
 # Class diagram of a Kotlin project
 umlgen class ./src/main/kotlin --language kotlin
+
+# Class diagram of a Python project
+umlgen class . --language python
 ```
 
 ## Demo
@@ -35,15 +38,15 @@ The demo (recorded with v0.6.0 on a Go sample) shows class diagram generation, n
 
 ## Supported languages and diagrams
 
-| Diagram | Command | Java | Go | C# | TypeScript | Kotlin | Extra input |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| Class | `class` | Tree-sitter syntax analysis, no JDK | Standard `go/ast` | Tree-sitter, no .NET SDK | Tree-sitter TypeScript/TSX, no Node.js | Tree-sitter, no compiler | — |
-| Package dependencies | `package` | Tree-sitter, no JDK | Standard `go/ast` | Tree-sitter (namespaces) | Tree-sitter; directories are packages | Tree-sitter | — |
-| Static sequence | `sequence` | javac semantic analysis, **JDK 17+** | `go/types` over selected local sources | — | — | — | `--entry` |
-| Single-function activity | `activity` | javac, **JDK 17+** | `go/types` | — | — | — | `--function` |
-| Explicit state machine | `state` | javac, **JDK 17+** | `go/types` | — | — | — | `version: 1` machine YAML |
-| Explicit components | `component` | Tree-sitter, no JDK | Standard `go/ast` | Tree-sitter | Tree-sitter | Tree-sitter | `version: 1` boundary YAML |
-| Declared deployment | `deployment` | — | — | — | — | — | Compose or Kubernetes manifest (no source scan) |
+| Diagram | Command | Java | Go | C# | TypeScript | Kotlin | Python | Extra input |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Class | `class` | Tree-sitter syntax analysis, no JDK | Standard `go/ast` | Tree-sitter, no .NET SDK | Tree-sitter TypeScript/TSX, no Node.js | Tree-sitter, no compiler | Tree-sitter, from type annotations | — |
+| Package dependencies | `package` | Tree-sitter, no JDK | Standard `go/ast` | Tree-sitter (namespaces) | Tree-sitter; directories are packages | Tree-sitter | Tree-sitter, one node per module | — |
+| Static sequence | `sequence` | javac semantic analysis, **JDK 17+** | `go/types` over selected local sources | — | — | — | — | `--entry` |
+| Single-function activity | `activity` | javac, **JDK 17+** | `go/types` | — | — | — | — | `--function` |
+| Explicit state machine | `state` | javac, **JDK 17+** | `go/types` | — | — | — | — | `version: 1` machine YAML |
+| Explicit components | `component` | Tree-sitter, no JDK | Standard `go/ast` | Tree-sitter | Tree-sitter | Tree-sitter | Tree-sitter | `version: 1` boundary YAML |
+| Declared deployment | `deployment` | — | — | — | — | — | — | Compose or Kubernetes manifest (no source scan) |
 
 Requirements beyond the umlgen binary:
 
@@ -152,7 +155,7 @@ mv umlgen ~/.local/bin/
 ## Quick start
 
 ```bash
-# Language is detected from go.mod, pom.xml, Gradle files, *.csproj/*.sln, tsconfig.json, package.json, or the sources
+# Language is detected from go.mod, pom.xml, Gradle files, *.csproj/*.sln, tsconfig.json, package.json, pyproject.toml/setup.py/setup.cfg, or the sources
 umlgen class ./src/main/java -o diagram.puml
 
 # Also render SVG (writes diagram.puml and diagram.svg; needs PlantUML)
@@ -200,7 +203,22 @@ Java types in the default package are resolved only from the default package. A 
 - `--exclude` values are literal path components, not globs: `--exclude User.java` does not match `SuperUser.java`. They match a sequence of components at any depth below the target; `./gen`, `gen/`, and `gen\` all mean `gen`. A value may start with the target as written from the current directory (`umlgen class src --exclude src/generated`). An absolute path excludes exactly that location and below. Package-name excludes are applied as a separate filter.
 - A target directory that is itself a symlink is followed; paths and excludes keep the target as written (for example `srclink`). Symlinks below the target are not followed.
 - A CLI `--exclude` replaces the configured `exclude` list.
-- By default `.git`, `.idea`, `.vscode`, `node_modules`, and `vendor` are excluded at any depth. Build outputs `build`, `out`, and `target` are excluded too, unless they sit below a `src` directory (for example `src/main/java/com/acme/adapter/out`). For Go, `_test.go` files are skipped, and, as in the Go toolchain, so are files below `testdata` directories and files or directories below the target whose names start with `_` or `.`. To analyze an excluded directory such as Go's `internal/out`, pass it as the target.
+- By default `.git`, `.idea`, `.vscode`, `node_modules`, and `vendor` are excluded at any depth. Build outputs `build`, `out`, and `target` are excluded too, unless they sit below a `src` directory (for example `src/main/java/com/acme/adapter/out`). For Go, `_test.go` files are skipped, and, as in the Go toolchain, so are files below `testdata` directories and files or directories below the target whose names start with `_` or `.`. Python files below `__pycache__`, `.venv`, `venv`, and `site-packages` are skipped at any depth (Java and Go files there are kept). To analyze an excluded directory such as Go's `internal/out`, pass it as the target.
+
+### Python
+
+```bash
+# Classes, then one node per module with imports and external top-level packages
+umlgen class . --language python --show-relation-labels
+umlgen package . --language python --dependency-source both --external show
+```
+
+- Only `.py` files are parsed (no `.pyi` stubs); code is never imported or executed. Relations come from type annotations, so unannotated code shows few relations.
+- Module names come from file locations: inside regular packages (`__init__.py`) from the parent of the outermost package; elsewhere (namespace packages) from the nearest `pyproject.toml`/`setup.py`/`setup.cfg` directory, or its `src`. Relative imports, `import a.b as c`, `from m import A as B`, wildcard imports, and imports under `if TYPE_CHECKING:` are resolved.
+- `Protocol` classes are interfaces, `ABC`/`ABCMeta` classes abstract, `Enum` subclasses enums. Annotated class-body attributes (including dataclass fields) are instance fields; `ClassVar` and unannotated class attributes are static. `@staticmethod`/`@classmethod` are static, `@property` is a field, `@abstractmethod` is abstract.
+- `Optional[X]` and `X | None` are `0..1`; `list[X]`, `Sequence[X]`, `dict[K, X]` are `*`. String forward references (`'Foo'`) are resolved.
+- `self.x = Foo()` and `self.x = param` (from an annotated parameter) become inferred attributes, marked as inferred by `--explain`, relationship reports, and package diagrams.
+- Not supported: `sequence`/`activity`/`state` (argument error, exit 2), re-exports through `__init__.py` (left unresolved), type aliases, and members generated at run time.
 
 ### Package diagrams and cycles
 

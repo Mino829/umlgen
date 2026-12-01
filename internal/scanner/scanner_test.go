@@ -197,3 +197,50 @@ func TestSourceFilesFollowsSymlinkedTargetDirectory(t *testing.T) {
 		t.Fatalf("files = %#v, want %#v", files, want)
 	}
 }
+
+// Python tool directories such as virtualenvs hold no Python inputs, but other
+// languages keep their files there.
+func TestSourceFilesSkipsPythonToolDirectories(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{
+		"app/main.py", "app/__pycache__/x.py", ".venv/lib/site.py", "venv/bin/tool.py",
+		"lib/site-packages/dep/mod.py", "venv/Venv.java", "app/stub.pyi",
+	} {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	relative := func(files []string) []string {
+		var got []string
+		for _, file := range files {
+			name, err := filepath.Rel(root, file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got = append(got, filepath.ToSlash(name))
+		}
+		return got
+	}
+	files, err := SourceFiles([]string{root}, nil, ".py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := relative(files); !reflect.DeepEqual(got, []string{"app/main.py"}) {
+		t.Fatalf("Python files = %q", got)
+	}
+	files, err = SourceFiles([]string{root}, nil, ".java", ".py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := relative(files); !reflect.DeepEqual(got, []string{"app/main.py", "venv/Venv.java"}) {
+		t.Fatalf("mixed files = %q", got)
+	}
+	scope := NewScope(root, nil)
+	if !scope.ExcludedPath(filepath.FromSlash("venv/bin/tool.py")) || scope.ExcludedPath(filepath.FromSlash("venv/Venv.java")) || scope.ExcludedDirectory("venv") {
+		t.Fatal("Git and watch scopes must apply the same Python-only skip")
+	}
+}

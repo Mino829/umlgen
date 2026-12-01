@@ -35,6 +35,8 @@ C#プロジェクトでは`language: csharp`を指定し、`umlgen-version`にC#
 
 Kotlinプロジェクトでは`language: kotlin`と`source: src/main/kotlin`などを指定し、`umlgen-version`にはKotlinに対応した公開リリースを指定します（v0.7.2はKotlin未対応）。変更判定は`.kt`だけで、`build.gradle.kts`などの`*.kts`の変更はソース変更として数えません。JavaとKotlinが混在するリポジトリでは、言語ごとにworkflowを呼び出してください。
 
+Pythonプロジェクトでは`language: python`を指定し、Python対応版のumlgenを`umlgen-version`で選びます。
+
 実行後、Actionsのrun summaryに適用条件・比較commit・本文hashを表示し、Artifactsから`umlgen-pr-diff`をダウンロードする。既定の内容は次の5ファイル。
 
 ```text
@@ -52,7 +54,7 @@ review-scope.json
 | Input | Default | 説明 |
 | --- | --- | --- |
 | `source` | `.` | リポジトリ相対のソースパス |
-| `language` | `java` | `java`、`go`、`csharp`、`typescript`、`kotlin`のいずれか。自動判定しない |
+| `language` | `java` | `java`、`go`、`csharp`、`typescript`、`kotlin`、`python`のいずれか。自動判定しない |
 | `depth` | `1` | 変更型から含める関係の深さ |
 | `direction` | `both` | 関係の探索方向：`in`、`out`、`both` |
 | `umlgen-version` | `v0.7.2` | ダウンロードするumlgenのリリースタグ（mainのworkflowの既定値。古いworkflow refでは明示指定） |
@@ -62,7 +64,7 @@ review-scope.json
 | `base-sha` | Pull Requestのbase | base commitの上書き |
 | `head-sha` | Pull Requestのhead | head commitの上書き |
 
-選択言語の変更がなければ、その旨を記載した差分図を保存し、全体図は通常どおり生成します。headですべて削除された場合は差分図に削除型を表示し、全体図に対象ソースなしと記載します。Goの`_test.go`、TypeScriptの`.d.ts`・`.test.ts`・`.spec.ts`（`.tsx`も同様）はクラス図・変更検知の対象外です。
+選択言語の変更がなければ、その旨を記載した差分図を保存し、全体図は通常どおり生成します。headですべて削除された場合は差分図に削除型を表示し、全体図に対象ソースなしと記載します。Goの`_test.go`、TypeScriptの`.d.ts`・`.test.ts`・`.spec.ts`（`.tsx`も同様）はクラス図・変更検知の対象外です。Pythonは`.py`だけを対象にし、`.pyi`は変更検知にも含めません。review filterの`--include`には`shop.domain`のようなPythonのmodule名の接頭辞を1つ指定します。
 
 ## PR本文でレビュー範囲を指定する
 

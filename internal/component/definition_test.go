@@ -40,7 +40,7 @@ func TestLoadDefinitionStrictSchema(t *testing.T) {
 		"duplicate component field": valid + "    name: Other\n",
 		"duplicate component":       valid + "  - name: API\n    match: [{language: java, source_root: .}]\n",
 		"missing language":          strings.Replace(valid, "      - language: go\n        go_module:", "      - go_module:", 1),
-		"unsupported language":      strings.Replace(valid, "language: go", "language: python", 1),
+		"unsupported language":      strings.Replace(valid, "language: go", "language: cobol", 1),
 		"java module":               strings.Replace(valid, "language: go", "language: java", 1),
 		"empty prefix":              valid + "        package_prefix: ''\n",
 		"glob prefix":               valid + "        package_prefix: example.test/*\n",

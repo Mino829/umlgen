@@ -60,15 +60,15 @@ func TestDetectionMessagesFollowRegistry(t *testing.T) {
 		t.Fatalf("two-language error = %v", err)
 	}
 	_, err = Select("auto", []string{t.TempDir()}, nil, nil)
-	if err == nil || err.Error() != "no Java, Go, C#, TypeScript, or Kotlin source files found; select a source directory or set --language" {
+	if err == nil || err.Error() != "no Java, Go, C#, TypeScript, Kotlin, or Python source files found; select a source directory or set --language" {
 		t.Fatalf("no-source error = %v", err)
 	}
-	_, err = Select("auto", []string{"."}, nil, []string{"User.java", "user.go", "User.cs", "user.ts", "User.kt"})
-	if err == nil || err.Error() != "Java, Go, C#, TypeScript, and Kotlin sources were found; select one with --language java, --language go, --language csharp, --language typescript, or --language kotlin" {
-		t.Fatalf("five-language error = %v", err)
+	_, err = Select("auto", []string{"."}, nil, []string{"User.java", "user.go", "User.cs", "user.ts", "User.kt", "user.py"})
+	if err == nil || err.Error() != "Java, Go, C#, TypeScript, Kotlin, and Python sources were found; select one with --language java, --language go, --language csharp, --language typescript, --language kotlin, or --language python" {
+		t.Fatalf("six-language error = %v", err)
 	}
 	_, err = ForName("cobol")
-	if err == nil || err.Error() != `unsupported language "cobol"; supported languages: auto, java, go, csharp, typescript, kotlin` {
+	if err == nil || err.Error() != `unsupported language "cobol"; supported languages: auto, java, go, csharp, typescript, kotlin, python` {
 		t.Fatalf("unsupported error = %v", err)
 	}
 }
@@ -169,5 +169,36 @@ func TestKotlinDetection(t *testing.T) {
 		if selected, err := Select("auto", []string{empty}, nil, nil); err != nil || selected.Name() != want {
 			t.Fatalf("%s selects %v, %v; want %s", marker, selected, err, want)
 		}
+	}
+}
+
+func TestSelectDetectsPython(t *testing.T) {
+	_, err := Select("auto", []string{"."}, nil, []string{"User.java", "user.go", "user.py"})
+	if err == nil || err.Error() != "Java, Go, and Python sources were found; select one with --language java, --language go, or --language python" {
+		t.Fatalf("three-language error = %v", err)
+	}
+	root := t.TempDir()
+	for name, content := range map[string]string{"pyproject.toml": "[project]\nname = \"app\"\n", "app/__init__.py": "", "app/stub.pyi": "class A: ...\n"} {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	selected, err := Select("auto", []string{root}, nil, nil)
+	if err != nil || selected.Name() != "python" {
+		t.Fatalf("language = %v, %v; want python", selected, err)
+	}
+	if selected.MatchesPath("stub.pyi") || !selected.MatchesPath("app/__init__.py") {
+		t.Fatal("Python inputs must be .py files only")
+	}
+	if err := os.Remove(filepath.Join(root, "app", "__init__.py")); err != nil {
+		t.Fatal(err)
+	}
+	// Only a stub remains; the project marker still selects Python.
+	if selected, err := Select("auto", []string{root}, nil, nil); err != nil || selected.Name() != "python" {
+		t.Fatalf("marker language = %v, %v; want python", selected, err)
 	}
 }

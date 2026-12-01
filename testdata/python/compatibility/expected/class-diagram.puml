@@ -1,0 +1,92 @@
+@startuml
+
+package "shop.domain.customer" as P_1 {
+  class "Customer" as T_shop_domain_customer_Customer {
+    +name: str
+    +email: str | None
+    +display_name: str
+  }
+}
+
+package "shop.domain.order" as P_2 {
+  class "Item" as T_shop_domain_order_Item {
+    +sku: str
+    +quantity: int
+  }
+  class "Order" as T_shop_domain_order_Order {
+    +id: int
+    +customer: Optional[Customer]
+    +items: list[Item]
+    +status: Status
+    {static} +created: int
+    -__total
+    +lines(): list[Order.Line]
+    #_recalculate(): None
+  }
+  class "Order.Line" as T_shop_domain_order_Order_Line {
+    +item: Item
+    +price: int
+  }
+  enum "Status" as T_shop_domain_order_Status {
+    NEW
+    PAID
+    SHIPPED
+  }
+}
+
+package "shop.ports" as P_3 {
+  abstract class "Notifier" as T_shop_ports_Notifier {
+    {abstract} +notify(order: Order, message: str): bool
+  }
+  interface "Repository" as T_shop_ports_Repository {
+    +find(order_id: int): Order | None
+    +save(order: Order): None
+  }
+}
+
+package "shop.service.audit" as P_4 {
+  class "AuditLog" as T_shop_service_audit_AuditLog {
+    +entries: list[Entry]
+    +record(message)
+  }
+  class "Entry" as T_shop_service_audit_Entry {
+    +message: str
+    +__init__(message: str)
+  }
+}
+
+package "shop.service.orders" as P_5 {
+  class "EmailNotifier" as T_shop_service_orders_EmailNotifier {
+    +notify(order: orders.Order, message: str): bool
+  }
+  class "OrderService" as T_shop_service_orders_OrderService {
+    {static} +default_limit
+    +repository: Repository
+    #_notifier
+    +audit: AuditLog
+    +__init__(repository: Repository, notifier: Notifier | None)
+    {static} +create(repository: Repository): OrderService
+    {static} +describe(): str
+    +pay(order_id: int): orders.Order | None
+  }
+}
+
+  T_shop_domain_order_Order --> "*" T_shop_domain_order_Item : field items
+  T_shop_domain_order_Order --> "0..1" T_shop_domain_customer_Customer : field customer
+  T_shop_domain_order_Order --> "1" T_shop_domain_order_Status : field status
+  T_shop_domain_order_Order ..> "*" T_shop_domain_order_Order_Line : returns lines
+  T_shop_domain_order_Order_Line --> "1" T_shop_domain_order_Item : field item
+  T_shop_ports_Notifier ..> "1" T_shop_domain_order_Order : parameter notify(order)
+  T_shop_ports_Notifier <|-- T_shop_service_orders_EmailNotifier
+  T_shop_ports_Repository ..> "0..1" T_shop_domain_order_Order : returns find
+  T_shop_ports_Repository ..> "1" T_shop_domain_order_Order : parameter save(order)
+  T_shop_service_audit_AuditLog --> "*" T_shop_service_audit_Entry : field entries
+  T_shop_service_orders_EmailNotifier ..> "1" T_shop_domain_order_Order : parameter notify(order)
+  T_shop_service_orders_OrderService --> "1" T_shop_ports_Repository : field repository
+  T_shop_service_orders_OrderService --> "1" T_shop_service_audit_AuditLog : field audit
+  T_shop_service_orders_OrderService ..> "0..1" T_shop_domain_order_Order : returns pay
+  T_shop_service_orders_OrderService ..> "0..1" T_shop_ports_Notifier : parameter __init__(notifier)
+  T_shop_service_orders_OrderService ..> "1" T_shop_ports_Repository : parameter __init__(repository)
+  T_shop_service_orders_OrderService ..> "1" T_shop_ports_Repository : parameter create(repository)
+
+@enduml
