@@ -9,11 +9,16 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 # Written by install-windows.ps1: one flat file name per installed file, plus
-# this record when the installer added -InstallDir to the user Path.
+# this record when the installer added -InstallDir to the user Path, and this
+# record when it upgraded an install made by an older installer.
 $manifestName = '.umlgen-files.txt'
 $userPathRecord = ':user-path'
+$legacyInstallRecord = ':legacy-install'
 
-$fullInstallDir = [IO.Path]::GetFullPath($InstallDir).TrimEnd('\')
+# Resolve like the installer: relative to the PowerShell location, which
+# Set-Location changes without moving the process directory used by System.IO.
+$fullInstallDir = [IO.Path]::GetFullPath(
+    $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($InstallDir)).TrimEnd('\')
 $driveRoot = [IO.Path]::GetPathRoot($fullInstallDir).TrimEnd('\')
 $userProfile = [IO.Path]::GetFullPath($env:USERPROFILE).TrimEnd('\')
 
@@ -31,6 +36,7 @@ $installedFiles = @('umlgen.exe')
 $manifestPath = Join-Path $fullInstallDir $manifestName
 $hasManifest = Test-Path -LiteralPath $manifestPath
 $installerAddedPath = -not $hasManifest
+$legacyInstall = -not $hasManifest
 if ($hasManifest) {
     if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
         throw "The install manifest '$manifestPath' must be a regular file."
@@ -41,6 +47,10 @@ if ($hasManifest) {
         }
         if ($line -ceq $userPathRecord) {
             $installerAddedPath = $true
+            continue
+        }
+        if ($line -ceq $legacyInstallRecord) {
+            $legacyInstall = $true
             continue
         }
         if ($line -cnotmatch '\A[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9_-])?\z') {
@@ -62,8 +72,8 @@ if (Test-Path -LiteralPath $fullInstallDir -PathType Container) {
         if ($hasManifest) {
             Remove-Item -LiteralPath $manifestPath -Force -Confirm:$false
         }
-        elseif (Test-Path -LiteralPath (Join-Path $fullInstallDir 'plantuml.exe') -PathType Leaf) {
-            Write-Warning "No install manifest was found, so only umlgen.exe was removed. Delete PlantUML files installed by an older installer from '$fullInstallDir' manually if they are no longer needed."
+        if ($legacyInstall -and (Test-Path -LiteralPath (Join-Path $fullInstallDir 'plantuml.exe') -PathType Leaf)) {
+            Write-Warning "An older installer did not record its PlantUML files, so they were kept. Delete them from '$fullInstallDir' manually if they are no longer needed."
         }
 
         if (@(Get-ChildItem -LiteralPath $fullInstallDir -Force).Count -eq 0) {

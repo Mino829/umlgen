@@ -230,6 +230,10 @@ if ($Version -cne 'latest') {
 # the user Path; the uninstaller removes the entry only then. The colon keeps
 # it apart from file names.
 $userPathRecord = ':user-path'
+# Recorded when upgrading an install from an older installer without a
+# manifest: its PlantUML files are unknown, so the uninstaller keeps them and
+# warns as it does for such installs.
+$legacyInstallRecord = ':legacy-install'
 
 function Read-UserPath {
     # Read the raw value: [Environment]::GetEnvironmentVariable expands
@@ -280,7 +284,7 @@ function Read-InstalledFileManifest {
         if ([string]::IsNullOrWhiteSpace($line)) {
             continue
         }
-        if ($line -cne $userPathRecord -and
+        if ($line -cnotin $userPathRecord, $legacyInstallRecord -and
             $line -cnotmatch '\A[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9_-])?\z') {
             throw "The install manifest '$Path' contains an invalid file name."
         }
@@ -351,6 +355,13 @@ try {
     foreach ($name in @(Read-InstalledFileManifest -Path $manifestPath)) {
         [void]$installedFiles.Add($name)
     }
+    # Older installers wrote umlgen.exe without a manifest and always added
+    # -InstallDir to the user Path.
+    $legacyInstall = -not (Test-Path -LiteralPath $manifestPath) -and
+        (Test-Path -LiteralPath (Join-Path $InstallDir 'umlgen.exe') -PathType Leaf)
+    if ($legacyInstall) {
+        [void]$installedFiles.Add($legacyInstallRecord)
+    }
     [void]$installedFiles.Add('umlgen.exe')
 
     # Stage on the destination filesystem. Replace is atomic for an existing
@@ -366,37 +377,57 @@ try {
     $stagedInstall = Join-Path $InstallDir ('.umlgen-install-' + [Guid]::NewGuid().ToString('N') + '.tmp')
     Copy-Item -LiteralPath $umlgenSource -Destination $stagedInstall
     if ([IO.File]::Exists($target)) {
-        [IO.File]::Replace($stagedInstall, $target, $null)
+        # PowerShell converts $null to '' for string arguments, which Replace
+        # rejects; [NullString]::Value passes a real null (no backup file).
+        [IO.File]::Replace($stagedInstall, $target, [NullString]::Value)
     }
     else {
         [IO.File]::Move($stagedInstall, $target)
     }
     $stagedInstall = $null
 
+    # Overwrite only PlantUML files this installer recorded earlier. Files the
+    # user placed there stay untouched; skip the whole set so new DLLs never
+    # land next to another plantuml.exe.
+    $installedPlantUML = $false
     if ($InstallPlantUML) {
         $plantUMLFiles = @(Get-ChildItem -LiteralPath $plantUMLExtractDir -File)
-        $plantUMLFiles | Copy-Item -Destination $InstallDir -Force
-        foreach ($file in $plantUMLFiles) {
-            [void]$installedFiles.Add($file.Name)
+        $foreignFiles = @(
+            $plantUMLFiles | Where-Object {
+                -not $installedFiles.Contains($_.Name) -and
+                    (Test-Path -LiteralPath (Join-Path $InstallDir $_.Name))
+            } | ForEach-Object Name
+        )
+        if ($foreignFiles.Count -gt 0) {
+            Write-Warning "Skipped PlantUML because '$InstallDir' already contains files not installed by umlgen: $($foreignFiles -join ', ')."
+        }
+        else {
+            $plantUMLFiles | Copy-Item -Destination $InstallDir -Force
+            foreach ($file in $plantUMLFiles) {
+                [void]$installedFiles.Add($file.Name)
+            }
+            $installedPlantUML = $true
         }
     }
 
     # Record the Path entry before adding it: if the manifest write fails the
-    # Path is untouched, and an entry that was already there stays the user's.
+    # Path is untouched, and an entry that was already there stays the user's,
+    # except for an older install, whose installer added it.
     $userPathEntries = @()
     $addPathEntry = $false
-    if (-not $SkipPathUpdate) {
+    if (-not $SkipPathUpdate -or $legacyInstall) {
         $userPathEntries = @(Read-UserPath)
-        $addPathEntry = @($userPathEntries | Where-Object { Test-UserPathEntry -Entry $_ -Directory $InstallDir }).Count -eq 0
-    }
-    if ($addPathEntry) {
-        [void]$installedFiles.Add($userPathRecord)
+        $onUserPath = @($userPathEntries | Where-Object { Test-UserPathEntry -Entry $_ -Directory $InstallDir }).Count -ne 0
+        $addPathEntry = -not $SkipPathUpdate -and -not $onUserPath
+        if ($addPathEntry -or ($legacyInstall -and $onUserPath)) {
+            [void]$installedFiles.Add($userPathRecord)
+        }
     }
 
     $stagedInstall = Join-Path $InstallDir ('.umlgen-install-' + [Guid]::NewGuid().ToString('N') + '.tmp')
     [IO.File]::WriteAllLines($stagedInstall, [string[]]@($installedFiles))
     if ([IO.File]::Exists($manifestPath)) {
-        [IO.File]::Replace($stagedInstall, $manifestPath, $null)
+        [IO.File]::Replace($stagedInstall, $manifestPath, [NullString]::Value)
     }
     else {
         [IO.File]::Move($stagedInstall, $manifestPath)
@@ -413,7 +444,7 @@ try {
     Write-Host ''
     Write-Host "Installed umlgen v$numericVersion in:"
     Write-Host "  $InstallDir"
-    if ($InstallPlantUML) {
+    if ($installedPlantUML) {
         Write-Host 'PlantUML SVG rendering is also installed.'
     }
     if (-not $SkipPathUpdate) {
