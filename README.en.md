@@ -291,7 +291,7 @@ umlgen diff main...HEAD --diagram package --dependency-source both --explain
 umlgen diff main...HEAD --report relationships --language go --explain
 ```
 
-Class diffs color added types green, modified yellow, and deleted red (deleted files are read from Git history); the default output is `change-diagram.puml`. Package diffs compare complete Git trees, exclude uncommitted changes, and default to `package-change-diagram.puml`. Details: [PR diff guide](docs/pr-diff.md) (Japanese).
+Class diffs color added types green, modified yellow, and deleted red (deleted files are read from Git history); the default output is `change-diagram.puml`. Package diffs compare complete Git trees, exclude uncommitted changes, and default to `package-change-diagram.puml`. On case-insensitive checkouts (Git `core.ignorecase`, as on Windows and default macOS), targets and the working directory may differ in case from Git's paths; a target matching several case variants is an error. Details: [PR diff guide](docs/pr-diff.md) (Japanese).
 
 ### Reusable GitHub Actions workflow
 

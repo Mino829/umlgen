@@ -567,3 +567,29 @@ func TestCaseInsensitiveCheckoutsMapTargetsToTreeSpelling(t *testing.T) {
 		t.Fatalf("ambiguous case variants were not rejected: %v", err)
 	}
 }
+
+func TestCaseInsensitiveCheckoutsAcceptInvocationDirectorySpelling(t *testing.T) {
+	root := repository(t)
+	variant := filepath.Join(filepath.Dir(root), strings.ToUpper(filepath.Base(root)))
+	if _, err := os.Stat(variant); err != nil {
+		t.Skip("filesystem is case-sensitive")
+	}
+	put(t, root, "src/main/App.java", "package main; class App {}")
+	before := commit(t, root, "source")
+	want := filepath.Join(root, "src", "main", "App.java")
+	t.Chdir(variant)
+	// Windows paths are case-insensitive regardless of core.ignorecase.
+	if runtime.GOOS != "windows" {
+		git(t, root, "config", "core.ignorecase", "false")
+		if _, err := gitsnapshot.Load(before, nil, nil); err == nil || !strings.Contains(err.Error(), "outside the Git repository") {
+			t.Fatalf("case-sensitive checkout accepted another invocation spelling: %v", err)
+		}
+	}
+	git(t, root, "config", "core.ignorecase", "true")
+	for _, targets := range [][]string{nil, {"SRC"}, {filepath.Join(variant, "Src", "main")}} {
+		pair := load(t, before, targets, nil)
+		if got := files(pair.After); len(got) != 1 || got[want] == "" {
+			t.Fatalf("targets %q did not select %s: %#v", targets, want, got)
+		}
+	}
+}

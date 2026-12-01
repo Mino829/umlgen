@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/Mino829/umlgen/internal/model"
@@ -229,4 +230,89 @@ func write(t *testing.T, root, name, content string) {
 	if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestCaseInsensitiveCheckoutsMatchGitSpelling(t *testing.T) {
+	parent, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Use the physical root Git reports, so lexical spellings are compared.
+	root := filepath.Join(parent, "Repo")
+	if err := os.MkdirAll(filepath.Join(root, "src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git(t, root, "init")
+	git(t, root, "config", "user.email", "umlgen@example.test")
+	git(t, root, "config", "user.name", "umlgen test")
+	git(t, root, "config", "core.ignorecase", "false")
+	write(t, root, "src/A.java", "class A {}")
+	git(t, root, "add", ".")
+	git(t, root, "commit", "-m", "base")
+	write(t, root, "src/A.java", "class A { int value; }")
+	git(t, root, "commit", "-am", "modify")
+	// Lexical spellings: the folding must not depend on this filesystem.
+	variant := filepath.Join(filepath.Dir(root), "repo")
+	source := filepath.Join(variant, "Src", "A.java")
+
+	result, err := Analyze(root, "HEAD~1..HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Windows paths are case-insensitive regardless of core.ignorecase:
+	// filepath.Rel and EvalSymlinks fold the spelling there.
+	if _, ok := result.ChangeFor(source); ok && runtime.GOOS != "windows" {
+		t.Fatal("case-sensitive checkout matched another spelling")
+	}
+	if got, err := result.Spelling(root, filepath.Join(variant, "Src")); err != nil || got != filepath.Join(variant, "Src") {
+		t.Fatalf("case-sensitive Spelling = %q, %v", got, err)
+	}
+
+	git(t, root, "config", "core.ignorecase", "true")
+	if result, err = Analyze(root, "HEAD~1..HEAD"); err != nil {
+		t.Fatal(err)
+	}
+	if change, ok := result.ChangeFor(source); !ok || change != model.Modified {
+		t.Fatalf("ChangeFor(%q) = %q, %v", source, change, ok)
+	}
+	for target, want := range map[string]string{
+		variant:                                 root,
+		filepath.Join(variant, "Src"):           filepath.Join(root, "src"),
+		filepath.Join(variant, "SRC", "a.JAVA"): filepath.Join(root, "src", "A.java"),
+		filepath.Join(variant, "Other"):         filepath.Join(root, "Other"),
+	} {
+		if got, err := result.Spelling(root, target); err != nil || got != want {
+			t.Errorf("Spelling(%q) = %q, %v; want %q", target, got, err, want)
+		}
+	}
+
+	// A case variant only in Git: its directory folds into src on disk.
+	git(t, root, "config", "core.ignorecase", "false")
+	git(t, root, "update-index", "--add", "--cacheinfo", "100644,"+hashObject(t, root, "class B {}")+",SRC/B.java")
+	git(t, root, "commit", "-m", "case variant")
+	git(t, root, "config", "core.ignorecase", "true")
+	if result, err = Analyze(root, "HEAD~2..HEAD"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := result.Spelling(root, filepath.Join(root, "src")); err != nil || got != filepath.Join(root, "src") {
+		t.Fatalf("exact Git spelling did not win: %q, %v", got, err)
+	}
+	if _, err := result.Spelling(root, filepath.Join(root, "Src")); err == nil || !strings.Contains(err.Error(), "differing only in case") {
+		t.Fatalf("ambiguous case variants were not rejected: %v", err)
+	}
+	if change, ok := result.ChangeFor(filepath.Join(root, "src", "B.java")); !ok || change != model.Added {
+		t.Fatalf("ChangeFor(src/B.java) = %q, %v", change, ok)
+	}
+}
+
+func hashObject(t *testing.T, dir, content string) string {
+	t.Helper()
+	command := exec.Command("git", "hash-object", "-w", "--stdin")
+	command.Dir = dir
+	command.Stdin = strings.NewReader(content)
+	output, err := command.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(output))
 }
