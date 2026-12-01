@@ -431,7 +431,7 @@ func TestOriginalSourceFileDeletionRetainsDependencyUntilLastProof(t *testing.T)
 	}
 }
 
-func TestUnsupportedSourceCannotProvePackageRemoval(t *testing.T) {
+func TestModuleDeclarationDoesNotBlockPackageChanges(t *testing.T) {
 	before := sourceSnapshot(t, map[string]string{
 		"/repo/module-info.java": "package app; class App {}",
 	})
@@ -439,13 +439,56 @@ func TestUnsupportedSourceCannotProvePackageRemoval(t *testing.T) {
 		"/repo/module-info.java": "module sample { requires dependency; }",
 	})
 	if !after.Complete || len(after.View.Graph.Packages) != 0 || len(after.View.Graph.Diagnostics) != 1 || after.View.Graph.Diagnostics[0].Code != "unsupported-module-declaration" {
-		t.Fatalf("unsupported module did not retain incomplete source evidence: %#v", after)
+		t.Fatalf("module declaration did not retain its source diagnostic: %#v", after)
 	}
-	for _, pair := range [][2]Snapshot{{before, after}, {after, before}} {
-		result := Compare(pair[0], pair[1])
-		if len(result.Packages) != 1 || result.Packages[0].Kind != Uncertain {
-			t.Fatalf("unsupported source proved package existence change: %#v", result.Packages)
+	// A modular compilation unit declares no package, so it cannot hide one.
+	for _, test := range []struct {
+		before, after Snapshot
+		want          Kind
+	}{{before, after, Removed}, {after, before, Added}} {
+		result := Compare(test.before, test.after)
+		if len(result.Packages) != 1 || result.Packages[0].Kind != test.want {
+			t.Fatalf("package changes=%#v; want one %s", result.Packages, test.want)
 		}
+	}
+
+	files := map[string]string{
+		"/repo/module-info.java": "module sample { requires java.base; }",
+		"/repo/App.java":         "package app; class App { dep.Target target; }",
+		"/repo/Target.java":      "package dep; public class Target {}",
+	}
+	withField := sourceSnapshot(t, files)
+	files["/repo/App.java"] = "package app; class App {}"
+	onlyDependency(t, Compare(withField, sourceSnapshot(t, files)), Removed)
+}
+
+func TestUnboundSimpleNamesBlockOnlyPossiblyInheritedRemovals(t *testing.T) {
+	for _, test := range []struct {
+		name, owner string
+		want        Kind
+	}{
+		// java.lang.Object cannot denote an analyzed package here.
+		{"no supertypes", "class App", Removed},
+		{"external supertype", "class App extends Thread implements Runnable", Removed},
+		// Object may be a member type that App inherits from base.Base.
+		{"analyzed supertype", "class App extends base.Base", Uncertain},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			files := map[string]string{
+				"/repo/App.java":    "package app; " + test.owner + " { Object object; dep.Target target; }",
+				"/repo/Base.java":   "package base; public class Base {}",
+				"/repo/Target.java": "package dep; public class Target {}",
+			}
+			before := sourceSnapshot(t, files)
+			files["/repo/App.java"] = "package app; " + test.owner + " { Object object; }"
+			result := Compare(before, sourceSnapshot(t, files))
+			index := slices.IndexFunc(result.Dependencies, func(change DependencyChange) bool {
+				return change.From == appID && change.To == depID
+			})
+			if index < 0 || result.Dependencies[index].Kind != test.want {
+				t.Fatalf("dependency changes=%#v; want app -> dep %s", result.Dependencies, test.want)
+			}
+		})
 	}
 }
 

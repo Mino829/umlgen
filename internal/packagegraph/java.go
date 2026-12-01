@@ -1,9 +1,11 @@
 package packagegraph
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/Mino829/umlgen/internal/model"
+	"github.com/Mino829/umlgen/internal/relations"
 )
 
 func (i *resolverIndex) resolveJavaImport(source Source, imported model.Import) resolutionResult {
@@ -33,16 +35,24 @@ func (i *resolverIndex) resolveJavaImport(source Source, imported model.Import) 
 }
 
 func (i *resolverIndex) resolveJavaType(source Source, owner model.Type, reference string) resolutionResult {
+	scope := make([]string, 0, len(owner.Enclosing)+1)
+	scope = append(append(scope, owner.Enclosing...), owner.Name)
+	return i.resolveJavaName(source, owner.Package, scope, reference)
+}
+
+// resolveJavaName binds reference inside the bodies of the nested type
+// declarations named by scope (outermost first). An empty scope is the
+// compilation unit itself, such as the header of a top-level declaration.
+func (i *resolverIndex) resolveJavaName(source Source, pkg string, scope []string, reference string) resolutionResult {
 	// Lexically enclosing declarations belong to this source root. A type in
 	// another compilation unit of the same package is considered after imports.
-	parts := make([]string, 0, len(owner.Enclosing)+2)
-	if owner.Package != "" {
-		parts = append(parts, owner.Package)
+	parts := make([]string, 0, len(scope)+1)
+	if pkg != "" {
+		parts = append(parts, pkg)
 	}
-	parts = append(parts, owner.Enclosing...)
-	parts = append(parts, owner.Name)
+	parts = append(parts, scope...)
 	packageDepth := 0
-	if owner.Package != "" {
+	if pkg != "" {
 		packageDepth = 1
 	}
 	for depth := len(parts); depth > packageDepth; depth-- {
@@ -53,9 +63,9 @@ func (i *resolverIndex) resolveJavaType(source Source, owner model.Type, referen
 	}
 
 	first, remainder, qualified := strings.Cut(reference, ".")
-	samePackageName := reference
-	if owner.Package != "" {
-		samePackageName = owner.Package + "." + reference
+	samePackageName, samePackageFirst := reference, first
+	if pkg != "" {
+		samePackageName, samePackageFirst = pkg+"."+reference, pkg+"."+first
 	}
 	for _, declared := range source.Unit.Types {
 		if len(declared.Enclosing) == 0 && declared.Name == first {
@@ -92,7 +102,7 @@ func (i *resolverIndex) resolveJavaType(source Source, owner model.Type, referen
 		return result
 	}
 
-	if !qualified || owner.Package != "" {
+	if !qualified || pkg != "" {
 		if targets := i.localTypes(source, samePackageName); len(targets) != 0 {
 			return resolveTargets(targets)
 		}
@@ -145,7 +155,56 @@ func (i *resolverIndex) resolveJavaType(source Source, owner model.Type, referen
 	}
 	result := javaResolveKnown(onDemand, unknownOnDemand)
 	result.Exhaustive = result.Exhaustive && !unknownAnalyzed
+	if result.Status == Unresolved && !unknownAnalyzed {
+		// Every scope above found nothing, so only a same-package type in
+		// another source root, a missing member of an analyzed qualifier or an
+		// inherited member type could still denote an analyzed package.
+		result.Exhaustive = len(i.javaTypes(samePackageFirst)) == 0 &&
+			!(qualified && i.javaNamesAnalyzed(reference)) && !i.javaMayInherit(source, pkg, scope)
+	}
 	return result
+}
+
+// javaMayInherit reports whether a body inside scope may see a member type
+// inherited from an analyzed declaration. A supertype bound only outside the
+// analyzed sources contributes only member types outside them as well.
+func (i *resolverIndex) javaMayInherit(source Source, pkg string, scope []string) bool {
+	for depth := len(scope); depth > 0; depth-- {
+		key := javaScope{unit: source.Unit, name: strings.Join(scope[:depth], ".")}
+		inherits, known := i.javaInherits[key]
+		if !known {
+			inherits = i.javaSupertypesMayBeAnalyzed(source, pkg, scope[:depth])
+			if i.javaInherits == nil {
+				i.javaInherits = make(map[javaScope]bool)
+			}
+			i.javaInherits[key] = inherits
+		}
+		if inherits {
+			return true
+		}
+	}
+	return false
+}
+
+// A declaration's own and inherited members are not in scope in its header,
+// so its supertypes are resolved in the enclosing scope; this also bounds
+// the recursion by the nesting depth.
+func (i *resolverIndex) javaSupertypesMayBeAnalyzed(source Source, pkg string, scope []string) bool {
+	enclosing, name := scope[:len(scope)-1], scope[len(scope)-1]
+	for _, declared := range source.Unit.Types {
+		if declared.Name != name || !slices.Equal(declared.Enclosing, enclosing) {
+			continue
+		}
+		for _, supertype := range slices.Concat(declared.Extends, declared.Implements) {
+			result := i.resolveJavaName(source, pkg, enclosing, relations.Base(supertype.Name))
+			if result.Status != Unresolved || !result.Exhaustive {
+				return true
+			}
+		}
+		return false
+	}
+	// Supertypes of an unparsed declaration are unknown.
+	return true
 }
 
 func (i *resolverIndex) javaTypes(name string) []Target {

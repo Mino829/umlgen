@@ -353,8 +353,12 @@ func TestJavaDiagnosticsBoundAnalyzedReach(t *testing.T) {
 import java.time.Instant;
 import dep.Missing;
 import java.util.*;
-class App { Instant at; Missing missing; List<App> list; }`)
+class App { Instant at; Missing missing; List<App> list; Object object; dep.Gone gone; Shared shared; }
+class Task extends Thread { Runnable runnable; }
+class Child extends dep.Model { Map<App, App> map; static class Nested { Set<App> set; } }
+class Remote extends Missing { Iterable<App> items; }`)
 	dep := javaSource(t, "root", "Model.java", "package dep; class Model {}")
+	shared := javaSource(t, "other", "Shared.java", "package app; class Shared {}")
 	for _, test := range []struct {
 		mode      DependencySource
 		reference string
@@ -364,13 +368,25 @@ class App { Instant at; Missing missing; List<App> list; }`)
 		// externally; a missing declaration under an analyzed package may not.
 		{DeclaredTypes, "Instant", true},
 		{DeclaredTypes, "Missing", false},
-		// On-demand names may still be inherited member types.
-		{DeclaredTypes, "List", false},
+		// Without a possibly analyzed supertype in scope, an on-demand or
+		// implicit java.lang name cannot be an inherited analyzed member type.
+		{DeclaredTypes, "List", true},
+		{DeclaredTypes, "Object", true},
+		{DeclaredTypes, "Thread", true},
+		{DeclaredTypes, "Runnable", true},
+		// A missing member of an analyzed package, a same-package type in
+		// another source root, or a member type inherited from an analyzed or
+		// unbounded supertype of the owner or an enclosing type may.
+		{DeclaredTypes, "dep.Gone", false},
+		{DeclaredTypes, "Shared", false},
+		{DeclaredTypes, "Map", false},
+		{DeclaredTypes, "Set", false},
+		{DeclaredTypes, "Iterable", false},
 		{Imports, "java.time.Instant", true},
 		{Imports, "dep.Missing", false},
 		{Imports, "java.util", true},
 	} {
-		graph := javaBuild(t, []Source{app, dep}, test.mode)
+		graph := javaBuild(t, []Source{app, dep, shared}, test.mode)
 		index := slices.IndexFunc(graph.Diagnostics, func(d Diagnostic) bool { return d.Reference == test.reference })
 		if index < 0 {
 			t.Fatalf("%s: missing diagnostic for %s: %+v", test.mode, test.reference, graph.Diagnostics)

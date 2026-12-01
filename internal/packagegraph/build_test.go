@@ -175,6 +175,20 @@ func TestFailedAndUnsupportedSourcesAreNotEmptyPackages(t *testing.T) {
 	}
 }
 
+func TestModuleDeclarationDoesNotHideDeclarationsBesideIt(t *testing.T) {
+	// The parser accepts a malformed unit declaring a package and types beside a
+	// module; dropping it would hide the package and its dependencies.
+	hybrid := aggregateJava(t, "root", "/src/module-info.java", "package app; class App { dep.Target target; } module sample {}")
+	target := aggregateJava(t, "root", "/src/Target.java", "package dep; class Target {}")
+	graph, err := Build([]Source{hybrid, target}, DeclaredTypes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(graph.Packages) != 2 || len(graph.Dependencies) != 1 || graph.Dependencies[0].From.Name != "app" || graph.Dependencies[0].To.Name != "dep" {
+		t.Fatalf("module declaration hid declarations beside it: %#v", graph)
+	}
+}
+
 func TestGraphRejectsConflictingSnapshotsAndMissingScope(t *testing.T) {
 	first := aggregateJava(t, "root", "/src/A.java", "package a; class A {}")
 	changed := aggregateJava(t, "root", "/src/A.java", "package a; class A { int added; }")
