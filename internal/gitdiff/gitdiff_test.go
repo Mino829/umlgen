@@ -259,7 +259,9 @@ func TestCaseInsensitiveCheckoutsMatchGitSpelling(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := result.ChangeFor(source); ok {
+	// Windows paths are case-insensitive regardless of core.ignorecase:
+	// filepath.Rel and EvalSymlinks fold the spelling there.
+	if _, ok := result.ChangeFor(source); ok && runtime.GOOS != "windows" {
 		t.Fatal("case-sensitive checkout matched another spelling")
 	}
 	if got, err := result.Spelling(root, filepath.Join(variant, "Src")); err != nil || got != filepath.Join(variant, "Src") {

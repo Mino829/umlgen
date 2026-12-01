@@ -86,7 +86,8 @@ func TestWithinFoldsCaseOnlyWhenAsked(t *testing.T) {
 		ok       bool
 	}{
 		{filepath.Join(root, "Src", "A.java"), false, filepath.Join("Src", "A.java"), true},
-		{filepath.Join(string(filepath.Separator)+"work", "repo", "Src", "A.java"), false, "", false},
+		// Windows paths are case-insensitive regardless of core.ignorecase.
+		{filepath.Join(string(filepath.Separator)+"work", "repo", "Src", "A.java"), false, filepath.Join("Src", "A.java"), runtime.GOOS == "windows"},
 		{filepath.Join(string(filepath.Separator)+"work", "repo", "Src", "A.java"), true, filepath.Join("Src", "A.java"), true},
 		{filepath.Join(string(filepath.Separator)+"WORK", "REPO"), true, ".", true},
 		{filepath.Join(string(filepath.Separator)+"work", "repository"), true, "", false},

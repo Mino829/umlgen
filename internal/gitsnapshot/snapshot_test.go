@@ -578,9 +578,12 @@ func TestCaseInsensitiveCheckoutsAcceptInvocationDirectorySpelling(t *testing.T)
 	before := commit(t, root, "source")
 	want := filepath.Join(root, "src", "main", "App.java")
 	t.Chdir(variant)
-	git(t, root, "config", "core.ignorecase", "false")
-	if _, err := gitsnapshot.Load(before, nil, nil); err == nil || !strings.Contains(err.Error(), "outside the Git repository") {
-		t.Fatalf("case-sensitive checkout accepted another invocation spelling: %v", err)
+	// Windows paths are case-insensitive regardless of core.ignorecase.
+	if runtime.GOOS != "windows" {
+		git(t, root, "config", "core.ignorecase", "false")
+		if _, err := gitsnapshot.Load(before, nil, nil); err == nil || !strings.Contains(err.Error(), "outside the Git repository") {
+			t.Fatalf("case-sensitive checkout accepted another invocation spelling: %v", err)
+		}
 	}
 	git(t, root, "config", "core.ignorecase", "true")
 	for _, targets := range [][]string{nil, {"SRC"}, {filepath.Join(variant, "Src", "main")}} {

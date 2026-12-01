@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -356,14 +357,17 @@ func TestDiffFollowsGitSpellingOnCaseInsensitiveCheckouts(t *testing.T) {
 		return packageCLIRead(t, output)
 	}
 
-	runGit(t, root, "config", "core.ignorecase", "false")
-	t.Chdir(root)
-	if got := classDiagram("Src"); strings.Contains(got, `"B"`) {
-		t.Fatalf("case-sensitive checkout matched another target spelling:\n%s", got)
-	}
-	t.Chdir(variant)
-	if code, err, _ := run("--diagram", "package"); code == exitOK || err == nil || !strings.Contains(err.Error(), "outside the Git repository") {
-		t.Fatalf("case-sensitive checkout accepted another invocation spelling: %d %v", code, err)
+	// Windows paths are case-insensitive regardless of core.ignorecase.
+	if runtime.GOOS != "windows" {
+		runGit(t, root, "config", "core.ignorecase", "false")
+		t.Chdir(root)
+		if got := classDiagram("Src"); strings.Contains(got, `"B"`) {
+			t.Fatalf("case-sensitive checkout matched another target spelling:\n%s", got)
+		}
+		t.Chdir(variant)
+		if code, err, _ := run("--diagram", "package"); code == exitOK || err == nil || !strings.Contains(err.Error(), "outside the Git repository") {
+			t.Fatalf("case-sensitive checkout accepted another invocation spelling: %d %v", code, err)
+		}
 	}
 
 	runGit(t, root, "config", "core.ignorecase", "true")
@@ -384,7 +388,12 @@ func TestDiffFollowsGitSpellingOnCaseInsensitiveCheckouts(t *testing.T) {
 		}
 	}
 
-	// A case variant only in Git leaves the spelling ambiguous.
+	// A case variant only in Git leaves the spelling ambiguous. Windows resolves
+	// an existing target to its on-disk spelling, an exact Git path; the lexical
+	// ambiguity is covered by the gitdiff tests.
+	if runtime.GOOS == "windows" {
+		return
+	}
 	runGit(t, root, "config", "core.ignorecase", "false")
 	runGit(t, root, "update-index", "--add", "--cacheinfo", "100644,"+gitBlob(t, root, "package review; class C {}\n")+",SRC/review/C.java")
 	runGit(t, root, "commit", "-m", "case variant")

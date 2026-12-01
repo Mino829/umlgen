@@ -54,6 +54,7 @@ func Absolute(path string) (string, error) {
 // Within returns path relative to root when path is root or lies below it.
 // With foldCase (a case-insensitive filesystem, as Git's core.ignorecase
 // records), components may differ in case; the result keeps path's spelling.
+// Windows paths always compare case-insensitively, as filepath.Rel does there.
 func Within(root, path string, foldCase bool) (string, bool) {
 	if relative, ok := within(root, path); ok || !foldCase {
 		return relative, ok
