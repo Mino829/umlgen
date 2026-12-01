@@ -113,7 +113,7 @@ umlgen class ./src --include com.example.service
 - GitHub Actionsでの自動生成
 
 ### ⚡ 高速キャッシュ
-- class／packageの構文解析結果をキャッシュして2回目以降を高速化。sequence／activity／stateの意味解析は毎回実行
+- class／package／componentの構文解析結果をキャッシュして2回目以降を高速化。sequence／activity／stateの意味解析は毎回実行
 - ファイル内容・umlgenバージョン・解析スキーマに基づいた安全なキャッシュ
 
 
@@ -210,7 +210,7 @@ Go 1.25は[2025年8月公開のリリース版](https://go.dev/doc/go1.25)です
 go install github.com/Mino829/umlgen/cmd/umlgen@latest
 ```
 
-`umlgen version` は `go install` に指定したタグまたはGoの疑似バージョンを表示します。ただし、既に公開済みのv0.7.0を `go install` した場合は `0.7.0-dev` と表示されます。v0.7.0の配布アーカイブは `0.7.0` と表示します。
+`umlgen version` は `go install` に指定したタグまたはGoの疑似バージョンを表示します。例えば`@v0.7.2`は`0.7.2`と表示します。ただし、v0.7.0だけは `go install` した場合に `0.7.0-dev` と表示されます（配布アーカイブは `0.7.0`）。
 
 ### GitHub Releases
 
@@ -786,7 +786,12 @@ umlgen diff main...HEAD \
   --show-relation-labels \
   --format svg \
   --output docs/change-diagram.puml
+
+# クラス関係の追加・削除・変更をテキストで報告
+umlgen diff main...HEAD --report relationships --language go --explain
 ```
+
+`--report relationships`は、2つのGitコミット間のクラス関係の追加・削除・根拠の変更・不確定を標準出力へテキストで出力します。作業ツリーは使わず、`--diagram`や画像・出力先・focus・探索系のflagとは併用できません。
 
 差分図では追加を緑、変更を黄色、削除を赤で表示します。削除されたJava／GoファイルもGit履歴から読み込んで図に含めます。デフォルト出力先は`change-diagram.puml`です。
 
@@ -837,7 +842,7 @@ exclude:
   - generated
 
 output:
-  # 省略時はclass-diagram.puml／package-diagram.puml
+  # Omit file for command-specific class/package/package-change/sequence/activity/state/component/deployment defaults.
   # file: diagrams/model.puml
   format: plantuml
 
@@ -873,11 +878,39 @@ diagrams:
     dependency_source: declared-types
     external: hide
     cycles: mark
+  sequence:
+    entry: ""
+    max_call_depth: 3
+    max_participants: 30
+    max_messages: 200
+    java_release: 17
+    analysis_timeout: 30s
+  activity:
+    function: ""
+    max_nodes: 500
+    java_release: 17
+    analysis_timeout: 30s
+  state:
+    state_config: ""
+    type: ""
+    field: ""
+    max_nodes: 500
+    java_release: 17
+    analysis_timeout: 30s
+  component:
+    boundary_config: ""
+    dependency_source: both
+    external: hide
+  deployment:
+    manifest: ""
+    manifest_format: auto
+    boundary_config: ""
+    mapping_config: ""
 ```
 
 `language`は`auto`、`java`、`go`から選択できます。`auto`は対象ファイルと`go.mod`、`pom.xml`、Gradle設定から判定します。JavaとGoが混在して判定できない場合は、`--language`または設定ファイルで明示してください。
 
-優先順位は、コマンドライン、`--config`で指定した設定、`.umlgen.yaml`、デフォルト値の順です。コマンドラインで明示した値は空文字でも設定より優先します（例: `--language ""`は`auto`）。`--format`、`--language`、`--renderer`は前後の空白と大文字・小文字を区別しません。全コマンドとwatchで同じ規則と同じエラー文を使います。
+優先順位は、コマンドライン、設定ファイル、デフォルト値の順です。設定ファイルはカレントディレクトリの`.umlgen.yaml`で、`--config`を指定した場合はそのファイルだけを読みます（`.umlgen.yaml`とは併用しません）。`--config`で指定したファイルが存在しない場合はエラーです。コマンドラインで明示した値は空文字でも設定より優先します（例: `--language ""`は`auto`）。`--format`、`--language`、`--renderer`は前後の空白と大文字・小文字を区別しません。全コマンドとwatchで同じ規則と同じエラー文を使います。
 
 ## SVG／PNG出力
 
