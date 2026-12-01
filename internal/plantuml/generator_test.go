@@ -407,3 +407,25 @@ func TestGenerateDeduplicatesUnlabelledRelationLines(t *testing.T) {
 		t.Fatalf("labelled dependency arrow count = %d, want 3:\n%s", n, got)
 	}
 }
+
+// PlantUML treats any member containing "(" as a method, so function-typed
+// fields carry {field}; other fields keep their existing spelling.
+func TestGenerateMarksParenthesisedFieldsAsFields(t *testing.T) {
+	types := []model.Type{
+		{Package: "p", Name: "Conn", Kind: model.Struct, Fields: []model.Field{
+			{Name: "onClose", Type: "func(code int) error", Visibility: model.Private},
+			{Name: "Hooks", Type: "[]func()", Visibility: model.Public, Static: true},
+			{Name: "name", Type: "string", Visibility: model.Private},
+		}},
+		{Package: "p", Name: "HandlerFunc", Fields: []model.Field{{Name: "value", Type: "func(w int)", Visibility: model.Private}}},
+	}
+	got := Generate(relations.Analyze(relations.Input{Types: types}, false), Options{ShowFields: true, ShowPrivate: true, ShowPublic: true})
+	for _, want := range []string{
+		"  {field} -onClose: func(code int) error\n", "  {field} {static} +Hooks: []func()\n",
+		"  -name: string\n", "  {field} -value: func(w int)\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q:\n%s", want, got)
+		}
+	}
+}

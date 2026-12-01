@@ -19,7 +19,7 @@ import (
 	"github.com/Mino829/umlgen/internal/relations"
 )
 
-const SchemaVersion = "go-ast-v7"
+const SchemaVersion = "go-ast-v8"
 
 func ParseFile(path string) (*model.SourceUnit, error) {
 	source, err := os.ReadFile(path)
@@ -99,7 +99,7 @@ func ParseSource(path string, source []byte) (*model.SourceUnit, error) {
 		}
 		byName[receiver] = len(types)
 		types = append(types, model.Type{
-			Package: pkg, Name: receiver, Kind: model.Struct,
+			Package: pkg, PackageName: pkg, Name: receiver, Kind: model.Struct,
 			Visibility: visibility(receiver), Imports: unit.Imports,
 			Methods: []model.Method{method}, Source: path,
 			ReceiverOnly: true,
@@ -112,7 +112,7 @@ func ParseSource(path string, source []byte) (*model.SourceUnit, error) {
 
 func parseType(spec *ast.TypeSpec, fset *token.FileSet, pkg, path string, imports []model.Import) model.Type {
 	t := model.Type{
-		Package: pkg, Name: spec.Name.Name, Kind: model.Class,
+		Package: pkg, PackageName: pkg, Name: spec.Name.Name, Kind: model.Class,
 		Visibility: visibility(spec.Name.Name), Imports: imports, Source: path,
 		Line: fset.PositionFor(spec.Pos(), false).Line,
 	}
@@ -409,13 +409,18 @@ func packagePath(sourcePath, packageName string) (string, string) {
 
 // ModuleName reads the parser's lexical module directive without interpreting
 // build configuration. Both working-tree and Git-snapshot binding use it.
+// A quoted path is unquoted as go.mod allows; a malformed quote yields "".
 func ModuleName(content []byte) string {
 	for len(content) > 0 {
 		line, rest, _ := bytes.Cut(content, []byte{'\n'})
 		content = rest
 		fields := bytes.Fields(line)
 		if len(fields) >= 2 && bytes.Equal(fields[0], []byte("module")) {
-			return string(fields[1])
+			module := string(fields[1])
+			if module[0] == '"' || module[0] == '`' {
+				module, _ = strconv.Unquote(module)
+			}
+			return module
 		}
 	}
 	return ""

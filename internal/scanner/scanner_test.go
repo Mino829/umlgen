@@ -55,6 +55,45 @@ func TestSourceFilesSupportsGo(t *testing.T) {
 	}
 }
 
+// Like the go tool, Go sources below testdata and files or directories whose
+// names start with "_" or "." are skipped; Java sources there remain, and an
+// explicitly selected root keeps its own name.
+func TestSourceFilesSkipsGoToolIgnoredPaths(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "_root")
+	for _, name := range []string{
+		"main.go", "testdata.go", "pkg/testdata/x.go", "testdata/state/go/y.go", "_hidden/h.go",
+		".cache/c.go", "pkg/_generated.go", "pkg/.swap.go", "testdata/Fixture.java", "_hidden/Hidden.java",
+	} {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, err := SourceFiles([]string{root}, nil, ".java", ".go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, file := range files {
+		relative, err := filepath.Rel(root, file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, filepath.ToSlash(relative))
+	}
+	want := []string{"_hidden/Hidden.java", "main.go", "testdata.go", "testdata/Fixture.java"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("files = %q, want %q", got, want)
+	}
+	scope := NewScope(root, nil)
+	if !scope.ExcludedPath(filepath.FromSlash("testdata/state/go/y.go")) || scope.ExcludedDirectory("testdata") {
+		t.Fatal("Git and watch scopes must apply the same Go-only skip")
+	}
+}
+
 func TestSourceFilesReportsPathResolutionErrors(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows uses a different absolute-path implementation")

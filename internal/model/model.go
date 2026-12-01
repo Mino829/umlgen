@@ -48,7 +48,11 @@ type Import struct {
 }
 
 type Type struct {
-	Package        string
+	Package string
+	// PackageName is the declared Go package name; Package becomes the import
+	// path once bound, and the two may differ (example.com/m/v2 declares m).
+	// Java leaves it empty.
+	PackageName    string
 	Name           string
 	Enclosing      []string
 	Kind           TypeKind

@@ -2,6 +2,7 @@ package relations
 
 import (
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -77,6 +78,8 @@ type Index struct {
 	types     []model.Type
 	qualified map[string]int
 	aliases   map[string]bool
+	// packageNames maps analysed Go import paths to their declared names.
+	packageNames map[string][]string
 }
 
 func NewIndex(types []model.Type) *Index {
@@ -85,6 +88,12 @@ func NewIndex(types []model.Type) *Index {
 		qualified: make(map[string]int, len(types)),
 	}
 	for _, t := range types {
+		if t.PackageName != "" && !slices.Contains(index.packageNames[t.Package], t.PackageName) {
+			if index.packageNames == nil {
+				index.packageNames = make(map[string][]string)
+			}
+			index.packageNames[t.Package] = append(index.packageNames[t.Package], t.PackageName)
+		}
 		if t.Kind == model.Alias {
 			if index.aliases == nil {
 				index.aliases = make(map[string]bool)
@@ -139,20 +148,9 @@ func (i *Index) Resolve(owner model.Type, reference string) (string, bool) {
 		if imported.Alias == "_" {
 			continue
 		}
-		if qualifier, name, ok := strings.Cut(reference, "."); ok {
-			alias := imported.Alias
-			if alias == "" {
-				alias = imported.Name
-				if slash := strings.LastIndex(alias, "/"); slash >= 0 {
-					alias = alias[slash+1:]
-				} else if dot := strings.LastIndex(alias, "."); dot >= 0 {
-					alias = alias[dot+1:]
-				}
-			}
-			if alias == qualifier {
-				if candidate := imported.Name + "." + name; i.has(candidate) {
-					return candidate, true
-				}
+		if qualifier, name, ok := strings.Cut(reference, "."); ok && i.qualifies(imported, qualifier) {
+			if candidate := imported.Name + "." + name; i.has(candidate) {
+				return candidate, true
 			}
 		}
 		if !strings.Contains(reference, ".") &&
@@ -177,6 +175,26 @@ func (i *Index) Resolve(owner model.Type, reference string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// qualifies reports whether qualifier names imported in a selector. An analysed
+// Go package is named by its package clause, which may differ from the import
+// path's last element (example.com/m/v2 declares m, .../go-client client).
+// Other imports fall back to that last element.
+func (i *Index) qualifies(imported model.Import, qualifier string) bool {
+	if imported.Alias != "" {
+		return imported.Alias == qualifier
+	}
+	if names, ok := i.packageNames[imported.Name]; ok {
+		return slices.Contains(names, qualifier)
+	}
+	name := imported.Name
+	if slash := strings.LastIndex(name, "/"); slash >= 0 {
+		name = name[slash+1:]
+	} else if dot := strings.LastIndex(name, "."); dot >= 0 {
+		name = name[dot+1:]
+	}
+	return name == qualifier
 }
 
 func isTypeParameter(owner model.Type, reference string) bool {

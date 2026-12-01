@@ -141,6 +141,69 @@ func TestFlatPackageFullNamesRenderSVG(t *testing.T) {
 	}
 }
 
+// PlantUML moves any member containing "(" into the method compartment, so a
+// function-typed field must render above the separator before the methods.
+func TestGoFunctionFieldsRenderAsFieldsSVG(t *testing.T) {
+	if _, err := exec.LookPath("plantuml"); err != nil {
+		t.Skip("real PlantUML command is not installed")
+	}
+	root := t.TempDir()
+	packageCLIWrite(t, filepath.Join(root, "conn.go"), `package conn
+
+type Conn struct {
+	onClose func(code int) error
+}
+
+func (c *Conn) Close() error { return nil }
+`)
+	output := filepath.Join(root, "diagram.svg")
+	var stdout, stderr bytes.Buffer
+	code, err := Run([]string{"class", root, "--language", "go", "--format", "svg",
+		"--renderer", "local", "--no-cache", "--output", output,
+	}, &stdout, &stderr)
+	if err != nil || code != exitOK {
+		t.Fatalf("code=%d err=%v stderr=%s", code, err, stderr.String())
+	}
+	data, err := os.ReadFile(output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoder := xml.NewDecoder(bytes.NewReader(data))
+	field, separators := -1, 0
+	for {
+		token, err := decoder.Token()
+		if err == io.EOF {
+			t.Fatalf("SVG lacks the field or method label:\n%s", data)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		start, ok := token.(xml.StartElement)
+		if !ok {
+			continue
+		}
+		if start.Name.Local == "line" {
+			separators++
+			continue
+		}
+		if start.Name.Local != "text" {
+			continue
+		}
+		var label string
+		if err := decoder.DecodeElement(&label, &start); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(label, "onClose") {
+			field = separators
+		} else if strings.Contains(label, "Close(") {
+			if field < 0 || separators == field {
+				t.Fatalf("function-typed field shares the method compartment:\n%s", data)
+			}
+			return
+		}
+	}
+}
+
 func readSVGLabels(t *testing.T, path string) []string {
 	t.Helper()
 	data, err := os.ReadFile(path)

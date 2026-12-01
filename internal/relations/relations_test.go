@@ -45,6 +45,33 @@ func TestBuildResolvesGoImportAliases(t *testing.T) {
 	}
 }
 
+// Go selectors name a package by its package clause, not by the import path's
+// last element; the path element must not bind the import instead.
+func TestResolveGoImportsByDeclaredPackageName(t *testing.T) {
+	types := []model.Type{
+		{Package: "example.com/m/v2", PackageName: "m", Name: "Model", Kind: model.Struct},
+		{Package: "example.com/go-client", PackageName: "client", Name: "Client", Kind: model.Struct},
+		{
+			Package: "example.com/app", PackageName: "app", Name: "Service", Kind: model.Struct,
+			Imports: []model.Import{{Name: "example.com/m/v2"}, {Name: "example.com/go-client"}},
+			Fields: []model.Field{
+				{Name: "model", Type: "*m.Model"}, {Name: "client", Type: "client.Client"},
+				{Name: "byPath", Type: "v2.Model"},
+			},
+		},
+	}
+	got := map[string]string{}
+	for _, relation := range Analyze(Input{Types: types}, true).Relations {
+		for _, evidence := range relation.Evidence {
+			got[evidence.Member] = relation.To
+		}
+	}
+	want := map[string]string{"model": "example.com/m/v2.Model", "client": "example.com/go-client.Client"}
+	if len(got) != len(want) || got["model"] != want["model"] || got["client"] != want["client"] {
+		t.Fatalf("field targets = %#v, want %#v", got, want)
+	}
+}
+
 func TestResolveDoesNotUseImportedTypeForDifferentQualifiedName(t *testing.T) {
 	types := []model.Type{
 		{Package: "com.acme", Name: "Bar"},

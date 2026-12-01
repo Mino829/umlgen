@@ -165,7 +165,7 @@ umlgen class ./src --package-grouping hierarchical --layout-direction left-to-ri
 
 - `--exclude` values are literal path components, not globs: `--exclude User.java` does not match `SuperUser.java`. They match a sequence of components at any depth below the target; `./gen`, `gen/`, and `gen\` all mean `gen`. A value may start with the target as written from the current directory (`umlgen class src --exclude src/generated`). An absolute path excludes exactly that location and below. Package-name excludes are applied as a separate filter.
 - A CLI `--exclude` replaces the configured `exclude` list.
-- By default `.git`, `.idea`, `.vscode`, `node_modules`, and `vendor` are excluded at any depth. Build outputs `build`, `out`, and `target` are excluded too, unless they sit below a `src` directory (for example `src/main/java/com/acme/adapter/out`). For Go, `_test.go` files are skipped. To analyze an excluded directory such as Go's `internal/out`, pass it as the target.
+- By default `.git`, `.idea`, `.vscode`, `node_modules`, and `vendor` are excluded at any depth. Build outputs `build`, `out`, and `target` are excluded too, unless they sit below a `src` directory (for example `src/main/java/com/acme/adapter/out`). For Go, `_test.go` files are skipped, and, as in the Go toolchain, so are files below `testdata` directories and files or directories below the target whose names start with `_` or `.`. To analyze an excluded directory such as Go's `internal/out`, pass it as the target.
 
 ### Package diagrams and cycles
 
