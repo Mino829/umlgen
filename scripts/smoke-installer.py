@@ -15,6 +15,7 @@ import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
+ESCAPED = "umlgen-escaped.txt"
 
 
 def digest(path):
@@ -42,16 +43,27 @@ def unsafe_archive(original, destination, member, duplicate):
         with zipfile.ZipFile(original) as source, zipfile.ZipFile(destination, "w") as target:
             with source.open(member) as incoming, target.open(member, "w") as outgoing:
                 shutil.copyfileobj(incoming, outgoing)
-            target.writestr(member if duplicate else "../umlgen-escaped.txt", b"must not extract")
+            target.writestr(member if duplicate else f"../{ESCAPED}", b"must not extract")
     else:
         with tarfile.open(original, "r:gz") as source, tarfile.open(destination, "w:gz") as target:
             entry = source.getmember(member)
             with source.extractfile(entry) as data:
                 target.addfile(entry, data)
-            extra = tarfile.TarInfo(member if duplicate else "../umlgen-escaped.txt")
+            extra = tarfile.TarInfo(member if duplicate else f"../{ESCAPED}")
             payload = b"must not extract"
             extra.size = len(payload)
             target.addfile(extra, io.BytesIO(payload))
+
+
+def leaked_files(install, temp_root):
+    """Return staging files, temporary directories and traversal members left behind.
+
+    macOS: `.umlgen-install.XXXXXX` staging, `$TMPDIR/umlgen-install.XXXXXX` extraction.
+    Windows: `.umlgen-install-<guid>.tmp` staging, `%TEMP%/umlgen-install-<guid>/umlgen` extraction.
+    """
+    found = [*install.glob(".umlgen-install[.-]*"), *temp_root.glob("umlgen-install[.-]*")]
+    found += [path for path in (install / ESCAPED, install.parent / ESCAPED) if path.exists()]
+    return found + list(temp_root.rglob(ESCAPED))
 
 
 def main():
@@ -84,6 +96,11 @@ def main():
     with tempfile.TemporaryDirectory(prefix="umlgen-installer-smoke-") as temporary:
         directory = Path(temporary) / "archives"
         directory.mkdir()
+        # A private temp root makes the installers' extraction directories observable.
+        temp_root = Path(temporary) / "tmp"
+        temp_root.mkdir()
+        environment = {**os.environ, "TMPDIR": str(temp_root), "TMP": str(temp_root),
+                       "TEMP": str(temp_root)}
         archive = directory / name
         checksums = directory / "SHA256SUMS.txt"
         for case in ("missing-version", "wrong-version", "duplicate-checksum", "corrupt-archive",
@@ -99,14 +116,15 @@ def main():
             command = [*installer, directory_flag, str(directory), *flags]
             if case != "missing-version":
                 command += [version_flag, "0.0.0" if case == "wrong-version" else args.version]
-            result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True,
-                                    encoding="utf-8", errors="replace", timeout=60)
+            result = subprocess.run(command, cwd=ROOT, env=environment, capture_output=True,
+                                    text=True, encoding="utf-8", errors="replace", timeout=60)
             if result.returncode == 0:
                 raise RuntimeError(f"Installer accepted {case}: {result.stdout}\n{result.stderr}")
             if digest(binary) != before_binary or user_path() != before_path:
                 raise RuntimeError(f"Rejected {case} changed the installed binary or user PATH")
-            if list(install.glob(".umlgen-install-*")) or (directory.parent / "umlgen-escaped.txt").exists():
-                raise RuntimeError(f"Rejected {case} leaked a staged/extracted file")
+            leaked = leaked_files(install, temp_root)
+            if leaked:
+                raise RuntimeError(f"Rejected {case} leaked staged/extracted files: {leaked}")
             print(f"PASS installer {case}: rejected, existing executable and PATH unchanged")
 
 
