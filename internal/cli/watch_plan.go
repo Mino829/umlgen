@@ -68,13 +68,15 @@ func (o watchParsedOptions) common() commonOptions {
 
 func parseWatchRequest(args []string, inherited commonOptions) (watchRequest, bool, error) {
 	diagram := "class"
-	if len(args) > 0 {
-		switch args[0] {
+	args, i := watchDiagramIndex(args)
+	if i >= 0 {
+		switch args[i] {
 		case "class", "package":
-			diagram, args = args[0], args[1:]
+			diagram = args[i]
+			args = append(args[:i:i], args[i+1:]...)
 		case "sequence", "activity", "state", "component", "deployment":
 			// Never reinterpret another diagram kind as a class watch target.
-			return watchRequest{}, false, &watchAttemptError{code: exitArgs, err: fmt.Errorf("watch supports only class and package diagrams, not %q; to watch a directory with that name, use ./%s", args[0], args[0])}
+			return watchRequest{}, false, &watchAttemptError{code: exitArgs, err: fmt.Errorf("watch supports only class and package diagrams, not %q; to watch a directory with that name, use ./%s", args[i], args[i])}
 		}
 	}
 	o, normalized, err := parseWatchOptions(diagram, args, inherited)
@@ -89,6 +91,43 @@ func parseWatchRequest(args []string, inherited commonOptions) (watchRequest, bo
 	}
 	child := watchWithoutFlags(normalized, o.fs, "interval", "debounce")
 	return watchRequest{diagram: diagram, args: child, common: o.common(), interval: o.interval, debounce: o.debounce}, false, nil
+}
+
+// watchDiagramIndex returns the index of the first positional argument before
+// "--", using the union of class and package flags (plus watch's own) for
+// arity so leading flags such as -q or --interval 1s do not hide the diagram
+// kind. Short-flag clusters are expanded first, so the index refers to the
+// returned arguments; it is -1 when there is no such argument.
+func watchDiagramIndex(args []string) ([]string, int) {
+	fs := flag.NewFlagSet("watch", flag.ContinueOnError)
+	var class classOptions
+	var packages packageOptions
+	registerClassFlags(fs, &class)
+	packageFlags := flag.NewFlagSet("package", flag.ContinueOnError)
+	registerPackageFlags(packageFlags, &packages)
+	packageFlags.VisitAll(func(f *flag.Flag) {
+		if fs.Lookup(f.Name) == nil {
+			fs.Var(f.Value, f.Name, f.Usage)
+		}
+	})
+	var interval, debounce time.Duration
+	fs.DurationVar(&interval, "interval", 0, "")
+	fs.DurationVar(&debounce, "debounce", 0, "")
+	args = expandShortFlags(args, fs, true)
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			return args, -1
+		}
+		if !strings.HasPrefix(arg, "-") || arg == "-" {
+			return args, i
+		}
+		name, _, inline := strings.Cut(strings.TrimLeft(arg, "-"), "=")
+		if definition := fs.Lookup(name); definition != nil && !inline && !booleanFlag(definition) {
+			i++
+		}
+	}
+	return args, -1
 }
 
 // Consume values using registered arity, not their spelling: --title --output

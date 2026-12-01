@@ -832,3 +832,30 @@ func TestWatchPlanFollowsSymlinkedTargetDirectory(t *testing.T) {
 		t.Fatalf("watched sources = %q, want %q", sources, want)
 	}
 }
+
+func TestWatchRecognizesDiagramKindAfterLeadingFlags(t *testing.T) {
+	root := watchTestRoot(t)
+	t.Chdir(root)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	packageCLIWrite(t, filepath.Join("sequence", "A.java"), "class A {}")
+	for _, args := range [][]string{{"--interval", "1s", "sequence"}, {"-q", "sequence"}} {
+		code, err := runWatch(args, commonOptions{ctx: ctx}, io.Discard, io.Discard)
+		if code != exitArgs || err == nil || !strings.Contains(err.Error(), "only class and package") {
+			t.Fatalf("watch %q: code=%d err=%v; want unsupported diagram error", args, code, err)
+		}
+	}
+	packageCLIWrite(t, filepath.Join("package", "A.java"), "class A {}")
+	for _, args := range [][]string{{"-q", "package"}, {"-q", "package", "-o", "pk.puml"}, {"--interval", "1s", "-q", "package"}} {
+		req, help, err := parseWatchRequest(args, commonOptions{})
+		if err != nil || help || req.diagram != "package" || has(req.args, "package") {
+			t.Fatalf("watch %q: diagram=%q args=%q help=%v err=%v; want package diagram", args, req.diagram, req.args, help, err)
+		}
+	}
+	for _, args := range [][]string{{"-q", "./package"}, {"-q", "--", "package"}} {
+		req, _, err := parseWatchRequest(args, commonOptions{})
+		if err != nil || req.diagram != "class" {
+			t.Fatalf("watch %q: diagram=%q err=%v; want class watch of directory", args, req.diagram, err)
+		}
+	}
+}
