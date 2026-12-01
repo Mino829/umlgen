@@ -17,12 +17,12 @@ func parseCompose(doc *yaml.Node, source Origin) (Graph, error) {
 	if err != nil {
 		return Graph{}, err
 	}
-	if value := root["name"]; value != nil {
+	if value := root["name"]; !absent(value) {
 		if _, err := text(value); err != nil {
 			return Graph{}, err
 		}
 	}
-	if value := root["version"]; value != nil {
+	if value := root["version"]; !absent(value) {
 		if value.Kind != yaml.ScalarNode || value.Tag != "!!str" && value.Tag != "!!int" && value.Tag != "!!float" {
 			return Graph{}, invalid(value, "version must be a scalar version declaration")
 		}
@@ -36,7 +36,7 @@ func parseCompose(doc *yaml.Node, source Origin) (Graph, error) {
 	}
 	p := composeParser{graph: Graph{Sources: []Origin{source}}, source: source, seen: make(map[ID]bool), services: services, networks: make(map[string]bool), volumes: make(map[string]bool)}
 	for _, field := range []string{"include", "extends"} {
-		if n := root[field]; n != nil {
+		if n := root[field]; !absent(n) {
 			diagnostic(&p.graph, "unsupported-compose", "Compose includes and inheritance are not evaluated", at(source, n), true)
 		}
 	}
@@ -63,7 +63,7 @@ func parseCompose(doc *yaml.Node, source Origin) (Graph, error) {
 		service, _ := mapping(n)
 		owner := ID{Kind: "compose-service", Name: name}
 		for _, field := range []string{"extends", "profiles", "network_mode", "links", "external_links", "volumes_from"} {
-			if value := service[field]; value != nil {
+			if value := service[field]; !absent(value) {
 				diagnostic(&p.graph, "unsupported-compose", "A service declaration uses unsupported topology or selection semantics; it was not evaluated", at(source, value), true)
 			}
 		}
@@ -74,13 +74,13 @@ func parseCompose(doc *yaml.Node, source Origin) (Graph, error) {
 		p.graph.Nodes[serviceIndexes[name]].Ports = ports
 		image := ""
 		imageOrigin := at(source, n)
-		if value := service["image"]; value != nil {
+		if value := service["image"]; !absent(value) {
 			image, err = text(value)
 			if err != nil {
 				return Graph{}, err
 			}
 			imageOrigin = at(source, value)
-		} else if value := service["build"]; value != nil {
+		} else if value := service["build"]; !absent(value) {
 			if value.Kind != yaml.MappingNode && (value.Kind != yaml.ScalarNode || value.Tag != "!!str") {
 				return Graph{}, invalid(value, "build must be a string or mapping")
 			}
@@ -90,7 +90,7 @@ func parseCompose(doc *yaml.Node, source Origin) (Graph, error) {
 		if err := p.dependencies(owner, service["depends_on"]); err != nil {
 			return Graph{}, err
 		}
-		networkUnknown := service["network_mode"] != nil || service["extends"] != nil
+		networkUnknown := !absent(service["network_mode"]) || !absent(service["extends"])
 		if err := p.memberships(owner, service["networks"], networkUnknown, n); err != nil {
 			return Graph{}, err
 		}
@@ -147,7 +147,7 @@ func (p *composeParser) resources(n *yaml.Node, kind string, declared map[string
 			if err != nil {
 				return err
 			}
-			if external := fields["external"]; external != nil {
+			if external := fields["external"]; !absent(external) {
 				if external.Tag != "!!bool" {
 					return invalid(external, "external must be a boolean")
 				}
@@ -155,7 +155,7 @@ func (p *composeParser) resources(n *yaml.Node, kind string, declared map[string
 					display += " (external declaration; existence unknown)"
 				}
 			}
-			if actual := fields["name"]; actual != nil {
+			if actual := fields["name"]; !absent(actual) {
 				literal, err := text(actual)
 				if err != nil {
 					return err
@@ -174,7 +174,7 @@ func (p *composeParser) resources(n *yaml.Node, kind string, declared map[string
 }
 
 func (p *composeParser) dependencies(owner ID, n *yaml.Node) error {
-	if n == nil {
+	if absent(n) {
 		return nil
 	}
 	type dependency struct {
@@ -202,7 +202,7 @@ func (p *composeParser) dependencies(owner ID, n *yaml.Node) error {
 				return err
 			}
 			condition := "service_started"
-			if value := fields["condition"]; value != nil {
+			if value := fields["condition"]; !absent(value) {
 				condition, err = text(value)
 				if err != nil {
 					return err
@@ -214,7 +214,7 @@ func (p *composeParser) dependencies(owner ID, n *yaml.Node) error {
 				return invalid(entries[name], "unsupported dependency condition")
 			}
 			for _, field := range []string{"required", "restart"} {
-				if value := fields[field]; value != nil {
+				if value := fields[field]; !absent(value) {
 					if value.Tag != "!!bool" {
 						return invalid(value, "dependency option must be boolean")
 					}
@@ -245,7 +245,7 @@ func (p *composeParser) dependencies(owner ID, n *yaml.Node) error {
 }
 
 func (p *composeParser) memberships(owner ID, n *yaml.Node, suppressDefault bool, service *yaml.Node) error {
-	if n == nil || n.Tag == "!!null" {
+	if absent(n) {
 		if suppressDefault {
 			return nil
 		}
@@ -322,7 +322,7 @@ func (p *composeParser) mounts(owner ID, n *yaml.Node) error {
 			if target := fields["target"]; target == nil || target.Kind != yaml.ScalarNode || target.Tag != "!!str" || target.Value == "" {
 				return invalid(target, "mount target must be a nonempty string")
 			}
-			if field := fields["source"]; field != nil {
+			if field := fields["source"]; !absent(field) {
 				source, err = text(field)
 				if err != nil {
 					return err
@@ -431,13 +431,13 @@ func (p *composeParser) ports(n *yaml.Node) ([]Port, error) {
 			if err != nil {
 				return nil, err
 			}
-			if field := fields["published"]; field != nil {
+			if field := fields["published"]; !absent(field) {
 				port.Published, err = composePortScalar(field)
 				if err != nil {
 					return nil, err
 				}
 			}
-			if field := fields["protocol"]; field != nil {
+			if field := fields["protocol"]; !absent(field) {
 				port.Protocol, err = text(field)
 				if err != nil {
 					return nil, err

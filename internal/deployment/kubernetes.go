@@ -101,7 +101,7 @@ func (p *kubernetesParser) resource(doc *yaml.Node, source Origin) error {
 			name, nameErr := text(fields["name"])
 			namespace := ""
 			var namespaceErr error
-			if fields["namespace"] != nil {
+			if !absent(fields["namespace"]) {
 				namespace, namespaceErr = text(fields["namespace"])
 			}
 			if nameErr == nil && namespaceErr == nil && name != "" {
@@ -122,7 +122,7 @@ func (p *kubernetesParser) resource(doc *yaml.Node, source Origin) error {
 		return err
 	}
 	namespace := ""
-	if metadata["namespace"] != nil {
+	if !absent(metadata["namespace"]) {
 		namespace, err = text(metadata["namespace"])
 		if err != nil {
 			return err
@@ -168,7 +168,7 @@ func (p *kubernetesParser) resource(doc *yaml.Node, source Origin) error {
 			return err
 		}
 		podMetadata = nil
-		if template["metadata"] != nil {
+		if !absent(template["metadata"]) {
 			podMetadata, err = mapping(template["metadata"])
 			if err != nil {
 				return err
@@ -176,7 +176,7 @@ func (p *kubernetesParser) resource(doc *yaml.Node, source Origin) error {
 		}
 	}
 	var labels map[string]string
-	if podMetadata["labels"] != nil && podMetadata["labels"].Tag != "!!null" {
+	if !absent(podMetadata["labels"]) {
 		labels, err = stringMap(podMetadata["labels"])
 		if err != nil {
 			return err
@@ -238,7 +238,7 @@ func (p *kubernetesParser) containers(spec map[string]*yaml.Node, owner ID, sour
 			seen[name] = true
 			image := ""
 			imageOrigin := at(source, declaration)
-			if container["image"] != nil {
+			if !absent(container["image"]) {
 				image, err = text(container["image"])
 				if err != nil {
 					return err
@@ -271,14 +271,14 @@ func (p *kubernetesParser) service(node Node, spec map[string]*yaml.Node) error 
 				return err
 			}
 			target := published
-			if port["targetPort"] != nil {
+			if !absent(port["targetPort"]) {
 				target, err = kubernetesPort(port["targetPort"], true)
 				if err != nil {
 					return err
 				}
 			}
 			protocol := "TCP"
-			if port["protocol"] != nil {
+			if !absent(port["protocol"]) {
 				protocol, err = text(port["protocol"])
 				if err != nil {
 					return err
@@ -288,7 +288,7 @@ func (p *kubernetesParser) service(node Node, spec map[string]*yaml.Node) error 
 				}
 			}
 			node.Ports = append(node.Ports, Port{Scope: "service", Published: published, Target: target, Protocol: protocol, Origin: at(node.Origin, declaration)})
-			if port["nodePort"] != nil {
+			if !absent(port["nodePort"]) {
 				nodePort, err := kubernetesPort(port["nodePort"], false)
 				if err != nil {
 					return err
@@ -300,7 +300,7 @@ func (p *kubernetesParser) service(node Node, spec map[string]*yaml.Node) error 
 	p.graph.Nodes = append(p.graph.Nodes, node)
 	p.nodes[node.ID] = true
 	serviceType := "ClusterIP"
-	if spec["type"] != nil {
+	if !absent(spec["type"]) {
 		var err error
 		serviceType, err = text(spec["type"])
 		if err != nil {
