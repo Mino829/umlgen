@@ -311,6 +311,76 @@ jobs:
             throw "Legacy uninstall left unexpected files: $($remaining -join ', ')"
           }
           Assert-UserPath 'The legacy Windows uninstall' -Present $variableEntry, $dedicatedDir -Absent $legacyEntry
+
+          # Upgrading an install from an older installer: the directory is already
+          # on the user Path, which that installer added, so record it; its
+          # untracked PlantUML files stay and uninstall still warns about them.
+          $upgradeDir = Join-Path $env:RUNNER_TEMP 'umlgen-legacy-upgrade'
+          New-Item -ItemType Directory -Path $upgradeDir | Out-Null
+          foreach ($name in 'umlgen.exe', 'plantuml.exe') {
+            Set-Content -LiteralPath (Join-Path $upgradeDir $name) -Value "legacy $name"
+          }
+          Set-UserPathEntry (@(Get-UserPathEntry) + $upgradeDir)
+          ./scripts/install-windows.ps1 -Version v0.3.0 -InstallDir $upgradeDir
+          $manifest = @(Get-Content -LiteralPath (Join-Path $upgradeDir '.umlgen-files.txt'))
+          if (($manifest -join ',') -cne ':legacy-install,:user-path,umlgen.exe') {
+            throw "The legacy upgrade wrote an unexpected manifest: $($manifest -join ', ')"
+          }
+          Assert-UserPath 'The legacy upgrade' -Present $variableEntry, $upgradeDir
+          ./scripts/uninstall-windows.ps1 -InstallDir $upgradeDir -Confirm:$false `
+            -WarningVariable upgradeWarnings
+          if (@($upgradeWarnings | Where-Object { "$_" -like '*PlantUML*' }).Count -eq 0) {
+            throw 'The uninstaller did not warn about PlantUML files from the older installer.'
+          }
+          $remaining = @(Get-ChildItem -LiteralPath $upgradeDir -Force | ForEach-Object Name)
+          if (($remaining -join ',') -cne 'plantuml.exe') {
+            throw "The legacy upgrade uninstall left unexpected files: $($remaining -join ', ')"
+          }
+          Assert-UserPath 'The legacy upgrade uninstall' -Present $variableEntry -Absent $upgradeDir
+
+          # A relative -InstallDir follows Set-Location, not the process directory.
+          $scriptsDir = Join-Path (Get-Location).Path 'scripts'
+          $relativeDir = Join-Path $env:RUNNER_TEMP 'umlgen-uninstall-relative'
+          New-Item -ItemType Directory -Path $relativeDir | Out-Null
+          Set-Content -LiteralPath (Join-Path $relativeDir 'umlgen.exe') -Value 'umlgen.exe'
+          Set-Content -LiteralPath (Join-Path $relativeDir '.umlgen-files.txt') -Value ':user-path', 'umlgen.exe'
+          Set-UserPathEntry (@(Get-UserPathEntry) + $relativeDir)
+          Push-Location -LiteralPath $env:RUNNER_TEMP
+          try {
+            & (Join-Path $scriptsDir 'uninstall-windows.ps1') -InstallDir 'umlgen-uninstall-relative' -Confirm:$false
+          }
+          finally {
+            Pop-Location
+          }
+          if (Test-Path -LiteralPath $relativeDir) {
+            throw 'The Windows uninstaller did not resolve a relative -InstallDir from the current location.'
+          }
+          Assert-UserPath 'The relative Windows uninstall' -Present $variableEntry -Absent $relativeDir
+
+          # -InstallPlantUML keeps a PlantUML the user placed there and does not
+          # record it, so uninstall keeps it too.
+          $userPlantUMLDir = Join-Path $env:RUNNER_TEMP 'umlgen-user-plantuml'
+          $userPlantUML = Join-Path $userPlantUMLDir 'plantuml.exe'
+          New-Item -ItemType Directory -Path $userPlantUMLDir | Out-Null
+          Set-Content -LiteralPath $userPlantUML -Value 'user plantuml'
+          ./scripts/install-windows.ps1 `
+            -Version v0.3.0 `
+            -InstallDir $userPlantUMLDir `
+            -InstallPlantUML `
+            -SkipPathUpdate
+          if ((Get-Content -LiteralPath $userPlantUML) -cne 'user plantuml') {
+            throw 'The Windows installer overwrote a PlantUML it did not install.'
+          }
+          $manifest = @(Get-Content -LiteralPath (Join-Path $userPlantUMLDir '.umlgen-files.txt'))
+          if (($manifest -join ',') -cne 'umlgen.exe') {
+            throw "The Windows installer recorded files it did not write: $($manifest -join ', ')"
+          }
+          ./scripts/uninstall-windows.ps1 -InstallDir $userPlantUMLDir -SkipPathUpdate -Confirm:$false
+          $remaining = @(Get-ChildItem -LiteralPath $userPlantUMLDir -Force | ForEach-Object Name)
+          if (($remaining -join ',') -cne 'plantuml.exe' -or
+              (Get-Content -LiteralPath $userPlantUML) -cne 'user plantuml') {
+            throw "The Windows uninstaller changed the user's PlantUML: $($remaining -join ', ')"
+          }
       - name: Verify public demo
         if: runner.os == 'Linux'
         shell: bash

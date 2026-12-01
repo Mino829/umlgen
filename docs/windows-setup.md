@@ -26,7 +26,7 @@ Invoke-WebRequest https://raw.githubusercontent.com/Mino829/umlgen/main/scripts/
 powershell -NoProfile -ExecutionPolicy Bypass -File $installer -InstallPlantUML
 ```
 
-従来のインストーラーは`%LOCALAPPDATA%\Programs\umlgen`へ`umlgen.exe`・SVG生成用PlantUMLを導入し、ユーザーPATHを設定します。GitHub Releasesから取得し、Release APIのSHA-256を確認してから展開します。同梱PlantUMLによるクラス図のSVG出力にJavaの事前導入は不要ですが、同梱の実行環境はJava意味解析用フルJDKの代わりにはなりません。更新・削除は導入方法を混在させないでください。
+従来のインストーラーは`%LOCALAPPDATA%\Programs\umlgen`へ`umlgen.exe`・SVG生成用PlantUMLを導入し、ユーザーPATHを設定します。GitHub Releasesから取得し、Release APIのSHA-256を確認してから展開します。同梱PlantUMLによるクラス図のSVG出力にJavaの事前導入は不要ですが、同梱の実行環境はJava意味解析用フルJDKの代わりにはなりません。インストーラーが配置していないPlantUMLのファイルが導入先に既にある場合は上書きせず、警告を表示してPlantUMLの導入を省略します。更新・削除は導入方法を混在させないでください。
 
 ## 2. インストールを確認する
 
@@ -157,7 +157,7 @@ Invoke-WebRequest https://raw.githubusercontent.com/Mino829/umlgen/main/scripts/
 powershell -NoProfile -ExecutionPolicy Bypass -File $uninstaller
 ```
 
-インストーラーが配置したファイル（`umlgen.exe`と、`-InstallPlantUML`で配置したPlantUML）と、追加したユーザーPATHだけを削除します。導入前からユーザーPATHにあったフォルダーはPATHに残し、`%USERPROFILE%`などを含むほかのPATH項目も展開せずにそのまま残します。フォルダーは空になった場合だけ削除するため、`-InstallDir`に既存のフォルダーを指定していても、umlgen以外のファイルは残ります。配置したファイルの記録がない旧版のインストーラーで導入した場合は`umlgen.exe`だけを削除し、フォルダーはPATHからも削除します。PlantUMLが不要なら、残ったファイルを手動で削除してください。
+インストーラーが配置したファイル（`umlgen.exe`と、`-InstallPlantUML`で配置したPlantUML）と、追加したユーザーPATHだけを削除します。`-InstallDir`の相対パスは、インストーラーと同じく現在のPowerShellの場所を基準にします。導入前からユーザーPATHにあったフォルダーはPATHに残し、`%USERPROFILE%`などを含むほかのPATH項目も展開せずにそのまま残します。フォルダーは空になった場合だけ削除するため、`-InstallDir`に既存のフォルダーを指定していても、umlgen以外のファイルは残ります。配置したファイルの記録がない旧版のインストーラーで導入した場合（その後に現在のインストーラーで更新した場合を含む）は、旧版のPlantUMLを削除せず警告し、フォルダーはPATHからも削除します。PlantUMLが不要なら、残ったファイルを手動で削除してください。
 
 ## 困ったとき
 
