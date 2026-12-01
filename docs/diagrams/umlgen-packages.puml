@@ -64,7 +64,7 @@ PKG_2 --> PKG_4 : types=0; imports=14
 PKG_2 --> PKG_5 : types=0; imports=1
 PKG_2 --> PKG_6 : types=0; imports=10
 PKG_2 --> PKG_7 : types=0; imports=2
-PKG_2 --> PKG_8 : types=0; imports=2
+PKG_2 --> PKG_8 : types=0; imports=3
 PKG_2 --> PKG_9 : types=0; imports=4
 PKG_2 --> PKG_10 : types=0; imports=2
 PKG_2 --> PKG_11 : types=0; imports=1
