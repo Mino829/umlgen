@@ -808,3 +808,27 @@ func TestWatchOutputSafetyDoesNotFoldDistinctSourceRoots(t *testing.T) {
 		t.Fatalf("planning created the output: %v", err)
 	}
 }
+
+func TestWatchPlanFollowsSymlinkedTargetDirectory(t *testing.T) {
+	root := watchTestRoot(t)
+	t.Chdir(root)
+	packageCLIWrite(t, "src/A.java", "class A {}")
+	packageCLIWrite(t, "src/generated/G.java", "class G {}")
+	packageCLIWrite(t, "src/skip/S.java", "class S {}")
+	if err := os.Symlink("src", "srclink"); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	plan := watchTestPlan(t, watchTestRequest(t, "srclink", "--language", "java", "--exclude", "generated", "--exclude", "srclink/skip"))
+	if plan.empty {
+		t.Fatal("symlinked target directory planned an empty watch scope")
+	}
+	var sources []string
+	for input := range plan.snapshot {
+		if strings.HasSuffix(input, ".java") {
+			sources = append(sources, input)
+		}
+	}
+	if want := []string{filepath.Join(root, "srclink", "A.java")}; !reflect.DeepEqual(sources, want) {
+		t.Fatalf("watched sources = %q, want %q", sources, want)
+	}
+}

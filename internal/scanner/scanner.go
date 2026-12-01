@@ -51,7 +51,7 @@ func SourceFiles(targets, excludes []string, extensions ...string) ([]string, er
 			return nil, fmt.Errorf("target is not a supported source file or directory: %s", target)
 		}
 		scope := NewScope(target, excludes)
-		err = filepath.WalkDir(target, func(path string, entry fs.DirEntry, walkErr error) error {
+		err = WalkDir(target, func(path string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
 				return walkErr
 			}
@@ -88,6 +88,32 @@ func SourceFiles(targets, excludes []string, extensions ...string) ([]string, er
 	}
 	sort.Strings(files)
 	return files, nil
+}
+
+// WalkDir walks the directory target like filepath.WalkDir, but follows target
+// itself when it is a symbolic link, which filepath.WalkDir never descends.
+// Callbacks see paths spelled below target, so relative paths, Scope
+// exclusions, and generated output keep the selected target's spelling.
+// Links below target remain unfollowed.
+func WalkDir(target string, fn fs.WalkDirFunc) error {
+	info, err := os.Lstat(target)
+	if err != nil || info.Mode()&fs.ModeSymlink == 0 {
+		return filepath.WalkDir(target, fn)
+	}
+	root, err := filepath.EvalSymlinks(target)
+	if err != nil {
+		return fn(target, nil, err)
+	}
+	return filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+		if path == root {
+			return fn(target, entry, walkErr)
+		}
+		relative, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		return fn(filepath.Join(target, relative), entry, walkErr)
+	})
 }
 
 // Scope applies exclusions below one selected target root; immutable Git

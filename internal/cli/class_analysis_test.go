@@ -85,3 +85,21 @@ func (Consumer) Use(value Root) {}
 		})
 	}
 }
+
+func TestClassFollowsSymlinkedTargetDirectory(t *testing.T) {
+	root := t.TempDir()
+	t.Chdir(root)
+	packageCLIWrite(t, "src/go.mod", "module example.com/linked\n\ngo 1.25\n")
+	packageCLIWrite(t, "src/linked.go", "package linked\n\ntype Linked struct{}\n")
+	if err := os.Symlink("src", "srclink"); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	var stdout, stderr bytes.Buffer
+	code, err := Run([]string{"class", "srclink", "--language", "go", "--output", "result.puml"}, &stdout, &stderr)
+	if err != nil || code != exitOK {
+		t.Fatalf("code=%d err=%v stderr=%s", code, err, stderr.String())
+	}
+	if content := packageCLIRead(t, "result.puml"); !strings.Contains(content, `"Linked"`) {
+		t.Fatalf("symlinked target lost its sources:\n%s", content)
+	}
+}

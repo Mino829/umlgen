@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -126,5 +127,34 @@ func TestSourceFilesReportsPathResolutionErrors(t *testing.T) {
 				t.Fatalf("scanner helper failed: %v\n%s", err, output)
 			}
 		})
+	}
+}
+
+func TestSourceFilesFollowsSymlinkedTargetDirectory(t *testing.T) {
+	root := t.TempDir()
+	t.Chdir(root)
+	for _, name := range []string{"src/A.java", "src/generated/G.java", "src/skip/S.java", "src/target/T.java"} {
+		path := filepath.FromSlash(name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("class C {}"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("src", "srclink"); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	files, err := JavaFiles([]string{"srclink"}, []string{"generated", "srclink/skip"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{filepath.Join(cwd, "srclink", "A.java")}
+	if !reflect.DeepEqual(files, want) {
+		t.Fatalf("files = %#v, want %#v", files, want)
 	}
 }
