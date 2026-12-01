@@ -65,8 +65,8 @@ func TestSemanticDiagramsRejectLanguageWithoutBackend(t *testing.T) {
 func TestLanguageHelpFollowsRegistry(t *testing.T) {
 	t.Cleanup(language.Register(fakeParser{}))
 	for command, want := range map[string]string{
-		"class":    "source language: auto, java, go, or fake",
-		"package":  "auto, java, go, or fake",
+		"class":    "source language: auto, java, go, csharp, or fake",
+		"package":  "auto, java, go, csharp, or fake",
 		"sequence": "auto, java, or go\n",
 		"activity": "auto, java, or go\n",
 		"state":    "auto, java, or go\n",

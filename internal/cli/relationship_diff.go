@@ -158,7 +158,18 @@ func relationshipSnapshot(snapshot gitsnapshot.Snapshot, analysis *sourceAnalysi
 		if details {
 			result.sources[file.Path] = file.Content
 		}
-		if !includePackage(unit.PackagePath, include) || excludePackage(unit.PackagePath, excludes) {
+		types := unit.Types
+		if analysis.parser.Spec().Namespaces {
+			// One file may declare types of several namespaces.
+			types = nil
+			for _, declaration := range unit.Types {
+				if includePackage(declaration.Package, include) && !excludePackage(declaration.Package, excludes) {
+					types = append(types, declaration)
+				} else {
+					known = append(known, declaration)
+				}
+			}
+		} else if !includePackage(unit.PackagePath, include) || excludePackage(unit.PackagePath, excludes) {
 			known = append(known, unit.Types...)
 			continue
 		}
@@ -168,10 +179,11 @@ func relationshipSnapshot(snapshot gitsnapshot.Snapshot, analysis *sourceAnalysi
 			}
 			modulePackages[unit.PackagePath] = unit.PackageContext
 		}
-		for _, declaration := range unit.Types {
+		for _, declaration := range types {
 			// Go methods in another file of the package are receiver-only parts
-			// of one type that Finalize merges, not a second declaration.
-			if declaration.ReceiverOnly {
+			// of one type, and C# partial types have several parts; Finalize
+			// merges them, so they are not second declarations.
+			if declaration.ReceiverOnly || declaration.Partial {
 				continue
 			}
 			name := declaration.QualifiedName()
@@ -180,7 +192,7 @@ func relationshipSnapshot(snapshot gitsnapshot.Snapshot, analysis *sourceAnalysi
 			}
 			identities[name] = file.Path
 		}
-		selected = append(selected, unit.Types...)
+		selected = append(selected, types...)
 	}
 	selected = analysis.parser.Finalize(selected, true)
 	if len(known) > 0 {

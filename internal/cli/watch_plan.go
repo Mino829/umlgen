@@ -466,6 +466,10 @@ func resolveWatchPlanInputs(req watchRequest) (watchPlan, error) {
 					if moduleFiles[name] {
 						continue
 					}
+					if langspec.IsMarkerPattern(name) {
+						watchSnapshotMarkerPattern(plan.snapshot, directory, name)
+						continue
+					}
 					if err := watchSnapshotFile(plan.snapshot, filepath.Join(directory, name), true); err != nil {
 						return watchPlan{}, err
 					}
@@ -521,6 +525,26 @@ func watchSnapshotFile(snapshot watch.Snapshot, path string, optional bool) erro
 	}
 	snapshot[path] = sha256.Sum256(data)
 	return nil
+}
+
+// watchSnapshotMarkerPattern observes the names matching a pattern marker
+// such as *.csproj: detection depends on whether a match exists, so adding,
+// removing or renaming one changes the snapshot. An unreadable directory has
+// no match, as in language detection.
+func watchSnapshotMarkerPattern(snapshot watch.Snapshot, directory, pattern string) {
+	entries, _ := os.ReadDir(directory)
+	var names []string
+	for _, entry := range entries {
+		if matched, _ := filepath.Match(pattern, entry.Name()); matched && !entry.IsDir() {
+			names = append(names, entry.Name())
+		}
+	}
+	key := filepath.Join(directory, pattern)
+	if len(names) == 0 {
+		snapshot[key] = [32]byte{}
+		return
+	}
+	snapshot[key] = sha256.Sum256([]byte(strings.Join(names, "\x00")))
 }
 
 func watchStagePath(path string) bool {

@@ -1,0 +1,20 @@
+version: 1
+components:
+  - name: Application
+    match:
+      - language: csharp
+        package_prefix: Shop.Application
+    provides: [Ordering]
+    requires: [Domain]
+  - name: Infrastructure
+    match:
+      - language: csharp
+        package_prefix: Shop.Infrastructure
+    requires: [Ordering]
+  - name: Domain
+    match:
+      - language: csharp
+        package_prefix: Shop.Domain
+      - language: csharp
+        package_prefix: Shop.Catalog
+    provides: [Domain]

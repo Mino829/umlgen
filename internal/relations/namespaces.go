@@ -1,0 +1,85 @@
+package relations
+
+import (
+	"slices"
+	"strings"
+
+	"github.com/Mino829/umlgen/internal/model"
+)
+
+// NamespaceLookup binds reference, a type name written inside owner, with the
+// syntactic part of C# name lookup: member types of owner and its enclosing
+// types (innermost first, inherited member types excluded), then for each
+// enclosing namespace from the innermost to the global one, its types followed
+// by the using directives of that namespace declaration (Import.Scope). A
+// using alias whose name matches the reference's first identifier ends the
+// lookup. exists reports whether a qualified name is a known declaration.
+//
+// One result is a binding; several are ambiguous using-namespace candidates.
+// No result means the reference is unbound or bound outside the known
+// declarations; the lookup never guesses.
+func NamespaceLookup(owner model.Type, reference string, exists func(string) bool) []string {
+	head, _, dotted := strings.Cut(reference, ".")
+	scope := append(slices.Clip(owner.Enclosing), owner.Name)
+	for depth := len(scope); depth > 0; depth-- {
+		container := qualify(owner.Package, strings.Join(scope[:depth], "."))
+		if exists(container + "." + head) {
+			return existing(exists, container+"."+reference)
+		}
+	}
+	for namespace := owner.Package; ; namespace = parentNamespace(namespace) {
+		if name := qualify(namespace, reference); exists(name) {
+			return []string{name}
+		}
+		if dotted && exists(qualify(namespace, head)) {
+			// The qualifier is a known type without the named member type.
+			return nil
+		}
+		var candidates []string
+		for _, imported := range owner.Imports {
+			if imported.Scope != namespace {
+				continue
+			}
+			target := Base(imported.Name)
+			if imported.Alias != "" {
+				if imported.Alias == head {
+					return existing(exists, target+reference[len(head):])
+				}
+				continue
+			}
+			// A using namespace directive imports its types; a using static
+			// directive imports the nested types of its type.
+			if name := target + "." + reference; exists(name) && !slices.Contains(candidates, name) {
+				candidates = append(candidates, name)
+			}
+		}
+		if len(candidates) != 0 {
+			slices.Sort(candidates)
+			return candidates
+		}
+		if namespace == "" {
+			return nil
+		}
+	}
+}
+
+func existing(exists func(string) bool, name string) []string {
+	if exists(name) {
+		return []string{name}
+	}
+	return nil
+}
+
+func qualify(namespace, name string) string {
+	if namespace == "" {
+		return name
+	}
+	return namespace + "." + name
+}
+
+func parentNamespace(namespace string) string {
+	if dot := strings.LastIndexByte(namespace, '.'); dot >= 0 {
+		return namespace[:dot]
+	}
+	return ""
+}

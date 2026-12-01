@@ -125,7 +125,14 @@ func (i *Index) Declaring(owner model.Type) *Index {
 
 func (i *Index) Resolve(owner model.Type, reference string) (string, bool) {
 	reference = Base(reference)
-	if reference == "" || langspec.ForExtension(owner.Source).IsBuiltinType(reference) || isTypeParameter(owner, reference) {
+	language := langspec.ForExtension(owner.Source)
+	if reference == "" || language.IsBuiltinType(reference) || isTypeParameter(owner, reference) {
+		return "", false
+	}
+	if language != nil && language.Namespaces {
+		if names := NamespaceLookup(owner, reference, i.has); len(names) == 1 {
+			return names[0], true
+		}
 		return "", false
 	}
 	// A dotless exact match is a default-package type, visible only from the
@@ -515,10 +522,17 @@ normalized:
 // when nil).
 func Multiplicity(language *langspec.Spec, text string) string {
 	trimmed := strings.TrimSpace(text)
+	// A trailing ",]" closes a C# multi-dimensional array rank such as [,].
 	if strings.HasSuffix(trimmed, "[]") || strings.HasSuffix(trimmed, "...") ||
 		strings.HasPrefix(trimmed, "[]") || strings.HasPrefix(trimmed, "map[") ||
-		strings.HasPrefix(trimmed, "[") {
+		strings.HasPrefix(trimmed, "[") || strings.HasSuffix(trimmed, ",]") {
 		return "*"
+	}
+	if language != nil && language.NullableSuffix != "" && strings.HasSuffix(trimmed, language.NullableSuffix) {
+		if multiplicity := Multiplicity(language, strings.TrimSuffix(trimmed, language.NullableSuffix)); multiplicity != "1" {
+			return multiplicity
+		}
+		return "0..1"
 	}
 	base := Base(trimmed)
 	if dot := strings.LastIndex(base, "."); dot >= 0 {

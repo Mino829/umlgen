@@ -1,0 +1,496 @@
+package csharp
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/Mino829/umlgen/internal/model"
+	"github.com/Mino829/umlgen/internal/relations"
+)
+
+func parse(t *testing.T, path, source string) *model.SourceUnit {
+	t.Helper()
+	unit, err := ParseSource(path, []byte(source))
+	if err != nil {
+		t.Fatalf("ParseSource(%s): %v", path, err)
+	}
+	return unit
+}
+
+func find(t *testing.T, types []model.Type, qualified string) model.Type {
+	t.Helper()
+	for _, typ := range types {
+		if typ.QualifiedName() == qualified {
+			return typ
+		}
+	}
+	t.Fatalf("type %s not found in %v", qualified, names(types))
+	return model.Type{}
+}
+
+func names(types []model.Type) []string {
+	var result []string
+	for _, typ := range types {
+		result = append(result, typ.QualifiedName())
+	}
+	return result
+}
+
+func referenceNames(references []model.TypeReference) []string {
+	var result []string
+	for _, reference := range references {
+		result = append(result, reference.Name)
+	}
+	return result
+}
+
+func TestParsesDeclarationKindsAndMembers(t *testing.T) {
+	unit := parse(t, "Shop.cs", `namespace Shop;
+
+public abstract class Order<TKey, out TLine> where TKey : notnull
+{
+    public const int Limit = 10;
+    private readonly List<TLine> _lines = new(), _archive;
+    public Customer? Customer { get; init; }
+    public static event EventHandler? Changed;
+    protected internal int this[int index] => index;
+    public Order() { }
+    public abstract Task<IEnumerable<TLine>> LoadAsync<TFilter>(TFilter filter, params string[] tags);
+    public static Order<TKey, TLine> operator +(Order<TKey, TLine> left, Order<TKey, TLine> right) => left;
+    public static explicit operator int(Order<TKey, TLine> order) => 0;
+    void IDisposable.Dispose() { }
+    ~Order() { }
+}
+internal struct Point { public (int X, int Y) Pair; public int[,] Grid; }
+public interface IRepository<in T> { T Find(int id); void Save(T item) { } static int Count() => 0; string Name { get; } }
+public enum Status : byte { Draft, Placed = 4 }
+public record Person(string First, string? Last);
+public readonly record struct Money(decimal Amount, string Currency);
+public static class Extensions { }
+public sealed class Handler(ILogger logger, Options options) { }
+public delegate TResult Transformer<T, TResult>(T input);
+file class Hidden { }
+`)
+	if unit.Language != "csharp" || unit.Package.Name != "Shop" {
+		t.Fatalf("unit = %s %q", unit.Language, unit.Package.Name)
+	}
+	order := find(t, unit.Types, "Shop.Order")
+	if order.Kind != model.Class || !order.Abstract || order.Visibility != model.Public || order.TypeParameters != "<TKey, out TLine>" ||
+		!slices.Equal(order.TypeParameterNames, []string{"TKey", "TLine"}) {
+		t.Fatalf("order = %+v", order)
+	}
+	var fields []string
+	for _, field := range order.Fields {
+		fields = append(fields, string(field.Visibility)+" "+field.Name+": "+field.Type+map[bool]string{true: " static"}[field.Static])
+	}
+	wantFields := []string{
+		"public Limit: int static", "private _lines: List<TLine>", "private _archive: List<TLine>",
+		"public Customer: Customer?", "public Changed: EventHandler? static",
+	}
+	if !slices.Equal(fields, wantFields) {
+		t.Fatalf("fields = %q", fields)
+	}
+	var methods []string
+	for _, method := range order.Methods {
+		var parameters []string
+		for _, parameter := range method.Parameters {
+			parameters = append(parameters, parameter.Name+": "+parameter.Type)
+		}
+		methods = append(methods, string(method.Visibility)+" "+method.Name+"("+strings.Join(parameters, ", ")+"): "+method.ReturnType)
+	}
+	wantMethods := []string{
+		"protected this(index: int): int",
+		"public Order(): ",
+		"public LoadAsync(filter: TFilter, tags: string[]): Task<IEnumerable<TLine>>",
+		"public operator +(left: Order<TKey, TLine>, right: Order<TKey, TLine>): Order<TKey, TLine>",
+		"public explicit operator(order: Order<TKey, TLine>): int",
+		"private IDisposable.Dispose(): void",
+	}
+	if !slices.Equal(methods, wantMethods) {
+		t.Fatalf("methods = %q", methods)
+	}
+	load := order.Methods[2]
+	if !load.Abstract || !slices.Equal(load.TypeParameterNames, []string{"TKey", "TLine", "TFilter"}) || !order.Methods[1].Constructor {
+		t.Fatalf("LoadAsync = %+v", load)
+	}
+
+	point := find(t, unit.Types, "Shop.Point")
+	if point.Kind != model.Struct || point.Visibility != model.Package || point.Fields[0].Type != "(int, int)" || point.Fields[1].Type != "int[,]" {
+		t.Fatalf("point = %+v", point)
+	}
+	repository := find(t, unit.Types, "Shop.IRepository")
+	if repository.Kind != model.Interface || repository.TypeParameters != "<in T>" || len(repository.Fields) != 1 || repository.Fields[0].Visibility != model.Public {
+		t.Fatalf("repository = %+v", repository)
+	}
+	abstract := map[string]bool{}
+	for _, method := range repository.Methods {
+		abstract[method.Name] = method.Abstract
+	}
+	if !abstract["Find"] || abstract["Save"] || abstract["Count"] {
+		t.Fatalf("interface abstract methods = %v", abstract)
+	}
+	if status := find(t, unit.Types, "Shop.Status"); status.Kind != model.Enum || !slices.Equal(status.EnumValues, []string{"Draft", "Placed"}) || len(status.Extends) != 0 {
+		t.Fatalf("status = %+v", status)
+	}
+	person := find(t, unit.Types, "Shop.Person")
+	if person.Kind != model.Record || len(person.Stereotypes) != 0 || len(person.Fields) != 2 || person.Fields[1].Type != "string?" || person.Fields[1].Visibility != model.Public {
+		t.Fatalf("person = %+v", person)
+	}
+	if money := find(t, unit.Types, "Shop.Money"); money.Kind != model.Record || !slices.Equal(money.Stereotypes, []string{"struct"}) {
+		t.Fatalf("money = %+v", money)
+	}
+	if extensions := find(t, unit.Types, "Shop.Extensions"); !slices.Equal(extensions.Stereotypes, []string{"static"}) {
+		t.Fatalf("extensions = %+v", extensions)
+	}
+	handler := find(t, unit.Types, "Shop.Handler")
+	if !handler.Sealed || len(handler.Methods) != 1 || !handler.Methods[0].Constructor || len(handler.Methods[0].Parameters) != 2 || len(handler.Fields) != 0 {
+		t.Fatalf("primary constructor = %+v", handler)
+	}
+	transformer := find(t, unit.Types, "Shop.Transformer")
+	if !slices.Equal(transformer.Stereotypes, []string{"delegate"}) || transformer.Methods[0].Name != "Invoke" || transformer.Methods[0].ReturnType != "TResult" ||
+		!slices.Equal(transformer.TypeParameterNames, []string{"T", "TResult"}) {
+		t.Fatalf("delegate = %+v", transformer)
+	}
+	if hidden := find(t, unit.Types, "Shop.Hidden"); hidden.Visibility != model.Private {
+		t.Fatalf("file-local type = %+v", hidden)
+	}
+}
+
+func TestNestedTypesSeeEnclosingTypeParameters(t *testing.T) {
+	unit := parse(t, "Tree.cs", `namespace Graphs {
+    public class Tree<T> {
+        Node root;
+        class Node { T value; Node[] children; }
+        public interface IVisitor { void Visit(Node node); }
+    }
+}`)
+	node := find(t, unit.Types, "Graphs.Tree.Node")
+	if !slices.Equal(node.Enclosing, []string{"Tree"}) || node.Visibility != model.Private || !slices.Equal(node.TypeParameterNames, []string{"T"}) {
+		t.Fatalf("node = %+v", node)
+	}
+	if visitor := find(t, unit.Types, "Graphs.Tree.IVisitor"); visitor.Visibility != model.Public {
+		t.Fatalf("visitor = %+v", visitor)
+	}
+	analysis := relations.Analyze(relations.Input{Types: Finalize(unit.Types)}, false)
+	var edges []string
+	for _, relation := range analysis.Relations {
+		edges = append(edges, relation.From+" -> "+relation.To+" "+relation.Multiplicity)
+	}
+	want := []string{"Graphs.Tree -> Graphs.Tree.Node 1", "Graphs.Tree.IVisitor -> Graphs.Tree.Node 1"}
+	if !slices.Equal(edges, want) {
+		t.Fatalf("edges = %q", edges)
+	}
+}
+
+func TestNamespacesAndUsingDirectives(t *testing.T) {
+	unit := parse(t, "Mixed.cs", `global using System.Linq;
+extern alias Legacy;
+using System;
+using static Shop.Events;
+using Store = Shop.Persistence.IStore<int>;
+namespace Shop.Domain
+{
+    using Shop.Catalog;
+    namespace Orders { class Order { } }
+    class Customer { }
+}
+namespace Shop.Billing { class Invoice { } }
+`)
+	if got := names(unit.Types); !slices.Equal(got, []string{"Shop.Domain.Orders.Order", "Shop.Domain.Customer", "Shop.Billing.Invoice"}) {
+		t.Fatalf("types = %q", got)
+	}
+	if unit.Package.Name != "Shop.Domain.Orders" {
+		t.Fatalf("unit package = %q", unit.Package.Name)
+	}
+	type using struct {
+		name, alias, scope string
+		static, wildcard   bool
+	}
+	var usings []using
+	for _, imported := range unit.Imports {
+		usings = append(usings, using{imported.Name, imported.Alias, imported.Scope, imported.Static, imported.Wildcard})
+	}
+	want := []using{
+		{"System", "", "", false, true},
+		{"Shop.Events", "", "", true, true},
+		{"Shop.Persistence.IStore<int>", "Store", "", false, false},
+		{"Shop.Catalog", "", "Shop.Domain", false, true},
+	}
+	if !slices.Equal(usings, want) {
+		t.Fatalf("usings = %+v", usings)
+	}
+	var codes []string
+	for _, diagnostic := range unit.Diagnostics {
+		codes = append(codes, diagnostic.Code)
+	}
+	if !slices.Equal(codes, []string{DiagnosticGlobalUsing, DiagnosticExternAlias}) {
+		t.Fatalf("diagnostics = %q", codes)
+	}
+	for _, typ := range unit.Types {
+		if len(typ.Imports) != len(unit.Imports) {
+			t.Fatalf("%s does not share file imports", typ.Name)
+		}
+	}
+}
+
+func TestFileScopedNamespaceAppliesToFollowingDeclarations(t *testing.T) {
+	unit := parse(t, "A.cs", "using X;\nnamespace App.Core;\nusing Y;\npublic class A { }\npublic class B { }\n")
+	if got := names(unit.Types); !slices.Equal(got, []string{"App.Core.A", "App.Core.B"}) {
+		t.Fatalf("types = %q", got)
+	}
+	if unit.Imports[0].Scope != "" || unit.Imports[1].Scope != "App.Core" {
+		t.Fatalf("using scopes = %+v", unit.Imports)
+	}
+	empty := parse(t, "Empty.cs", "namespace Only.Namespace { }\n")
+	if empty.Package.Name != "Only.Namespace" || len(empty.Types) != 0 {
+		t.Fatalf("empty namespace unit = %+v", empty)
+	}
+}
+
+func TestPreprocessorBranchesAreKeptWithDiagnostic(t *testing.T) {
+	unit := parse(t, "Conditional.cs", `namespace App;
+#region Types
+#if NET8_0
+public class Modern { }
+#else
+public class Legacy { }
+#endif
+#endregion
+public class Host {
+#if DEBUG
+    public int Trace;
+#endif
+}`)
+	if got := names(unit.Types); !slices.Equal(got, []string{"App.Modern", "App.Legacy", "App.Host"}) {
+		t.Fatalf("types = %q", got)
+	}
+	if host := find(t, unit.Types, "App.Host"); len(host.Fields) != 1 {
+		t.Fatalf("host = %+v", host)
+	}
+	if len(unit.Diagnostics) != 2 || unit.Diagnostics[0].Code != DiagnosticConditional {
+		t.Fatalf("diagnostics = %+v", unit.Diagnostics)
+	}
+}
+
+func TestTypeSpellingDropsTupleNamesAndGlobalQualifier(t *testing.T) {
+	unit := parse(t, "Types.cs", `class Types {
+    global::System.Collections.Generic.List<(int Id, global::Shop.Order Order)> pairs;
+    ref readonly int Peek() => ref pairs[0].Id;
+    Dictionary<string, Order?[]>? index;
+}`)
+	types := unit.Types[0]
+	if types.Package != "" || unit.Package.Name != "" {
+		t.Fatalf("global namespace = %q", types.Package)
+	}
+	if got := types.Fields[0].Type; got != "System.Collections.Generic.List<(int, Shop.Order)>" {
+		t.Fatalf("tuple field = %q", got)
+	}
+	if got := types.Methods[0].ReturnType; got != "ref readonly int" {
+		t.Fatalf("ref return = %q", got)
+	}
+	if got := types.Fields[1].Type; got != "Dictionary<string, Order?[]>?" {
+		t.Fatalf("nullable field = %q", got)
+	}
+}
+
+func TestSyntaxErrorFailsFile(t *testing.T) {
+	unit, err := ParseSource("Broken.cs", []byte("namespace App;\npublic class Broken {\n    public int X\n"))
+	if err == nil || !strings.Contains(err.Error(), "C# syntax error at line") {
+		t.Fatalf("err = %v", err)
+	}
+	if len(unit.Diagnostics) != 1 || unit.Diagnostics[0].Code != "syntax-error" || len(unit.Types) != 0 {
+		t.Fatalf("unit = %+v", unit)
+	}
+}
+
+func TestRecoverDeclaredPackage(t *testing.T) {
+	for source, want := range map[string]string{
+		"using X;\nnamespace App.Core;\nclass A { void M( }":         "App.Core",
+		"namespace App.Core { class A { void M( } }":                 "App.Core",
+		"namespace A { } namespace B { }":                            "",
+		"namespace A { namespace B { } }":                            "",
+		"class Global { }\nnamespace A { }":                          "",
+		"class Global { void M( }":                                   "",
+		"namespace A { class X { } }\nnamespace B { class Y { } } (": "",
+	} {
+		if got := RecoverDeclaredPackage([]byte(source)); got != want {
+			t.Errorf("RecoverDeclaredPackage(%q) = %q, want %q", source, got, want)
+		}
+	}
+}
+
+func TestFinalizeMergesPartialTypesAcrossFiles(t *testing.T) {
+	first := parse(t, "Order.cs", `using Shop.Pricing;
+namespace Shop;
+public partial class Order : Entity { private Money total; public void Place() { } }`)
+	second := parse(t, "Order.Lines.cs", `using System.Collections.Generic;
+namespace Shop;
+partial class Order : IAggregate, IComparable<Order> { private List<Line> lines; }
+public class Entity { }
+public interface IAggregate { }
+public class Line { }
+public partial class Order { public sealed class Line { } }`)
+	pricing := parse(t, "Money.cs", "namespace Shop.Pricing; public record struct Money(decimal Amount);")
+	types := slices.Concat(first.Types, second.Types, pricing.Types)
+	finalized := Finalize(types)
+	if got := names(finalized); !slices.Equal(got, []string{"Shop.Entity", "Shop.IAggregate", "Shop.Line", "Shop.Order", "Shop.Order.Line", "Shop.Pricing.Money"}) {
+		t.Fatalf("finalized = %q", got)
+	}
+	order := find(t, finalized, "Shop.Order")
+	if order.Source != "Order.cs" || order.Line != 3 || order.Visibility != model.Public || len(order.Fields) != 2 || len(order.Methods) != 1 {
+		t.Fatalf("merged order = %+v", order)
+	}
+	if order.Fields[1].Source != "Order.Lines.cs" {
+		t.Fatalf("merged member lost its part location: %+v", order.Fields[1])
+	}
+	if got := referenceNames(order.Extends); !slices.Equal(got, []string{"Entity"}) {
+		t.Fatalf("extends = %q", got)
+	}
+	if got := referenceNames(order.Implements); !slices.Equal(got, []string{"IComparable<Order>", "IAggregate"}) {
+		t.Fatalf("implements = %q", got)
+	}
+	if len(first.Types[0].Fields) != 1 || len(first.Types[0].Implements) != 0 {
+		t.Fatalf("Finalize modified the canonical unit: %+v", first.Types[0])
+	}
+	analysis := relations.Analyze(relations.Input{Types: finalized}, false)
+	var edges []string
+	for _, relation := range analysis.Relations {
+		edges = append(edges, relation.From+" -"+string(relation.Kind)+"-> "+relation.To+" "+relation.Multiplicity)
+	}
+	want := []string{
+		"Shop.Order -inheritance-> Shop.Entity ",
+		"Shop.Order -implementation-> Shop.IAggregate ",
+		"Shop.Order -field-> Shop.Order.Line *",
+		"Shop.Order -field-> Shop.Pricing.Money 1",
+	}
+	if !slices.Equal(edges, want) {
+		t.Fatalf("edges = %q", edges)
+	}
+}
+
+func TestBaseListClassificationUsesDeclarationsNotNames(t *testing.T) {
+	unit := parse(t, "Bases.cs", `namespace App;
+public class IWidget { }
+public interface Shape { }
+public class A : IWidget { }
+public class B : Shape { }
+public class C : External, Shape { }
+public record D : Shape;
+public struct E : Shape, IWidgetLike { }
+public interface F : Shape, External { }
+public class Twin { }
+public class Twin { }`)
+	finalized := Finalize(unit.Types)
+	for name, want := range map[string][2][]string{
+		"App.A": {{"IWidget"}, nil},
+		"App.B": {nil, {"Shape"}},
+		"App.C": {{"External"}, {"Shape"}},
+		"App.D": {nil, {"Shape"}},
+		"App.E": {nil, {"Shape", "IWidgetLike"}},
+		"App.F": {{"Shape", "External"}, nil},
+	} {
+		typ := find(t, finalized, name)
+		if !slices.Equal(referenceNames(typ.Extends), want[0]) || !slices.Equal(referenceNames(typ.Implements), want[1]) {
+			t.Errorf("%s extends=%q implements=%q, want %q", name, referenceNames(typ.Extends), referenceNames(typ.Implements), want)
+		}
+	}
+	twins := 0
+	for _, typ := range finalized {
+		if typ.Name == "Twin" {
+			twins++
+		}
+	}
+	if twins != 2 {
+		t.Fatalf("non-partial namesakes were merged: %d", twins)
+	}
+}
+
+func TestMultiplicities(t *testing.T) {
+	unit := parse(t, "Holder.cs", `namespace App;
+public class Item { }
+public class Holder {
+    Item one; Item? maybe; Nullable<Item> boxed; Item[] array; Item[,] grid; Item?[] sparse;
+    List<Item> list; IEnumerable<Item> sequence; IReadOnlyDictionary<string, Item> map; List<Item>? optionalList;
+    HashSet<Item> set; Task<Item> pending;
+}`)
+	analysis := relations.Analyze(relations.Input{Types: Finalize(unit.Types)}, false)
+	got := map[string]string{}
+	for _, relation := range analysis.Relations {
+		got[relation.Label] = relation.Multiplicity
+	}
+	want := map[string]string{
+		"one": "1", "maybe": "0..1", "boxed": "0..1", "array": "*", "grid": "*", "sparse": "*",
+		"list": "*", "sequence": "*", "map": "*", "optionalList": "*", "set": "*", "pending": "1",
+	}
+	for label, multiplicity := range want {
+		if got[label] != multiplicity {
+			t.Errorf("%s multiplicity = %q, want %q", label, got[label], multiplicity)
+		}
+	}
+}
+
+func TestNameLookupFollowsNamespacesAndUsings(t *testing.T) {
+	files := []*model.SourceUnit{
+		parse(t, "Model.cs", `namespace Shop { public class Root { } }
+namespace Shop.Domain { public class Order { } public class Shared { } }
+namespace Shop.Catalog { public class Product { } public class Shared { } public static class Events { public class Placed { } } }
+namespace Other { public class Order { } }`),
+		parse(t, "Uses.cs", `using Shop.Catalog;
+using Domain = Shop.Domain;
+using static Shop.Catalog.Events;
+namespace Shop.App
+{
+    using Shop.Domain;
+    public class Service {
+        Root root;            // enclosing namespace
+        Order order;          // using in the namespace declaration
+        Product product;      // compilation-unit using
+        Domain.Order aliased; // alias qualifier
+        Placed placed;        // using static nested type
+        Shared shared;        // the namespace declaration's using precedes the file's
+        Other.Order qualified;
+        Missing missing;
+    }
+}
+namespace Shop.Elsewhere { public class Client { Order order; } }`),
+		parse(t, "Ambiguous.cs", `using Shop.Domain;
+using Shop.Catalog;
+namespace Shop.Third { class Mixed { Shared shared; } }`),
+	}
+	var types []model.Type
+	for _, unit := range files {
+		types = append(types, unit.Types...)
+	}
+	analysis := relations.Analyze(relations.Input{Types: Finalize(types)}, true)
+	targets := map[string]string{}
+	for _, relation := range analysis.Relations {
+		targets[relation.From+"."+relation.Label] = relation.To
+	}
+	want := map[string]string{
+		"Shop.App.Service.root":      "Shop.Root",
+		"Shop.App.Service.order":     "Shop.Domain.Order",
+		"Shop.App.Service.product":   "Shop.Catalog.Product",
+		"Shop.App.Service.aliased":   "Shop.Domain.Order",
+		"Shop.App.Service.placed":    "Shop.Catalog.Events.Placed",
+		"Shop.App.Service.qualified": "Other.Order",
+		"Shop.App.Service.shared":    "Shop.Domain.Shared",
+	}
+	for key, target := range want {
+		if targets[key] != target {
+			t.Errorf("%s -> %q, want %q", key, targets[key], target)
+		}
+	}
+	for _, key := range []string{"Shop.Third.Mixed.shared", "Shop.App.Service.missing", "Shop.Elsewhere.Client.order"} {
+		if target, ok := targets[key]; ok {
+			t.Errorf("%s resolved to %s, want unresolved", key, target)
+		}
+	}
+	unresolved := map[string]bool{}
+	for _, diagnostic := range analysis.Diagnostics {
+		unresolved[diagnostic.Reference] = true
+	}
+	if !unresolved["Shared"] || !unresolved["Missing"] || !unresolved["Order"] {
+		t.Fatalf("diagnostics = %+v", analysis.Diagnostics)
+	}
+}

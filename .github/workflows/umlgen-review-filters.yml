@@ -14,7 +14,7 @@ on:
         default: both
         type: string
       language:
-        description: Source language (java or go)
+        description: Source language (java, go, or csharp)
         required: false
         default: java
         type: string
@@ -203,10 +203,14 @@ jobs:
                   pattern: /^[a-zA-Z0-9_~][a-zA-Z0-9._~+-]*(?:\/[a-zA-Z0-9_~][a-zA-Z0-9._~+-]*)*$/,
                   description: 'one Go import-path prefix',
                 }],
+                ['csharp', {
+                  pattern: /^[\p{ID_Start}_][\p{ID_Continue}]*(?:\.[\p{ID_Start}_][\p{ID_Continue}]*)*$/u,
+                  description: 'one C# namespace prefix',
+                }],
               ]);
               const language = process.env.INPUT_LANGUAGE;
               if (!includeSyntax.has(language)) {
-                fail('Workflow language must be java or go.');
+                fail('Workflow language must be java, go, or csharp.');
               }
               const defaultDepthText = process.env.INPUT_DEPTH;
               const defaultDepth = Number(defaultDepthText);

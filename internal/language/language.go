@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Mino829/umlgen/internal/csharp"
 	"github.com/Mino829/umlgen/internal/golang"
 	"github.com/Mino829/umlgen/internal/java"
 	"github.com/Mino829/umlgen/internal/language/langspec"
@@ -41,11 +42,13 @@ type Parser interface {
 
 type javaParser struct{}
 type goParser struct{}
+type csharpParser struct{}
 
 // parsers holds the parser of every langspec language.
 var parsers = map[string]Parser{
-	langspec.Java.Name: javaParser{},
-	langspec.Go.Name:   goParser{},
+	langspec.Java.Name:   javaParser{},
+	langspec.Go.Name:     goParser{},
+	langspec.CSharp.Name: csharpParser{},
 }
 
 // Register adds p and its Spec to the registries until the returned function
@@ -201,7 +204,7 @@ func detectProjectMarker(targets []string) string {
 		for current := directory; ; current = filepath.Dir(current) {
 			for _, spec := range specs {
 				for _, marker := range spec.ProjectMarkers {
-					if exists(filepath.Join(current, marker)) {
+					if markerExists(current, marker) {
 						return spec.Name
 					}
 				}
@@ -218,6 +221,25 @@ func detectProjectMarker(targets []string) string {
 func exists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
+}
+
+// markerExists reports whether directory holds marker, a file name or a
+// filepath.Match pattern matched against its entry names (never the path, so
+// metacharacters in the directory name stay literal).
+func markerExists(directory, marker string) bool {
+	if !langspec.IsMarkerPattern(marker) {
+		return exists(filepath.Join(directory, marker))
+	}
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		if matched, _ := filepath.Match(marker, entry.Name()); matched && !entry.IsDir() {
+			return true
+		}
+	}
+	return false
 }
 
 func errorsForDetection() error {
@@ -274,4 +296,29 @@ func (goParser) Finalize(types []model.Type, explain bool) []model.Type {
 		return golang.FinalizeWithEvidence(types)
 	}
 	return golang.Finalize(types)
+}
+
+func (csharpParser) Spec() *langspec.Spec         { return langspec.CSharp }
+func (csharpParser) Name() string                 { return langspec.CSharp.Name }
+func (csharpParser) DisplayName() string          { return langspec.CSharp.DisplayName }
+func (csharpParser) Extensions() []string         { return langspec.CSharp.Extensions }
+func (csharpParser) MatchesPath(path string) bool { return langspec.CSharp.MatchesPath(path) }
+func (csharpParser) CacheSchema() string          { return csharp.SchemaVersion }
+func (csharpParser) ParseFile(path string) (*model.SourceUnit, error) {
+	return csharp.ParseFile(path)
+}
+func (csharpParser) ParseSource(path string, source []byte) (*model.SourceUnit, error) {
+	return csharp.ParseSource(path, source)
+}
+func (csharpParser) RecoverDeclaredPackage(_ string, source []byte) string {
+	return csharp.RecoverDeclaredPackage(source)
+}
+
+// BindContext keeps each type's declared namespace: a C# file may declare
+// several, and namespaces are independent of directories.
+func (csharpParser) BindContext(unit *model.SourceUnit) {
+	unit.PackagePath = unit.Package.Name
+}
+func (csharpParser) Finalize(types []model.Type, _ bool) []model.Type {
+	return csharp.Finalize(types)
 }

@@ -4,6 +4,7 @@ go 1.25
 
 require (
 	github.com/tree-sitter/go-tree-sitter v0.25.0
+	github.com/tree-sitter/tree-sitter-c-sharp v0.24.0
 	github.com/tree-sitter/tree-sitter-java v0.23.5
 	gopkg.in/yaml.v3 v3.0.1
 )

@@ -145,6 +145,9 @@ func FormatPackage(report PackageReport) string {
 					fmt.Fprintf(&out, " alias=%q (explicit local qualifier)", imported.Alias)
 				}
 			}
+			if dependency.From.Language == "csharp" && imported.Alias != "" {
+				fmt.Fprintf(&out, " alias=%q (using alias directive)", imported.Alias)
+			}
 			fmt.Fprint(&out, " at ")
 			packageSource(&out, evidence.File, imported.Span, 0, report.Sources)
 			fmt.Fprintln(&out)

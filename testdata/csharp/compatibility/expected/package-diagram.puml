@@ -1,0 +1,34 @@
+@startuml
+
+package "Shop<U+002E>Application" as PKG_0 {
+}
+package "Shop<U+002E>Application<U+002E>Ports" as PKG_1 {
+}
+package "Shop<U+002E>Catalog" as PKG_2 {
+}
+package "Shop<U+002E>Domain" as PKG_3 {
+}
+package "Shop<U+002E>Infrastructure" as PKG_4 {
+}
+PKG_0 --> PKG_1 : types=2; imports=2
+PKG_0 --> PKG_3 : types=3; imports=2
+PKG_1 --> PKG_3 : types=1; imports=1
+PKG_2 --> PKG_3 : types=1; imports=1
+PKG_3 --> PKG_2 : types=1; imports=1
+PKG_4 --> PKG_1 : types=1; imports=1
+
+legend bottom
+Dependencies: both; types = declaration relations, imports = source declarations
+Selected analysis scope: 7 packages, 8 dependencies
+Visible: 5 packages, 6 dependencies; hidden: 2 packages, 2 dependencies
+Type relation selection: all
+External import paths: hidden; existence/types/build compatibility unverified
+Cycle analysis: off (not analyzed)
+Selected-scope diagnostics: unresolved=26; ambiguous=0; syntax failures=0; read failures=0; unsupported=0
+Incomplete/unresolved analysis is not evidence of absent dependencies
+Solid arrows have declaration/import proof; dashed arrows are inferred-only
+Source model only: not compilation, Go import-cycle validation, or runtime behavior
+Build tags/classpath and unselected sources are not evaluated
+endlegend
+
+@enduml
