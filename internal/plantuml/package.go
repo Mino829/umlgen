@@ -92,7 +92,7 @@ func GeneratePackage(view packagegraph.View, opts PackageOptions) (string, error
 		}
 	}
 	var b strings.Builder
-	writePreamble(&b, packageText(opts.Title), Options{LayoutDirection: opts.LayoutDirection, SkinParams: opts.SkinParams})
+	writePreamble(&b, opts.Title, Options{LayoutDirection: opts.LayoutDirection, SkinParams: opts.SkinParams})
 	b.WriteByte('\n')
 	if len(packages) == 0 {
 		b.WriteString("note \"No packages visible under the selected scope\" as NoPackages\n")
