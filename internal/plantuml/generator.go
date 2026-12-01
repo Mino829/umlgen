@@ -399,11 +399,12 @@ func identityOf(r relations.Relation) relationIdentity {
 
 // relationOwners attributes relations leaving a qualified name shared by
 // several declarations to the copies that produce them. Relations name types
-// only by qualified name, so each copy is re-analyzed with its namesakes
-// removed. types must be sorted by compareDeclarations. Relations no copy
-// reproduces fall back to every copy.
+// only by qualified name, so each copy is analyzed alone against an index in
+// which it is the only declaration of its name. types must be sorted by
+// compareDeclarations. Relations no copy reproduces fall back to every copy.
 func relationOwners(types []model.Type, aliases map[string]string) map[relationIdentity][]string {
 	var owners map[relationIdentity][]string
+	var index *relations.Index
 	for start := 0; start < len(types); {
 		name := types[start].QualifiedName()
 		end := start + 1
@@ -411,12 +412,18 @@ func relationOwners(types []model.Type, aliases map[string]string) map[relationI
 			end++
 		}
 		if end-start > 1 {
+			if index == nil {
+				index = relations.NewIndex(types)
+			}
 			for i := start; i < end; i++ {
-				subset := slices.Concat(types[:start], types[i:i+1], types[end:])
-				for _, relation := range relations.Analyze(relations.Input{Types: subset}, false).Relations {
-					if relation.From != name {
-						continue
-					}
+				if types[i].Kind == model.Alias {
+					continue
+				}
+				scoped := index.Declaring(types[i])
+				resolve := func(owner model.Type, reference string, _ bool) (string, bool) {
+					return scoped.Resolve(owner, reference)
+				}
+				for _, relation := range relations.AnalyzeWithResolver(types[i:i+1], resolve).Relations {
 					if owners == nil {
 						owners = make(map[relationIdentity][]string)
 					}

@@ -80,6 +80,9 @@ type Index struct {
 	aliases   map[string]bool
 	// packageNames maps analysed Go import paths to their declared names.
 	packageNames map[string][]string
+	// declared names a type resolved as a plain declaration even when a
+	// namesake in types is an alias; see Declaring.
+	declared string
 }
 
 func NewIndex(types []model.Type) *Index {
@@ -109,6 +112,15 @@ func NewIndex(types []model.Type) *Index {
 		index.qualified[name] = i
 	}
 	return index
+}
+
+// Declaring returns a view of the index in which owner's qualified name
+// resolves as owner itself, as if owner were its only declaration. It shares
+// the underlying index, so namesake copies can be analyzed without rebuilding.
+func (i *Index) Declaring(owner model.Type) *Index {
+	view := *i
+	view.declared = owner.QualifiedName()
+	return &view
 }
 
 func (i *Index) Resolve(owner model.Type, reference string) (string, bool) {
@@ -218,6 +230,9 @@ func isTypeParameter(owner model.Type, reference string) bool {
 }
 
 func (i *Index) has(name string) bool {
+	if name == i.declared {
+		return true
+	}
 	_, ok := i.qualified[name]
 	return ok
 }

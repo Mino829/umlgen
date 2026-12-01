@@ -88,6 +88,34 @@ func BenchmarkGeneratePlantUML(b *testing.B) {
 	}
 }
 
+// BenchmarkGeneratePlantUMLDuplicateNames covers multi-module repositories
+// that declare the same qualified name in several source roots.
+func BenchmarkGeneratePlantUMLDuplicateNames(b *testing.B) {
+	options := plantuml.Options{ShowFields: true, ShowRelations: true, FieldDependency: true}
+	project := model.Project{Types: duplicateNameTypes(3000, 300)}
+	analysis := relations.Analyze(relations.Input{Types: project.Types}, false)
+	b.ResetTimer()
+	for range b.N {
+		if got := plantuml.Generate(analysis, options); got == "" {
+			b.Fatal("empty PlantUML")
+		}
+	}
+}
+
+// duplicateNameTypes returns count distinct types followed by copies
+// declarations of bench.Application, each referencing a different type.
+func duplicateNameTypes(count, copies int) []model.Type {
+	types := modelTypes(count)
+	for i := range copies {
+		types = append(types, model.Type{
+			Package: "bench", Name: "Application", Kind: model.Class,
+			Source: fmt.Sprintf("module%d/bench/Application.java", i),
+			Fields: []model.Field{{Name: "dependency", Type: fmt.Sprintf("Type%d", i%count)}},
+		})
+	}
+	return types
+}
+
 func BenchmarkWarmJavaCache(b *testing.B) {
 	b.Setenv("UMLGEN_CACHE_DIR", filepath.Join(b.TempDir(), "cache"))
 	sourcePath := filepath.Join(b.TempDir(), "Benchmark.java")
