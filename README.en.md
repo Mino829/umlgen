@@ -161,6 +161,8 @@ umlgen class ./src --package-grouping hierarchical --layout-direction left-to-ri
 
 `--direction` is `in`, `out`, or `both` (default). `--relations` accepts `inheritance`, `implementation`, `field`, `parameter`, `return`, and `all`. Collections (`List<User>`, `User[]`, `[]User`, `map[string]User`) are shown with multiplicity `*`, and `Optional<User>` as `0..1`. Only `linetype`, `shadowing`, and `classAttributeIconSize` are accepted by `--skinparam`.
 
+Java types in the default package are resolved only from the default package. A simple name brought in by a single-type import of a type outside the analysis (for example `import org.hibernate.cfg.Configuration;`) stays unresolved instead of binding to a same-named type in the owner's package.
+
 **Exclude rules:**
 
 - `--exclude` values are literal path components, not globs: `--exclude User.java` does not match `SuperUser.java`. They match a sequence of components at any depth below the target; `./gen`, `gen/`, and `gen\` all mean `gen`. A value may start with the target as written from the current directory (`umlgen class src --exclude src/generated`). An absolute path excludes exactly that location and below. Package-name excludes are applied as a separate filter.

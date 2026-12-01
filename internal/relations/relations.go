@@ -107,7 +107,9 @@ func (i *Index) Resolve(owner model.Type, reference string) (string, bool) {
 	if reference == "" || isBuiltin(reference) || isTypeParameter(owner, reference) {
 		return "", false
 	}
-	if _, ok := i.qualified[reference]; ok {
+	// A dotless exact match is a default-package type, visible only from the
+	// default package and resolved there with same-package precedence below.
+	if strings.Contains(reference, ".") && i.has(reference) {
 		return reference, true
 	}
 
@@ -155,18 +157,27 @@ func (i *Index) Resolve(owner model.Type, reference string) (string, bool) {
 				}
 			}
 		}
-		if !strings.Contains(reference, ".") &&
-			(imported.Name == reference || strings.HasSuffix(imported.Name, "."+reference)) {
-			if i.has(imported.Name) {
+		// A single-type import whose simple name matches the reference's first
+		// element determines it; when the import target is not indexed the
+		// reference is external, not a same-package or wildcard type.
+		head, _, dotted := strings.Cut(reference, ".")
+		if imported.Name == head || strings.HasSuffix(imported.Name, "."+head) {
+			if !dotted && i.has(imported.Name) {
 				return imported.Name, true
+			}
+			if !i.has(imported.Name) {
+				return "", false
 			}
 		}
 	}
-	// Same-package types shadow wildcard imports.
+	// Same-package types shadow wildcard imports; the default package's types
+	// are indexed by their simple names.
+	candidate := reference
 	if owner.Package != "" {
-		if candidate := owner.Package + "." + reference; i.has(candidate) {
-			return candidate, true
-		}
+		candidate = owner.Package + "." + reference
+	}
+	if i.has(candidate) {
+		return candidate, true
 	}
 	for _, imported := range owner.Imports {
 		if imported.Static || !imported.Wildcard {

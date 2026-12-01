@@ -143,6 +143,47 @@ func TestResolveSingleTypeImportBeatsSamePackage(t *testing.T) {
 	}
 }
 
+func TestResolveDefaultPackageTypesOnlyFromDefaultPackage(t *testing.T) {
+	types := []model.Type{
+		{Name: "Node"},
+		{Package: "com.acme", Name: "Tree", Fields: []model.Field{{Name: "root", Type: "Node"}}},
+		{
+			Package: "com.acme", Enclosing: []string{"Tree"}, Name: "Node",
+			Fields: []model.Field{{Name: "next", Type: "Node"}},
+		},
+		{Name: "Graph", Fields: []model.Field{{Name: "node", Type: "Node"}}},
+	}
+	got := map[string]string{}
+	for _, r := range Analyze(Input{Types: types}, false).Relations {
+		got[r.From] = r.To
+	}
+	want := map[string]string{"com.acme.Tree": "com.acme.Tree.Node", "Graph": "Node"}
+	if len(got) != len(want) || got["com.acme.Tree"] != want["com.acme.Tree"] || got["Graph"] != want["Graph"] {
+		t.Fatalf("relations = %#v, want %#v", got, want)
+	}
+}
+
+func TestResolveExternalSingleTypeImportBeatsSamePackage(t *testing.T) {
+	types := []model.Type{
+		{Package: "com.acme", Name: "Configuration"},
+		{Package: "com.other", Name: "Settings"},
+		{Package: "com.acme", Name: "Settings"},
+		{
+			Package: "com.acme", Name: "Boot",
+			Imports: []model.Import{{Name: "org.hibernate.cfg.Configuration"}, {Name: "com.other.Settings"}},
+			Fields: []model.Field{
+				{Name: "configuration", Type: "Configuration"},
+				{Name: "property", Type: "Configuration.Property"},
+				{Name: "settings", Type: "Settings"},
+			},
+		},
+	}
+	got := Analyze(Input{Types: types}, false).Relations
+	if len(got) != 1 || got[0].To != "com.other.Settings" {
+		t.Fatalf("relations = %#v", got)
+	}
+}
+
 func TestMultiplicity(t *testing.T) {
 	cases := map[string]string{
 		"User":            "1",
