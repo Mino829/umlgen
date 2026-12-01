@@ -169,6 +169,11 @@ func relationshipSnapshot(snapshot gitsnapshot.Snapshot, analysis *sourceAnalysi
 			goPackages[unit.PackagePath] = unit.PackageContext
 		}
 		for _, declaration := range unit.Types {
+			// Go methods in another file of the package are receiver-only parts
+			// of one type that Finalize merges, not a second declaration.
+			if declaration.ReceiverOnly {
+				continue
+			}
 			name := declaration.QualifiedName()
 			if prior, exists := identities[name]; exists {
 				return result, fmt.Errorf("Git %s has ambiguous type %q in %q and %q", snapshot.Revision, name, prior, file.Path)

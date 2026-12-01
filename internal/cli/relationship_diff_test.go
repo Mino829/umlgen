@@ -101,6 +101,40 @@ func TestRelationshipDiffDoesNotAssertUncertainRemovals(t *testing.T) {
 	}
 }
 
+func TestRelationshipDiffMergesGoMethodsFromOtherFiles(t *testing.T) {
+	root := packageDiffRepo(t, "go")
+	packageCLIWrite(t, filepath.Join(root, "a.go"), "package review\ntype Owner struct { First Target }\ntype Target struct{}\ntype Gone struct{}\ntype New struct{}\n")
+	methods := filepath.Join(root, "b.go")
+	packageCLIWrite(t, methods, "package review\nfunc (o *Owner) Use(value Gone) {}\n")
+	base := packageDiffCommit(t, root, "methods in another file")
+	packageCLIWrite(t, methods, "package review\nfunc (o *Owner) Use(value New) {}\n")
+	head := packageDiffCommit(t, root, "change method file")
+	packageCLIWrite(t, filepath.Join(root, "c.go"), "package review\ntype Owner struct{}\n")
+	duplicate := packageDiffCommit(t, root, "duplicate declaration")
+
+	code, err, report, stderr := runRelationshipCLI("diff", base+".."+head, "--report", "relationships", "--language", "go", "--explain")
+	if code != exitOK || err != nil {
+		t.Fatalf("receiver-only methods treated as a duplicate: code %d, error %v\n%s", code, err, stderr)
+	}
+	for _, want := range []string{
+		"removed example.test/diff.Owner -> example.test/diff.Gone [parameter] (evidence: 1 -> 0)",
+		"added example.test/diff.Owner -> example.test/diff.New [parameter] (evidence: 0 -> 1)",
+		`before "b.go":2`, `after "b.go":2`,
+	} {
+		if !strings.Contains(report, want) {
+			t.Errorf("missing %q:\n%s", want, report)
+		}
+	}
+	if strings.Contains(report, "example.test/diff.Target") {
+		t.Errorf("unchanged field relationship reported:\n%s", report)
+	}
+	code, err, report, _ = runRelationshipCLI("diff", head+".."+duplicate, "--report", "relationships", "--language", "go")
+	wantDuplicate := `ambiguous type "example.test/diff.Owner" in ` + strconv.Quote(filepath.Join(root, "a.go")) + " and " + strconv.Quote(filepath.Join(root, "c.go"))
+	if code != exitParse || err == nil || !strings.Contains(err.Error(), wantDuplicate) || report != "" {
+		t.Fatalf("duplicate Go declaration joined snapshots: code %d, error %v\n%s", code, err, report)
+	}
+}
+
 func TestRelationshipDiffExplainsUncertainty(t *testing.T) {
 	for _, language := range []string{"java", "go"} {
 		t.Run(language, func(t *testing.T) {
