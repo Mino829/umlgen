@@ -3,6 +3,7 @@ package sequencego
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -524,5 +525,42 @@ func TestMainPackageBesideLibraryDoesNotShadowImport(t *testing.T) {
 	events := calls(named(t, p, "Run").Body)
 	if len(events) != 1 || events[0].Dispatch != "direct" || events[0].Target != named(t, p, "F").ID {
 		t.Fatalf("import beside main package = %#v", events)
+	}
+}
+
+func TestMainPackageBesideLibraryKeepsDistinctCallables(t *testing.T) {
+	sources := selected(t, map[string]string{
+		"lib/lib.go": "package lib\nfunc libOnly() {}\nfunc helper() { libOnly() }\nfunc Use() { helper() }\n",
+		"lib/gen.go": "//go:build ignore\n\npackage main\nfunc genOnly() {}\nfunc helper() { genOnly() }\nfunc main() { helper() }\n",
+	})
+	p := analyze(t, sources)
+	clean(t, p)
+	byID := map[string]sequence.Callable{}
+	for _, c := range p.Callables {
+		byID[c.ID] = c
+	}
+	expanded := func(entry string) string {
+		outer := calls(named(t, p, entry).Body)
+		if len(outer) != 1 {
+			t.Fatalf("%s calls = %#v", entry, outer)
+		}
+		inner := calls(byID[outer[0].Target].Body)
+		if len(inner) != 1 {
+			t.Fatalf("%s helper calls = %#v", entry, inner)
+		}
+		return byID[inner[0].Target].Name
+	}
+	if got := expanded("Use"); got != "libOnly" {
+		t.Fatalf("library helper expanded to %q", got)
+	}
+	if got := expanded("main"); got != "genOnly" {
+		t.Fatalf("main helper expanded to %q", got)
+	}
+	root := sources[0].Root
+	if use, main := named(t, p, "Use"), named(t, p, "main"); use.ID != root+"::example.test/app/lib.Use()" || main.ID != root+"#main::example.test/app/lib.main()" {
+		t.Fatalf("package IDs = %q, %q", use.ID, main.ID)
+	}
+	if _, err := sequence.Select(p, "helper"); !errors.Is(err, sequence.ErrAmbiguousEntry) {
+		t.Fatalf("same-named helpers selected silently: %v", err)
 	}
 }

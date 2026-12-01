@@ -128,7 +128,11 @@ func loadAnalyzer(ctx context.Context, sources []sequence.Source) (*analyzer, er
 			a.packages[key] = pkg
 			// A main package (e.g. a `//go:build ignore` generator beside a
 			// library) is never importable, so it must not shadow its directory.
-			if file.Name.Name != "main" {
+			// It shares the directory's import path, so its context carries the
+			// package name to keep callable and state IDs distinct.
+			if file.Name.Name == "main" {
+				pkg.context += "#main"
+			} else {
 				a.imports[pkg.path] = append(a.imports[pkg.path], pkg)
 			}
 		}
@@ -162,6 +166,11 @@ func loadAnalyzer(ctx context.Context, sources []sequence.Source) (*analyzer, er
 			continue
 		}
 		ids[d.callable.ID] = true
+		// Only surviving declarations resolve calls; an omitted duplicate must
+		// not redirect calls to its own body.
+		if d.object != nil {
+			a.functions[d.object.Origin()] = d
+		}
 		declarations = append(declarations, d)
 	}
 	a.declarations = declarations
@@ -369,10 +378,7 @@ func (a *analyzer) collect(sf *sourceFile) {
 			if fn.Name.Name == "init" {
 				qualified += "@" + a.suffix(fn)
 			}
-			d := a.declare(sf, fn, fn.Body, nil, fn.Name.Name, qualified, participant, params, returns, obj)
-			if obj != nil {
-				a.functions[obj.Origin()] = d
-			}
+			a.declare(sf, fn, fn.Body, nil, fn.Name.Name, qualified, participant, params, returns, obj)
 		}
 		if gen, ok := node.(*ast.GenDecl); ok && gen.Tok == token.VAR {
 			for _, spec := range gen.Specs {

@@ -543,3 +543,22 @@ func Run(b []byte) { s := string(b); n := Name(string(load())); _, _ = s, n }`)
 		}
 	}
 }
+
+func TestActivitySelectsMainPackageBesideLibraryByID(t *testing.T) {
+	sources := selected(t, map[string]string{
+		"lib/lib.go": "package lib\nfunc libOnly() {}\nfunc helper() { libOnly() }\n",
+		"lib/gen.go": "//go:build ignore\n\npackage main\nfunc genOnly() {}\nfunc helper() { genOnly() }\nfunc main() {}\n",
+	})
+	root := sources[0].Root
+	for context, callee := range map[string]string{root: "libOnly()", root + "#main": "genOnly()"} {
+		id := context + "::example.test/app/lib.helper()"
+		g, err := AnalyzeActivity(t.Context(), sources, id, 500)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if g.Function.ID != id {
+			t.Fatalf("selected %q, want %q", g.Function.ID, id)
+		}
+		activityNode(t, g, "action", callee)
+	}
+}

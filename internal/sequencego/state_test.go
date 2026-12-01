@@ -429,3 +429,50 @@ func F(c *Connection, xs []int) {
 		t.Fatalf("range-target literal write lost or assigned outer ownership: %+v", a.Updates)
 	}
 }
+
+func TestStateMainPackageBesideLibraryKeepsDistinctTargets(t *testing.T) {
+	sources := selected(t, map[string]string{
+		"lib/lib.go": "package lib\ntype Job struct{ State string }\nconst LibBusy = \"lib\"\nfunc Use(j *Job) { j.State = LibBusy }\n",
+		"lib/gen.go": "//go:build ignore\n\npackage main\ntype Job struct{ State string }\nconst GenBusy = \"gen\"\nfunc main() { j := &Job{}; j.State = GenBusy }\n",
+	})
+	root := sources[0].Root
+	for context, constant := range map[string]string{root: "LibBusy", root + "#main": "GenBusy"} {
+		id := context + "::example.test/app/lib.Job"
+		result, err := AnalyzeState(t.Context(), sources, id, "State", 500)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.Target.ID != id {
+			t.Fatalf("selected %q, want %q", result.Target.ID, id)
+		}
+		var writes []string
+		for _, u := range result.Updates {
+			if u.Kind == "assignment" {
+				writes = append(writes, u.Expression)
+			}
+		}
+		if !reflect.DeepEqual(writes, []string{constant}) {
+			t.Fatalf("%s writes = %v", id, writes)
+		}
+	}
+}
+
+func TestStatePointerElementLiteralInitializers(t *testing.T) {
+	result := stateFor(t, `package flow
+type State string
+const Busy State = "busy"
+type Connection struct { state State }
+func Values() []Connection { return []Connection{{state: Busy}} }
+func Pointers() []*Connection { return []*Connection{{state: Busy}} }
+func Keyed() map[string]*Connection { return map[string]*Connection{"a": {state: Busy}} }
+`)
+	var initializers int
+	for _, u := range result.Updates {
+		if u.Kind == "initializer" && u.Expression == "Busy" && u.ValueKey != "" {
+			initializers++
+		}
+	}
+	if initializers != 3 || len(result.Updates) != 3 {
+		t.Fatalf("element literal initializers = %#v", result.Updates)
+	}
+}
