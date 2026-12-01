@@ -200,7 +200,8 @@ func TestCommandsRefuseReadOnlyDiagram(t *testing.T) {
 			}
 			t.Cleanup(func() { os.Chmod(output, 0o644) })
 			result := packageCLIRun(command, root, "--language", "java", "--output", output)
-			if result.code != exitOutput || !errors.Is(result.err, fs.ErrPermission) || !strings.Contains(result.err.Error(), "permission") {
+			// Error text is OS-specific ("permission denied" / "Access is denied").
+			if result.code != exitOutput || !errors.Is(result.err, fs.ErrPermission) {
 				t.Fatalf("code=%d err=%v, want exit %d permission error", result.code, result.err, exitOutput)
 			}
 			if got := packageCLIRead(t, output); got != "previous" {
