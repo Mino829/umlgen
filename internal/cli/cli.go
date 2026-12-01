@@ -407,6 +407,7 @@ Usage:
   umlgen cache clean
 
 The clean subcommand removes all cached source parse results for umlgen.
+Other files in the cache directory are kept.
 `)
 }
 

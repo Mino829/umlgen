@@ -1,6 +1,8 @@
 package javacache
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -128,6 +130,12 @@ func writeAged(t *testing.T, path string, modified time.Time) {
 	}
 }
 
+// entryName returns a file name shaped like a cache entry.
+func entryName(seed string) string {
+	sum := sha256.Sum256([]byte(seed))
+	return hex.EncodeToString(sum[:]) + entrySuffix
+}
+
 func TestOpenPrunesEntriesUnusedForMaxAge(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "cache")
 	t.Setenv(cacheDirectoryEnv, root)
@@ -136,20 +144,22 @@ func TestOpenPrunesEntriesUnusedForMaxAge(t *testing.T) {
 		t.Fatal(err)
 	}
 	start := time.Date(2026, 1, 31, 12, 0, 0, 0, time.UTC)
-	stale := filepath.Join(dir, "stale.json")
+	stale := filepath.Join(dir, entryName("stale"))
 	abandoned := filepath.Join(dir, entryPrefix+"123")
-	fresh := filepath.Join(dir, "fresh.json")
+	fresh := filepath.Join(dir, entryName("fresh"))
 	foreign := filepath.Join(dir, "notes.txt")
+	foreignJSON := filepath.Join(dir, "settings.json")
 	writeAged(t, stale, start.Add(-entryMaxAge-time.Minute))
 	writeAged(t, abandoned, start.Add(-entryMaxAge-time.Minute))
 	writeAged(t, fresh, start.Add(-entryMaxAge+time.Minute))
 	writeAged(t, foreign, start.Add(-2*entryMaxAge))
+	writeAged(t, foreignJSON, start.Add(-2*entryMaxAge))
 
 	setNow(t, start)
 	if _, err := Open("prune"); err != nil {
 		t.Fatal(err)
 	}
-	for path, want := range map[string]bool{stale: false, abandoned: false, fresh: true, foreign: true} {
+	for path, want := range map[string]bool{stale: false, abandoned: false, fresh: true, foreign: true, foreignJSON: true} {
 		if _, err := os.Stat(path); (err == nil) != want {
 			t.Fatalf("%s exists=%v, want %v (err=%v)", filepath.Base(path), err == nil, want, err)
 		}
@@ -264,13 +274,35 @@ func TestCorruptEntryIsReparsed(t *testing.T) {
 	}
 }
 
-func TestCleanRemovesOnlyConfiguredRoot(t *testing.T) {
-	root := filepath.Join(t.TempDir(), "cache")
-	t.Setenv(cacheDirectoryEnv, root)
-	if _, err := Open("1.0.0"); err != nil {
+// populateCache stores one Java and one Go entry the way a run does.
+func populateCache(t *testing.T) {
+	t.Helper()
+	src := t.TempDir()
+	javaSource := filepath.Join(src, "Type.java")
+	goSource := filepath.Join(src, "user.go")
+	writeSource(t, javaSource, "package sample; class Type {}")
+	writeSource(t, goSource, "package sample\ntype User struct{}\n")
+	javaCache, err := Open("clean")
+	if err != nil {
 		t.Fatal(err)
 	}
-	writeSource(t, filepath.Join(root, "java", "entry.json"), "{}")
+	goCache, err := OpenFor("clean", "go", golang.SchemaVersion, golang.ParseSource)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result, err := javaCache.ParseFile(javaSource); err != nil || result.CacheError != nil {
+		t.Fatalf("java result = %#v, err = %v", result, err)
+	}
+	if result, err := goCache.ParseFile(goSource); err != nil || result.CacheError != nil {
+		t.Fatalf("go result = %#v, err = %v", result, err)
+	}
+}
+
+func TestCleanRemovesCacheRootItCreated(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "cache")
+	t.Setenv(cacheDirectoryEnv, root)
+	populateCache(t)
+	writeSource(t, filepath.Join(root, "java", entryPrefix+"123"), "{")
 
 	got, err := Clean()
 	if err != nil || got != root {
@@ -281,10 +313,106 @@ func TestCleanRemovesOnlyConfiguredRoot(t *testing.T) {
 	}
 }
 
+func TestCleanRemovesDefaultCacheDirectory(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv(cacheDirectoryEnv, "")
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
+	t.Setenv("LocalAppData", filepath.Join(home, "AppData", "Local"))
+	root, err := RootDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rel, err := filepath.Rel(home, root); err != nil || strings.HasPrefix(rel, "..") {
+		t.Skipf("user cache directory %s is not isolated by the environment", root)
+	}
+	populateCache(t)
+
+	got, err := Clean()
+	if err != nil || got != root {
+		t.Fatalf("Clean() = %q, %v", got, err)
+	}
+	if _, err := os.Stat(root); !os.IsNotExist(err) {
+		t.Fatalf("default cache still exists: %v", err)
+	}
+	if _, err := os.Stat(filepath.Dir(root)); err != nil {
+		t.Fatalf("user cache directory was removed: %v", err)
+	}
+}
+
+func TestCleanRemovesLegacyCacheLayout(t *testing.T) {
+	// Earlier versions wrote no prune stamp and could leave a language
+	// directory empty.
+	root := filepath.Join(t.TempDir(), "cache")
+	t.Setenv(cacheDirectoryEnv, root)
+	for _, language := range []string{"java", "go"} {
+		if err := os.MkdirAll(filepath.Join(root, language), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeSource(t, filepath.Join(root, markerFile), markerContent)
+	writeSource(t, filepath.Join(root, "java", entryName("legacy")), "{}")
+	writeSource(t, filepath.Join(root, "java", entryPrefix+"42"), "")
+
+	got, err := Clean()
+	if err != nil || got != root {
+		t.Fatalf("Clean() = %q, %v", got, err)
+	}
+	if _, err := os.Stat(root); !os.IsNotExist(err) {
+		t.Fatalf("legacy cache still exists: %v", err)
+	}
+}
+
+func TestCleanKeepsUnrelatedFilesInSharedDirectory(t *testing.T) {
+	for name, markedByEarlierVersion := range map[string]bool{"unmarked": false, "marked by earlier version": true} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			t.Setenv(cacheDirectoryEnv, root)
+			thesis := filepath.Join(root, "Documents", "thesis.txt")
+			// A directory that shares a language name, such as GOPATH.
+			goSource := filepath.Join(root, "go", "src", "main.go")
+			goNotes := filepath.Join(root, "go", "notes.json")
+			for _, path := range []string{thesis, goSource, goNotes} {
+				if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				writeSource(t, path, "keep")
+			}
+			populateCache(t)
+			marker := filepath.Join(root, markerFile)
+			if _, err := os.Stat(marker); !os.IsNotExist(err) {
+				t.Fatalf("marker written into an existing directory: %v", err)
+			}
+			if markedByEarlierVersion {
+				writeSource(t, marker, markerContent)
+			}
+
+			got, err := Clean()
+			if err != nil || got != root {
+				t.Fatalf("Clean() = %q, %v", got, err)
+			}
+			for _, path := range []string{thesis, goSource, goNotes} {
+				if _, err := os.Stat(path); err != nil {
+					t.Fatalf("unrelated file was removed: %v", err)
+				}
+			}
+			for _, path := range []string{filepath.Join(root, "java"), filepath.Join(root, "go", pruneStampFile), marker} {
+				if _, err := os.Stat(path); !os.IsNotExist(err) {
+					t.Fatalf("%s survived: %v", path, err)
+				}
+			}
+			if entries, err := filepath.Glob(filepath.Join(root, "go", "*"+entrySuffix)); err != nil || len(entries) != 1 || entries[0] != goNotes {
+				t.Fatalf("go directory entries = %v, err = %v", entries, err)
+			}
+		})
+	}
+}
+
 func TestCleanRejectsUnrecognizedDirectory(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "documents")
 	t.Setenv(cacheDirectoryEnv, root)
-	if err := os.MkdirAll(root, 0o700); err != nil {
+	emptyJava := filepath.Join(root, "java")
+	if err := os.MkdirAll(emptyJava, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	keep := filepath.Join(root, "keep.txt")
@@ -293,8 +421,31 @@ func TestCleanRejectsUnrecognizedDirectory(t *testing.T) {
 	if _, err := Clean(); err == nil || !strings.Contains(err.Error(), "refusing") {
 		t.Fatalf("err = %v", err)
 	}
-	if _, err := os.Stat(keep); err != nil {
-		t.Fatalf("unrecognized directory was modified: %v", err)
+	for _, path := range []string{keep, emptyJava} {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("unrecognized directory was modified: %v", err)
+		}
+	}
+}
+
+func TestCleanRejectsFilesystemRoot(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the filesystem root is a volume path on Windows")
+	}
+	t.Setenv(cacheDirectoryEnv, string(filepath.Separator))
+	if _, err := Clean(); err == nil || !strings.Contains(err.Error(), "unsafe") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestOpenForRejectsUnknownLanguage(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "cache")
+	t.Setenv(cacheDirectoryEnv, root)
+	if _, err := OpenFor("1.0.0", "rust", "schema", java.ParseSource); err == nil {
+		t.Fatal("OpenFor accepted a language Clean does not know")
+	}
+	if _, err := os.Stat(root); !os.IsNotExist(err) {
+		t.Fatalf("cache created for an unknown language: %v", err)
 	}
 }
 
