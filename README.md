@@ -278,7 +278,7 @@ umlgen class ./src --exclude test --exclude generated
 
 `--exclude`のパスは対象パスからの相対で照合し、どの深さのパス成分の並びにも一致します。`./gen`・`gen/`・Windowsの`\`区切りは`gen`と同じに正規化します。現在のディレクトリから見た対象の表記で始めることもでき（`umlgen class src --exclude src/generated`）、この場合も対象より下の成分まで一致したときだけ除外します。対象自身・その親ディレクトリ名・現在のディレクトリより上には照合しません。絶対パスはその場所と配下だけを除外します。対象ディレクトリ自体がsymlinkならリンク先を走査し、出力パスと除外は指定した対象の表記（例: `srclink`）を基準にします。対象より下のsymlinkはたどりません。
 
-既定で`.git`・`.idea`・`.vscode`・`node_modules`・`vendor`をどの深さでも除外します。ビルド出力の`build`・`out`・`target`もどの深さでも除外しますが、上位に`src`ディレクトリがあれば（`src/main/java/com/acme/adapter/out`など）残します。`src`の有無はGitリポジトリ内ならリポジトリのroot、外なら現在のディレクトリ（その外では絶対パス）から下で判定します。`src`の外にあるGoの`internal/out`などは既定で除外されるため、必要ならそのディレクトリを対象に指定します。
+既定で`.git`・`.idea`・`.vscode`・`node_modules`・`vendor`をどの深さでも除外します。ビルド出力の`build`・`out`・`target`もどの深さでも除外しますが、上位に`src`ディレクトリがあれば（`src/main/java/com/acme/adapter/out`など）残します。`src`の有無はGitリポジトリ内ならリポジトリのroot、外なら現在のディレクトリ（その外では絶対パス）から下で判定します。`src`の外にあるGoの`internal/out`などは既定で除外されるため、必要ならそのディレクトリを対象に指定します。Goのソースは、Goのツールチェーンと同じく`testdata`ディレクトリの配下と、対象より下で`_`または`.`で始まるディレクトリ・ファイルも除外します（このリポジトリの`testdata/state/go`など）。
 
 `--title`は表示用のリテラルです。改行・制御文字は空白にし、PlantUMLの指令・Creole／HTML・プリプロセッサー関数として解釈される文字はエスケープします。生成PlantUMLの表記が変わっても、画像には入力した記号を表示します。
 
@@ -978,7 +978,10 @@ Goの宣言構文は標準ライブラリの`go/parser`から取得します。`
 - interface embeddingとstruct embeddingを継承関係として表示する
 - プロジェクト内interfaceのmethod setを満たすstructを実装関係として表示する
 - slice、array、mapを多重度`*`として表示する
-- `_test.go`と`vendor`はデフォルトの解析対象から除外する
+- `_test.go`と`vendor`、Goのツールチェーンが無視する`testdata`と`_`・`.`で始まるディレクトリ・ファイルはデフォルトの解析対象から除外する
+- パッケージ名がimport pathの末尾と違っても（`example.com/m/v2`の`package m`、`…/go-client`の`package client`）、解析したpackageの宣言名でimportを解決する
+- 関数型のフィールド（`onClose func(code int) error`）はメソッドではなくフィールドとして表示する
+- `go.mod`の引用符付きmodule path（`module "example.com/m"`）も解釈する
 - receiver methodが型宣言とは別ファイルにあっても統合する
 - `type X = ...`はaliasの構文情報として保持するが、独立したclassや偽の`value`フィールドとして図へ出さない。`type X string`などの名前付き定義型は従来の表現を維持する
 - 型パラメーターはJavaと同じく山括弧で型名に付けて表示する（`type Pair[K comparable, V int | string]`は`Pair<K comparable, V int | string>`）

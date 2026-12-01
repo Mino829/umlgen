@@ -177,17 +177,40 @@ func (s Scope) ExcludedDirectory(relative string) bool {
 	if toolDirectories[name] || buildDirectories[name] && !s.inSource && !hasComponent(path.Dir(slash), "src") {
 		return true
 	}
-	return s.ExcludedPath(relative)
+	return s.excludedPattern(slash)
 }
 
-// ExcludedPath matches exclusions against relative, a path below the target
+// ExcludedPath reports whether the source file relative, a path below the
+// target root, is excluded. Like the go tool, Go files are ignored below
+// testdata directories, and when they or a directory below the root start with
+// "_" or "."; other sources keep only the exclusion patterns.
+func (s Scope) ExcludedPath(relative string) bool {
+	slash := filepath.ToSlash(relative)
+	return goIgnored(slash) || s.excludedPattern(slash)
+}
+
+// goIgnored reports whether the go tool ignores the Go file slash.
+func goIgnored(slash string) bool {
+	if !strings.EqualFold(path.Ext(slash), ".go") {
+		return false
+	}
+	components := strings.Split(slash, "/")
+	for i, component := range components {
+		if strings.HasPrefix(component, "_") || strings.HasPrefix(component, ".") ||
+			component == "testdata" && i < len(components)-1 {
+			return true
+		}
+	}
+	return false
+}
+
+// excludedPattern matches exclusions against slash, a path below the target
 // root. Relative patterns match whole path components at any depth; dots are
 // literal, and package-name selection is a separate graph filter. Patterns may
 // also start with the target as spelled from the working directory, provided
 // they reach below the target root, so ancestors never exclude the project.
 // Absolute patterns match that location and its descendants.
-func (s Scope) ExcludedPath(relative string) bool {
-	slash := filepath.ToSlash(relative)
+func (s Scope) excludedPattern(slash string) bool {
 	for _, ex := range s.relative {
 		if hasComponent(slash, ex) || s.base != "" && crossesRoot(s.base, slash, ex) {
 			return true

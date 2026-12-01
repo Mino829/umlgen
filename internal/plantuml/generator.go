@@ -185,7 +185,14 @@ func writeType(b *strings.Builder, t model.Type, alias, indent string, opts Opti
 		}
 		for _, f := range t.Fields {
 			if visible(f.Visibility, opts) {
-				fmt.Fprintf(b, "%s  %s%s%s: %s\n", indent, memberModifier(f.Static, false), visibilitySymbol(f.Visibility), f.Name, memberTypeText(f.Type))
+				typeText := memberTypeText(f.Type)
+				modifier := memberModifier(f.Static, false)
+				// PlantUML renders any member containing "(" as a method, such
+				// as a Go function-typed field; {field} keeps it in place.
+				if strings.Contains(f.Name+typeText, "(") {
+					modifier = "{field} " + modifier
+				}
+				fmt.Fprintf(b, "%s  %s%s%s: %s\n", indent, modifier, visibilitySymbol(f.Visibility), f.Name, typeText)
 			}
 		}
 	}

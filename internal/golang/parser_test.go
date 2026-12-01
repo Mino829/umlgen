@@ -840,6 +840,28 @@ func TestBindContextRebindsUnitsIncludingFilesWithoutTypes(t *testing.T) {
 	}
 }
 
+// go.mod may quote the module path; bound packages and the declared name
+// relations use for selectors must not keep the quotes.
+func TestBindContextUnquotesModulePath(t *testing.T) {
+	for _, directive := range []string{`module "example.com/m"`, "module `example.com/m` // raw"} {
+		root := t.TempDir()
+		if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte(directive+"\n\ngo 1.25\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		unit, err := ParseSource(filepath.Join(root, "sub", "file.go"), []byte("package client\ntype Value struct{}"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		BindContext(unit)
+		if unit.PackagePath != "example.com/m/sub" || unit.Types[0].Package != "example.com/m/sub" || unit.Types[0].PackageName != "client" {
+			t.Fatalf("%s: package path = %q, type = %#v", directive, unit.PackagePath, unit.Types[0])
+		}
+	}
+	if got := ModuleName([]byte(`module "example.com/m`)); got != "" {
+		t.Fatalf("malformed quoted module = %q", got)
+	}
+}
+
 func TestAliasesRetainIdentityWithoutBecomingClassProjections(t *testing.T) {
 	unit, err := ParseSource("aliases.go", []byte(`package sample
 import dep "example.com/dep"
