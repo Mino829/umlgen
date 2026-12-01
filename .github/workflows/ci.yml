@@ -52,6 +52,11 @@ jobs:
         run: test -z "$(gofmt -l .)"
       - name: Test
         run: go test ./...
+      - name: Test watch with race detector
+        if: runner.os == 'Linux'
+        run: |
+          go test -race ./internal/watch
+          go test -race ./internal/cli -run 'Watch'
       - name: Vet
         run: go vet ./...
       - name: Check vulnerabilities
