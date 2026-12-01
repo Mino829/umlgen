@@ -1,0 +1,363 @@
+English | [日本語](README.md)
+
+# umlgen
+
+**Generate editable PlantUML diagrams from Java and Go source code, and deployment diagrams from Compose/Kubernetes manifests.**
+
+umlgen is a command-line tool that analyzes Java and Go projects locally and writes PlantUML class, package, sequence, activity, state, component, and deployment diagrams, optionally rendered to SVG or PNG. Analysis never executes, builds, or downloads your code. Generated PlantUML leaves your machine only if you explicitly select the `server` renderer, and deployment diagrams never read environment, Secret, or ConfigMap values. It can also diff diagrams between Git commits and publish them from a reusable GitHub Actions workflow.
+
+The latest stable release is [v0.7.2](https://github.com/Mino829/umlgen/releases/tag/v0.7.2). This English README is a concise overview; the [Japanese README](README.md) is the complete reference.
+
+```bash
+# Class diagram of a Java project
+umlgen class ./src/main/java
+
+# Class diagram of a Go project
+umlgen class . --language go
+```
+
+## Demo
+
+[![umlgen visualizing the structure of a codebase](docs/media/umlgen-preview.gif)](docs/media/umlgen-demo.mp4)
+
+[Watch the demo with audio (MP4, about 42 seconds, Japanese narration)](docs/media/umlgen-demo.mp4) · [Still image](docs/media/umlgen-poster.png)
+
+The demo (recorded with v0.6.0 on a Go sample) shows class diagram generation, narrowing with `--focus`, and reading relationship evidence with `--explain`. The narration is AI-generated. See the [asset notes](docs/media/README.md) (Japanese).
+
+## Supported languages and diagrams
+
+| Diagram | Command | Java | Go | Extra input |
+| --- | --- | --- | --- | --- |
+| Class | `class` | Tree-sitter syntax analysis, no JDK | Standard `go/ast` | — |
+| Package dependencies | `package` | Tree-sitter, no JDK | Standard `go/ast` | — |
+| Static sequence | `sequence` | javac semantic analysis, **JDK 17+** | `go/types` over selected local sources | `--entry` |
+| Single-function activity | `activity` | javac, **JDK 17+** | `go/types` | `--function` |
+| Explicit state machine | `state` | javac, **JDK 17+** | `go/types` | `version: 1` machine YAML |
+| Explicit components | `component` | Tree-sitter, no JDK | Standard `go/ast` | `version: 1` boundary YAML |
+| Declared deployment | `deployment` | — | — | Compose or Kubernetes manifest (no source scan) |
+
+Requirements beyond the umlgen binary:
+
+- **`.puml` output** needs nothing else, for every diagram type.
+- **Java `sequence` / `activity` / `state`** need a full JDK 17 or newer on `PATH` (check `java -version` and `javac -version`). Pin the language level with `--java-release 17` if needed. The JDK runs only an embedded analysis helper; annotation processors, the project classpath, and builds are never used.
+- **SVG / PNG output** needs a local PlantUML renderer: the `plantuml` command, or `PLANTUML_JAR` pointing to `plantuml.jar` (PlantUML has its own Java requirement, separate from the analysis JDK). PlantUML uses Graphviz for most diagram layouts, so install Graphviz too (CI installs `plantuml graphviz`).
+- **Git diffs** need `git` on `PATH`.
+- Prebuilt binaries: Linux amd64 (glibc 2.35+), macOS arm64/amd64, Windows amd64.
+
+## Installation
+
+### macOS (Homebrew, recommended)
+
+```bash
+brew tap mino829/umlgen https://github.com/Mino829/umlgen.git
+brew install mino829/umlgen/umlgen
+umlgen version
+
+# Update (after the package definition update has been merged)
+brew update
+brew upgrade mino829/umlgen/umlgen
+
+# Uninstall
+brew uninstall mino829/umlgen/umlgen
+brew untap mino829/umlgen
+```
+
+The repository itself is the tap, so keep the URL in `brew tap`. Without Homebrew, use the installer script, which needs no administrator rights:
+
+```bash
+installer="$TMPDIR/install-umlgen.sh"
+curl -fL https://raw.githubusercontent.com/Mino829/umlgen/main/scripts/install-macos.sh -o "$installer"
+bash "$installer"
+```
+
+See the [macOS setup guide](docs/macos-setup.md) (Japanese).
+
+### Windows (Scoop, recommended)
+
+Run in a regular PowerShell with [Scoop](https://scoop.sh/) and Git installed:
+
+```powershell
+scoop bucket add umlgen https://github.com/Mino829/umlgen.git
+scoop install umlgen/umlgen
+umlgen version
+
+# Update (after the package definition update has been merged)
+scoop update
+scoop update umlgen
+
+# Uninstall
+scoop uninstall umlgen
+scoop bucket rm umlgen
+```
+
+Homebrew and Scoop install only the umlgen binary (pinned SHA-256); they do not add Go, a JDK, or PlantUML. When rendering with Scoop's PlantUML, set `PLANTUML_JAR` to the installed JAR. Without Scoop, the installer script can also set up PlantUML for class-diagram SVGs (its bundled runtime does not replace the JDK needed for semantic analysis):
+
+```powershell
+$installer = "$env:TEMP\install-umlgen.ps1"
+Invoke-WebRequest https://raw.githubusercontent.com/Mino829/umlgen/main/scripts/install-windows.ps1 -OutFile $installer
+powershell -NoProfile -ExecutionPolicy Bypass -File $installer -InstallPlantUML
+```
+
+See the [Windows setup guide](docs/windows-setup.md) (Japanese).
+
+### Go
+
+Building from source needs Go 1.25 or later, cgo, and a C compiler (Tree-sitter):
+
+```bash
+go install github.com/Mino829/umlgen/cmd/umlgen@latest
+```
+
+### GitHub Releases
+
+Download the archive for your OS from [Releases](https://github.com/Mino829/umlgen/releases), verify its SHA-256 checksum, and put `umlgen` on your `PATH`:
+
+```bash
+chmod +x umlgen
+mv umlgen ~/.local/bin/
+```
+
+## Quick start
+
+```bash
+# Language is detected from go.mod, pom.xml, Gradle files, or the sources
+umlgen class ./src/main/java -o diagram.puml
+
+# Also render SVG (writes diagram.puml and diagram.svg; needs PlantUML)
+umlgen class ./src/main/java --format svg -o diagram.svg
+
+# Only one type and its neighbors
+umlgen class ./src --focus UserService --depth 2
+
+# Package-level dependencies
+umlgen package ./src/main/java
+```
+
+Options may appear before or after the target. `umlgen <command> --help` lists every flag.
+
+## Core features
+
+### Class diagrams: focus, depth, include, exclude
+
+```bash
+# A type and the types it directly relates to (--depth defaults to 1)
+umlgen class ./src --focus UserService
+
+# Two hops, outgoing dependencies only; use a qualified name when names collide
+umlgen class ./src --focus com.example.user.UserService --depth 2 --direction out
+
+# Go types are qualified by module path + package + type
+umlgen class . --focus github.com/example/project/internal/user.Service --depth 2
+
+# Limit packages, hide members, skip tests and generated code
+umlgen class ./src --include com.example.user --hide-private --hide-methods
+umlgen class ./src --exclude test --exclude generated
+
+# Relationship kinds, labels, and layout
+umlgen class ./src --relations inheritance,implementation,field --show-relation-labels
+umlgen class ./src --package-grouping hierarchical --layout-direction left-to-right \
+  --skinparam linetype=ortho
+```
+
+`--direction` is `in`, `out`, or `both` (default). `--relations` accepts `inheritance`, `implementation`, `field`, `parameter`, `return`, and `all`. Collections (`List<User>`, `User[]`, `[]User`, `map[string]User`) are shown with multiplicity `*`, and `Optional<User>` as `0..1`. Only `linetype`, `shadowing`, and `classAttributeIconSize` are accepted by `--skinparam`.
+
+**Exclude rules:**
+
+- `--exclude` values are literal path components, not globs: `--exclude User.java` does not match `SuperUser.java`. They match a sequence of components at any depth below the target; `./gen`, `gen/`, and `gen\` all mean `gen`. A value may start with the target as written from the current directory (`umlgen class src --exclude src/generated`). An absolute path excludes exactly that location and below. Package-name excludes are applied as a separate filter.
+- A CLI `--exclude` replaces the configured `exclude` list.
+- By default `.git`, `.idea`, `.vscode`, `node_modules`, and `vendor` are excluded at any depth. Build outputs `build`, `out`, and `target` are excluded too, unless they sit below a `src` directory (for example `src/main/java/com/acme/adapter/out`). For Go, `_test.go` files are skipped. To analyze an excluded directory such as Go's `internal/out`, pass it as the target.
+
+### Package diagrams and cycles
+
+`package` uses packages themselves as nodes and aggregates user → dependency edges.
+
+```bash
+# Count Go type relations and imports separately, show external import paths
+umlgen package . --language go --dependency-source both --external show --explain
+
+# Two package hops around one package
+umlgen package ./src --focus com.example.service --depth 2 --direction out
+
+# Only packages that take part in a dependency cycle
+umlgen package ./src --cycles only --format svg --renderer local
+```
+
+`--dependency-source` is `declared-types` (default), `imports`, or `both`; `--external` is `hide` (default) or `show`; `--cycles` is `off`, `mark` (default), or `only`. Cycles describe the selected source model, not whether the code compiles. See the [package diagram examples](examples/package-diagrams/README.md) (Japanese).
+
+### Sequence, activity, and state diagrams
+
+All three run fresh semantic analysis (no cache) and never execute the target code.
+
+```bash
+# Static calls and control regions from an entry point (not an execution trace)
+umlgen sequence testdata/sequence/go --language go --entry PlaceOrder --explain
+umlgen sequence ./src --entry PlaceOrder --max-call-depth 0 --max-participants 15 --max-messages 50
+
+# Control-flow graph of a single function
+umlgen activity testdata/activity/java --language java --function processOrder \
+  --format svg --renderer local -o java-activity.svg
+
+# An explicitly declared state machine, checked against source assignments
+umlgen state testdata/state/go --language go \
+  --state-config testdata/state/go/machine.yaml --explain -o go-state.puml
+```
+
+- `sequence` defaults to call depth 3, 30 participants, and 200 messages. Dynamic dispatch is drawn as alternatives; Go `go`/`defer` are not synchronous calls.
+- `activity` caps the graph at `--max-nodes 500`; unsupported constructs become located analysis barriers, not normal exits.
+- `state` never infers a machine from enums: solid edges come from the YAML, and source assignments appear only as dashed "unknown previous state" candidates.
+- An ambiguous `--entry`/`--function` lists candidates and exits with 2. Both accept a simple name, qualified name, signature, or `context::selector`.
+
+See the [sequence examples](examples/sequence/README.md) (Japanese).
+
+### Component and deployment diagrams
+
+```bash
+# Package dependencies aggregated into boundaries you declare
+umlgen component testdata/package/go --language go \
+  --boundary-config testdata/component/go/architecture.yaml --explain -o go-component.puml
+
+# Declared Compose topology, optionally mapped to those components
+umlgen deployment --manifest testdata/deployment/compose.yaml \
+  --boundary-config testdata/deployment/architecture.yaml \
+  --mapping-config testdata/deployment/compose-mapping.yaml --explain
+```
+
+A minimal boundary file (`version: 1`, separate from `.umlgen.yaml`):
+
+```yaml
+version: 1
+components:
+  - name: API
+    match:
+      - language: go
+        package_prefix: example.test/app/api
+    provides: [Orders]
+    requires: [Storage]
+  - name: Storage
+    match:
+      - language: go
+        package_prefix: example.test/app/storage
+    provides: [Storage]
+```
+
+`component` never guesses responsibilities from package names; a package matching two components is an error (exit 2). `provides`/`requires` are display contracts and are not auto-connected. `deployment` supports a fixed subset of the Compose Specification and Kubernetes core/apps/batch resources; it shows desired configuration, not observed runtime state, and incomplete topology (for example a Service without a selector) still writes a diagram but exits with 3.
+
+### Watch mode
+
+`watch` regenerates class (default) or package diagrams when sources, `go.mod`, or the configuration change, and publishes only fully successful generations.
+
+```bash
+umlgen watch ./src --language go -o diagrams/classes.puml
+umlgen watch package ./src --dependency-source both --format svg --renderer local -o diagrams/packages.svg
+umlgen watch class ./src --interval 1s --debounce 300ms --verbose
+```
+
+`--interval` (default `500ms`) is the polling interval and `--debounce` (default `250ms`) the quiet period after the last change. On parse, config, or render failures the previous `.puml` and image are both kept. Stop with Ctrl+C or SIGTERM (exit 0). Other diagram types and Git diffs cannot be watched.
+
+### Parse cache
+
+Syntax-analysis results for `class`, `package`, and `component` are cached in the OS user cache directory, keyed only by file content, umlgen version, and parser schema. Entries unused for about 30 days are pruned automatically. Source text, ASTs, and file paths are not stored.
+
+```bash
+umlgen class ./src --verbose    # shows cache hits
+umlgen class ./src --no-cache   # bypass the cache once
+umlgen cache clean              # delete all umlgen cache entries
+```
+
+### Explaining relationships with `--explain`
+
+`--explain` prints, for each drawn relationship, its kind, the resolved target, the field/parameter/method behind it, the 1-based declaration line, and a short source snippet, plus the analysis scope, failures, unresolved references, and known types left outside the diagram. The `.puml` and images are unchanged, and the explanation is printed even with `--quiet`.
+
+```bash
+umlgen class ./src --focus UserService --direction out --relations field --explain --quiet
+umlgen diff main...HEAD --explain
+```
+
+The output is human-readable text; there is no stable machine-readable schema yet.
+
+## Git diffs and pull requests
+
+```bash
+# Changed types and their neighbors since the previous commit
+umlgen diff HEAD~1
+
+# Pull request diff against main (merge base), with relation labels, as SVG
+umlgen diff main...HEAD --depth 2 --show-relation-labels --format svg --output docs/change-diagram.puml
+
+# Package dependency changes between two immutable commits
+umlgen diff main...HEAD --diagram package --dependency-source both --explain
+
+# Text report of added, removed, and changed class relationships
+umlgen diff main...HEAD --report relationships --language go --explain
+```
+
+Class diffs color added types green, modified yellow, and deleted red (deleted files are read from Git history); the default output is `change-diagram.puml`. Package diffs compare complete Git trees, exclude uncommitted changes, and default to `package-change-diagram.puml`. Details: [PR diff guide](docs/pr-diff.md) (Japanese).
+
+### Reusable GitHub Actions workflow
+
+Store the class diff and the full head diagram (PlantUML and SVG) as an artifact on every pull request:
+
+```yaml
+jobs:
+  umlgen-diff:
+    permissions:
+      contents: read
+    uses: Mino829/umlgen/.github/workflows/umlgen-pr-diff.yml@main
+    with:
+      source: src/main/java
+```
+
+Inputs include `source`, `language` (`java` or `go`, default `java`), `depth`, `direction`, `umlgen-version`, and `relationship-report`. Pin a release tag or commit SHA instead of `@main` in production. A fenced `umlgen` block in the PR description can narrow the diff with `--include`, `--relations`, `--depth`, and `--direction`. See the [GitHub Actions guide](docs/github-actions.md) (Japanese) for inputs, outputs, and fork security notes.
+
+## Configuration
+
+`umlgen init` writes a commented `.umlgen.yaml` with every setting. A minimal file:
+
+```yaml
+language: auto          # auto, java, or go
+source:
+  - src/main/java
+exclude:
+  - generated
+output:
+  file: diagrams/model.puml   # shared by all commands; omit for per-command defaults
+  format: svg                 # plantuml, svg, or png
+renderer:
+  type: auto                  # auto, local, jar, or server
+  timeout: 30s
+diagrams:
+  package:
+    dependency_source: both
+```
+
+Precedence is **CLI flags > configuration file > built-in defaults**. The configuration file is `.umlgen.yaml` in the current directory, or the file given with `--config`. An explicitly passed CLI value wins even when empty (`--language ""` means `auto`). Paths in YAML are relative to the configuration file; CLI paths are relative to the current directory. Unknown keys under `diagrams` are configuration errors (exit 2).
+
+## Exit codes
+
+| Code | Meaning |
+| ---: | --- |
+| 0 | Success |
+| 1 | General or target error, or failure to read an input or definition file |
+| 2 | Invalid CLI arguments or configuration |
+| 3 | Analysis failure (no source file could be parsed, or a partial diagram from incomplete analysis); takes precedence over a rendering failure, which is still reported as a warning |
+| 4 | Output error |
+| 5 | SVG/PNG rendering error (the `.puml` is kept) |
+
+## Further documentation
+
+All detailed documents are in Japanese:
+
+- [Japanese README](README.md) (Japanese): complete reference, including analysis scope and limitations
+- [macOS setup guide](docs/macos-setup.md) (Japanese) and [Windows setup guide](docs/windows-setup.md) (Japanese)
+- [PR diff guide](docs/pr-diff.md) (Japanese) and [GitHub Actions integration](docs/github-actions.md) (Japanese)
+- [Architecture: analysis, shared model, and projection](docs/architecture.md) (Japanese)
+- [Performance baseline](docs/performance.md) (Japanese)
+- [Development direction](docs/development-direction.md) (Japanese)
+- [PR diff demo](examples/order-service/README.md) (Japanese), [package diagram examples](examples/package-diagrams/README.md) (Japanese), [sequence examples](examples/sequence/README.md) (Japanese)
+- [umlgen's own package diagram](docs/diagrams/README.md) (Japanese)
+
+## License, security, and contributing
+
+- License: [MIT](LICENSE)
+- Security: see the [security policy](SECURITY.md) to report vulnerabilities
+- Contributing: see [CONTRIBUTING.md](CONTRIBUTING.md) (Japanese); bugs and questions go to [GitHub Issues](https://github.com/Mino829/umlgen/issues)
