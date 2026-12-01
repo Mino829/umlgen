@@ -333,7 +333,7 @@ diagrams:
     dependency_source: both
 ```
 
-Precedence is **CLI flags > configuration file > built-in defaults**. The configuration file is `.umlgen.yaml` in the current directory, or the file given with `--config`. An explicitly passed CLI value wins even when empty (`--language ""` means `auto`). Paths in YAML are relative to the configuration file; CLI paths are relative to the current directory. Unknown keys under `diagrams` are configuration errors (exit 2).
+Precedence is **CLI flags > configuration file > built-in defaults**. The configuration file is `.umlgen.yaml` in the current directory, or only the file given with `--config` (which replaces `.umlgen.yaml` and must exist). An explicitly passed CLI value wins even when empty (`--language ""` means `auto`). Paths in YAML are relative to the configuration file; CLI paths are relative to the current directory. Unknown keys under `diagrams` are configuration errors (exit 2).
 
 ## Exit codes
 
