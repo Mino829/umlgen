@@ -55,7 +55,7 @@ func TestCSharpClassExplainAndFocus(t *testing.T) {
 	for _, want := range []string{
 		"C# class inheritance: Shop.Domain.Order derives from base class Entity",
 		"Explicit implementation: Shop.Domain.Order declares that it implements IAggregateRoot.",
-		"Domain/Order.Totals.cs:5",
+		filepath.Join("Domain", "Order.Totals.cs") + ":5",
 	} {
 		if !strings.Contains(result.stdout, want) {
 			t.Errorf("explanation lacks %q:\n%s", want, result.stdout)
@@ -191,7 +191,14 @@ func TestWatchObservesCSharpProjectMarkerPatterns(t *testing.T) {
 	before := watchTestPlan(t, req)
 	packageCLIWrite(t, "src/Shop.csproj", "<Project />\n")
 	after := watchTestPlan(t, req)
-	if after.snapshot[filepath.Join(root, "src", "*.csproj")] == before.snapshot[filepath.Join(root, "src", "*.csproj")] {
+	key := filepath.Join(root, "src", "*.csproj")
+	if after.snapshot[key] == before.snapshot[key] {
 		t.Fatal("adding a .csproj marker did not change the watch observation")
+	}
+	if err := os.Remove(filepath.Join(root, "src", "Shop.csproj")); err != nil {
+		t.Fatal(err)
+	}
+	if removed := watchTestPlan(t, req); removed.snapshot[key] != before.snapshot[key] {
+		t.Fatal("removing the .csproj marker was not observed")
 	}
 }
