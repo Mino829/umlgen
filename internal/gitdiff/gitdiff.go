@@ -3,10 +3,13 @@ package gitdiff
 import (
 	"bytes"
 	"fmt"
+	"maps"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
+	"github.com/Mino829/umlgen/internal/fsidentity"
 	"github.com/Mino829/umlgen/internal/model"
 )
 
@@ -18,6 +21,11 @@ type Result struct {
 	// Deleted holds repository-relative Git paths; their blobs are loaded on demand.
 	Deleted []string
 	base    string
+	// foldCase mirrors core.ignorecase: working-tree spellings may then differ
+	// in case from Git's paths. folded maps lower-cased Current paths to their
+	// Git spelling, or to "" when several differ only in case.
+	foldCase bool
+	folded   map[string]string
 }
 
 func Analyze(workingDir, rangeSpec string) (Result, error) {
@@ -80,6 +88,20 @@ func Analyze(workingDir, rangeSpec string) (Result, error) {
 	if len(result.Current) == 0 && len(result.Deleted) == 0 {
 		return Result{}, fmt.Errorf("no changed Java or Go files found in Git diff: %s", rangeSpec)
 	}
+	ignoreCase, err := runGit(root, "config", "--type=bool", "--default=false", "core.ignorecase")
+	if err != nil {
+		return Result{}, fmt.Errorf("read Git core.ignorecase: %w", err)
+	}
+	if result.foldCase = strings.TrimSpace(string(ignoreCase)) == "true"; result.foldCase {
+		result.folded = make(map[string]string, len(result.Current))
+		for path := range result.Current {
+			key := strings.ToLower(path)
+			if _, seen := result.folded[key]; seen {
+				path = ""
+			}
+			result.folded[key] = path
+		}
+	}
 	return result, nil
 }
 
@@ -97,12 +119,59 @@ func (r Result) ChangeFor(path string) (model.ChangeKind, bool) {
 }
 
 func (r Result) changeFor(root, path string) (model.ChangeKind, bool) {
-	rel, err := filepath.Rel(root, path)
-	if err != nil {
+	rel, ok := fsidentity.Within(root, path, r.foldCase)
+	if !ok {
 		return "", false
 	}
-	change, ok := r.Current[relative(rel)]
-	return change, ok
+	name := relative(rel)
+	if change, ok := r.Current[name]; ok || !r.foldCase {
+		return change, ok
+	}
+	if name = r.folded[strings.ToLower(name)]; name == "" {
+		return "", false
+	}
+	return r.Current[name], true
+}
+
+// Spelling returns path, an absolute working-tree path below root (Root
+// resolved), spelled as Git spells the changed paths at or below it. Under
+// core.ignorecase an exact spelling wins and several case variants are an error.
+func (r Result) Spelling(root, path string) (string, error) {
+	rel, ok := fsidentity.Within(root, path, r.foldCase)
+	if !ok || !r.foldCase {
+		return path, nil
+	}
+	if rel == "." {
+		return root, nil
+	}
+	target := filepath.ToSlash(rel)
+	depth := strings.Count(target, "/") + 1
+	variants := map[string]bool{}
+	add := func(name string) {
+		parts := strings.SplitN(name, "/", depth+1)
+		if len(parts) < depth {
+			return
+		}
+		if prefix := strings.Join(parts[:depth], "/"); strings.EqualFold(prefix, target) {
+			variants[prefix] = true
+		}
+	}
+	for name := range r.Current {
+		add(name)
+	}
+	for _, name := range r.Deleted {
+		add(name)
+	}
+	for _, name := range r.RenamedFrom {
+		add(name)
+	}
+	switch matches := slices.Sorted(maps.Keys(variants)); {
+	case len(matches) == 1:
+		target = matches[0]
+	case len(matches) > 1 && !variants[target]:
+		return "", fmt.Errorf("target %s matches Git paths differing only in case: %s", path, strings.Join(matches, ", "))
+	}
+	return filepath.Join(root, filepath.FromSlash(target)), nil
 }
 
 func baseRevision(root, rangeSpec string) (string, error) {

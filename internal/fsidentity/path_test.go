@@ -76,3 +76,25 @@ func TestResolveRejectsNonDirectoryPrefix(t *testing.T) {
 		t.Fatalf("Resolve accepted a non-directory prefix as %q", path)
 	}
 }
+
+func TestWithinFoldsCaseOnlyWhenAsked(t *testing.T) {
+	root := filepath.Join(string(filepath.Separator)+"Work", "Repo")
+	for _, tt := range []struct {
+		path     string
+		foldCase bool
+		want     string
+		ok       bool
+	}{
+		{filepath.Join(root, "Src", "A.java"), false, filepath.Join("Src", "A.java"), true},
+		{filepath.Join(string(filepath.Separator)+"work", "repo", "Src", "A.java"), false, "", false},
+		{filepath.Join(string(filepath.Separator)+"work", "repo", "Src", "A.java"), true, filepath.Join("Src", "A.java"), true},
+		{filepath.Join(string(filepath.Separator)+"WORK", "REPO"), true, ".", true},
+		{filepath.Join(string(filepath.Separator)+"work", "repository"), true, "", false},
+		{filepath.Join(string(filepath.Separator) + "work"), true, "", false},
+	} {
+		got, ok := fsidentity.Within(root, tt.path, tt.foldCase)
+		if ok != tt.ok || ok && got != tt.want {
+			t.Errorf("Within(%q, %q, %v) = %q, %v; want %q, %v", root, tt.path, tt.foldCase, got, ok, tt.want, tt.ok)
+		}
+	}
+}

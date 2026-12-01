@@ -58,6 +58,10 @@ func scopeClassDiff(selection *gitdiff.Result, targets, excludes []string) (live
 		if err != nil {
 			return nil, nil, nil, err
 		}
+		// Match Git paths with Git's spelling of the target, not the invocation's.
+		if physical, err = selection.Spelling(root, physical); err != nil {
+			return nil, nil, nil, err
+		}
 		scopes = append(scopes, classDiffTarget{path: path, physical: physical, file: !missing && !info.IsDir(), missing: missing, scope: scanner.NewScope(path, excludes)})
 		if !missing {
 			live = append(live, path)

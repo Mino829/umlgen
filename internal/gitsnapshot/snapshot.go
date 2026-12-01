@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Mino829/umlgen/internal/fsidentity"
 	"github.com/Mino829/umlgen/internal/golang"
 	"github.com/Mino829/umlgen/internal/model"
 	"github.com/Mino829/umlgen/internal/scanner"
@@ -85,7 +86,14 @@ func Load(rangeSpec string, targets, excludes []string) (Pair, error) {
 	if err != nil {
 		return Pair{}, fmt.Errorf("resolve repository root: %w", err)
 	}
-	selectedTargets, err := normalizeTargets(cwd, physicalCwd, root, physicalRoot, targets)
+	// Git probes the checkout's filesystem at init/clone (Windows, default macOS
+	// volumes); the invocation and target spelling may then differ in case
+	// from both the root Git reports and the tree's own paths.
+	foldCase, err := ignoresCase(physicalRoot)
+	if err != nil {
+		return Pair{}, err
+	}
+	selectedTargets, err := normalizeTargets(cwd, physicalCwd, root, physicalRoot, targets, foldCase)
 	if err != nil {
 		return Pair{}, err
 	}
@@ -104,12 +112,6 @@ func Load(rangeSpec string, targets, excludes []string) (Pair, error) {
 		if err != nil {
 			return Pair{}, err
 		}
-	}
-	// Git probes the checkout's filesystem at init/clone (Windows, default macOS
-	// volumes); the working-tree path spelling is then not the tree's spelling.
-	foldCase, err := ignoresCase(root)
-	if err != nil {
-		return Pair{}, err
 	}
 	var oldTargets, newTargets []target
 	for _, target := range selectedTargets {
@@ -165,7 +167,7 @@ func Load(rangeSpec string, targets, excludes []string) (Pair, error) {
 	return Pair{Root: root, Before: makeSnapshot(before, oldSelection), After: makeSnapshot(after, newSelection)}, nil
 }
 
-func normalizeTargets(cwd, physicalCwd, root, physicalRoot string, targets []string) ([]target, error) {
+func normalizeTargets(cwd, physicalCwd, root, physicalRoot string, targets []string, foldCase bool) ([]target, error) {
 	if len(targets) == 0 {
 		targets = []string{"."}
 	}
@@ -185,15 +187,15 @@ func normalizeTargets(cwd, physicalCwd, root, physicalRoot string, targets []str
 			// Accommodate an invocation through a symlinked repository root
 			// without resolving possibly deleted target paths on disk.
 			for _, alias := range [][2]string{{cwd, physicalCwd}, {root, physicalRoot}} {
-				if relative, ok := within(alias[0], absolute); ok {
+				if relative, ok := fsidentity.Within(alias[0], absolute, foldCase); ok {
 					absolute = filepath.Join(alias[1], relative)
 					break
 				}
 			}
 		}
-		relative, ok := within(physicalRoot, absolute)
+		relative, ok := fsidentity.Within(physicalRoot, absolute, foldCase)
 		if !ok {
-			relative, ok = throughRootAlias(physicalRoot, absolute)
+			relative, ok = throughRootAlias(physicalRoot, absolute, foldCase)
 		}
 		if !ok {
 			return nil, fmt.Errorf("target is outside the Git repository: %s", path)
@@ -249,9 +251,17 @@ func treeTarget(tree map[string]entry, t target, foldCase bool) (target, bool, e
 // of the entire repository, preserving every Git-relative component below it.
 // Check parents first so a selected source symlink back to the root is still
 // selected as that symlink, not silently widened to the entire repository.
-func throughRootAlias(root, absolute string) (string, bool) {
+func throughRootAlias(root, absolute string, foldCase bool) (string, bool) {
+	isRoot := func(path string) bool {
+		physical, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return false
+		}
+		relative, ok := fsidentity.Within(root, physical, foldCase)
+		return ok && relative == "."
+	}
 	for ancestor := filepath.Dir(absolute); ; ancestor = filepath.Dir(ancestor) {
-		if physical, err := filepath.EvalSymlinks(ancestor); err == nil && physical == root {
+		if isRoot(ancestor) {
 			relative, err := filepath.Rel(ancestor, absolute)
 			return relative, err == nil
 		}
@@ -259,7 +269,7 @@ func throughRootAlias(root, absolute string) (string, bool) {
 			break
 		}
 	}
-	if physical, err := filepath.EvalSymlinks(absolute); err == nil && physical == root {
+	if isRoot(absolute) {
 		return ".", true
 	}
 	return "", false

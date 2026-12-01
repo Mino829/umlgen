@@ -109,7 +109,7 @@ rangeの省略端点はHEAD。両側を完全なcommit SHAへ一度解決し、�
 
 Goは各revisionの最寄りの`go.mod`へキャッシュ済み構文を再束縛します。対象sourceより上位のrepo内moduleもGitから読み、repo外や現在のcheckoutへフォールバックしません。build tags・replace・go.work・classpathを評価したbuild graphではありません。Javaは選択root、Goはmoduleディレクトリ（moduleなしは所在ディレクトリ）を文脈として同名packageを分離します。
 
-設定は呼出時のCLI／YAMLで固定し、両commitへ同じsource・include・exclude・関係選択を適用します。過去の`.umlgen.yaml`を自動採用しません。対象はrepo内のパスで、片側で消えたディレクトリ／ファイルも選択できます。両側に存在しない対象はエラー。大文字小文字を区別しないcheckout（Gitの`core.ignorecase`が有効。Windowsや既定のmacOS）では、完全一致がなければ対象の表記を各commitのツリー側に合わせ、大文字小文字だけ異なる候補が複数あればエラーにします。選択したsource symlink／submoduleと非通常形式の`go.mod`は未対応として拒否し、空の解析結果に読み替えません。
+設定は呼出時のCLI／YAMLで固定し、両commitへ同じsource・include・exclude・関係選択を適用します。過去の`.umlgen.yaml`を自動採用しません。対象はrepo内のパスで、片側で消えたディレクトリ／ファイルも選択できます。両側に存在しない対象はエラー。大文字小文字を区別しないcheckout（Gitの`core.ignorecase`が有効。Windowsや既定のmacOS）では、作業ディレクトリの表記がGitのrootと大文字小文字だけ異なっても受け付け、完全一致がなければ対象の表記を各commitのツリー側に合わせ、大文字小文字だけ異なる候補が複数あればエラーにします。class差分も変更パスのGit表記に合わせて同じ規則で照合します。選択したsource symlink／submoduleと非通常形式の`go.mod`は未対応として拒否し、空の解析結果に読み替えません。
 
 package差分ではGitの`refs/replace`を無効にしてrevision解決・merge-base・tree・blobを読みます。commit／tree／ソースblob／go.mod blobの置換refで、表示したSHAを保ったまま解析内容を書き換えることはできません。既存class diffのGit規約は変更しません。
 

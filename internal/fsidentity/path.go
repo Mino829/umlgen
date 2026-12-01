@@ -4,6 +4,7 @@ package fsidentity
 import (
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // Resolve returns an absolute path with existing symlinks resolved. If a suffix
@@ -48,6 +49,34 @@ func Absolute(path string) (string, error) {
 		base += string(os.PathSeparator)
 	}
 	return base + rest, nil
+}
+
+// Within returns path relative to root when path is root or lies below it.
+// With foldCase (a case-insensitive filesystem, as Git's core.ignorecase
+// records), components may differ in case; the result keeps path's spelling.
+func Within(root, path string, foldCase bool) (string, bool) {
+	if relative, ok := within(root, path); ok || !foldCase {
+		return relative, ok
+	}
+	folded, ok := within(strings.ToLower(root), strings.ToLower(path))
+	if !ok || folded == "." {
+		return folded, ok
+	}
+	// Rel works on cleaned components, so the folded remainder has as many
+	// components as path's own suffix.
+	path = filepath.Clean(path)
+	start := len(path)
+	for range strings.Count(folded, string(filepath.Separator)) + 1 {
+		if start = strings.LastIndexByte(path[:start], filepath.Separator); start < 0 {
+			return "", false
+		}
+	}
+	return path[start+1:], true
+}
+
+func within(root, path string) (string, bool) {
+	relative, err := filepath.Rel(root, path)
+	return relative, err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator))
 }
 
 func resolve(path string) (string, error) {

@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -322,4 +323,86 @@ func TestClassDiffFocusKeepsDeclarationsSharingQualifiedName(t *testing.T) {
 	if boxes != 2 {
 		t.Fatalf("PlantUML drew %d Foo boxes, want 2; labels: %q", boxes, labels)
 	}
+}
+
+func TestDiffFollowsGitSpellingOnCaseInsensitiveCheckouts(t *testing.T) {
+	parent, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, variant := filepath.Join(parent, "Repo"), filepath.Join(parent, "repo")
+	packageCLIWrite(t, filepath.Join(root, "src", "review", "A.java"), "package review; class A {}\n")
+	if _, err := os.Stat(variant); err != nil {
+		t.Skip("filesystem is case-sensitive")
+	}
+	runGit(t, root, "init")
+	runGit(t, root, "config", "user.email", "umlgen@example.test")
+	runGit(t, root, "config", "user.name", "umlgen test")
+	t.Setenv("UMLGEN_CACHE_DIR", filepath.Join(t.TempDir(), "cache"))
+	base := packageDiffCommit(t, root, "base")
+	packageCLIWrite(t, filepath.Join(root, "src", "review", "B.java"), "package review; class B { A a; }\n")
+	head := packageDiffCommit(t, root, "add B")
+	output := filepath.Join(t.TempDir(), "diff.puml")
+	run := func(args ...string) (int, error, string) {
+		var stdout, stderr bytes.Buffer
+		code, err := Run(append([]string{"diff", base + ".." + head, "--quiet", "-o", output}, args...), &stdout, &stderr)
+		return code, err, stdout.String() + stderr.String()
+	}
+	classDiagram := func(args ...string) string {
+		t.Helper()
+		if code, err, log := run(args...); code != exitOK || err != nil {
+			t.Fatalf("diff %q: %d %v\n%s", args, code, err, log)
+		}
+		return packageCLIRead(t, output)
+	}
+
+	runGit(t, root, "config", "core.ignorecase", "false")
+	t.Chdir(root)
+	if got := classDiagram("Src"); strings.Contains(got, `"B"`) {
+		t.Fatalf("case-sensitive checkout matched another target spelling:\n%s", got)
+	}
+	t.Chdir(variant)
+	if code, err, _ := run("--diagram", "package"); code == exitOK || err == nil || !strings.Contains(err.Error(), "outside the Git repository") {
+		t.Fatalf("case-sensitive checkout accepted another invocation spelling: %d %v", code, err)
+	}
+
+	runGit(t, root, "config", "core.ignorecase", "true")
+	for _, dir := range []string{root, variant} {
+		t.Chdir(dir)
+		for _, args := range [][]string{{"Src"}, {}, {"SRC/REVIEW/b.java"}} {
+			if got := classDiagram(args...); !strings.Contains(got, `"B"`) {
+				t.Errorf("class diff %q from %s lost the change:\n%s", args, dir, got)
+			}
+		}
+		if got := classDiagram("Src", "--diagram", "package"); !strings.Contains(got, "review") {
+			t.Errorf("package diff from %s:\n%s", dir, got)
+		}
+		var stdout, stderr bytes.Buffer
+		code, err := Run([]string{"diff", base + ".." + head, "Src", "--report", "relationships", "--relations", "field"}, &stdout, &stderr)
+		if code != exitOK || err != nil || !strings.Contains(stdout.String(), "B") {
+			t.Errorf("relationship report from %s: %d %v\n%s%s", dir, code, err, stdout.String(), stderr.String())
+		}
+	}
+
+	// A case variant only in Git leaves the spelling ambiguous.
+	runGit(t, root, "config", "core.ignorecase", "false")
+	runGit(t, root, "update-index", "--add", "--cacheinfo", "100644,"+gitBlob(t, root, "package review; class C {}\n")+",SRC/review/C.java")
+	runGit(t, root, "commit", "-m", "case variant")
+	runGit(t, root, "config", "core.ignorecase", "true")
+	var stdout, stderr bytes.Buffer
+	if code, err := Run([]string{"diff", base + "..HEAD", "Src", "--quiet", "-o", output}, &stdout, &stderr); code == exitOK || err == nil || !strings.Contains(err.Error(), "differing only in case") {
+		t.Fatalf("ambiguous case variants were not rejected: %d %v", code, err)
+	}
+}
+
+func gitBlob(t *testing.T, dir, content string) string {
+	t.Helper()
+	command := exec.Command("git", "hash-object", "-w", "--stdin")
+	command.Dir = dir
+	command.Stdin = strings.NewReader(content)
+	output, err := command.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(output))
 }
