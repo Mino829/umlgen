@@ -28,6 +28,10 @@ type resolverIndex struct {
 	// unappliedImports reports a C# global using directive, which may bind
 	// any unresolved name.
 	unappliedImports bool
+	// files indexes file-scoped (TypeScript) sources by path for imports.
+	files map[string]*model.SourceUnit
+	// filePackages holds the package of each indexed file.
+	filePackages map[*model.SourceUnit]PackageID
 }
 
 type javaScope struct {
@@ -74,6 +78,12 @@ var resolvers = map[string]languageResolver{
 		},
 		prepareTypes: (*resolverIndex).csharpClassifyBases,
 	},
+	langspec.TypeScript.Name: {
+		resolveImport: (*resolverIndex).resolveTypeScriptImport,
+		resolveType: func(index *resolverIndex, source Source, owner model.Type, reference string, _ bool) resolutionResult {
+			return index.resolveTypeScriptType(source, owner, reference)
+		},
+	},
 }
 
 func packageID(source Source) PackageID {
@@ -107,6 +117,14 @@ func newResolverIndex(sources []Source) *resolverIndex {
 				prefix = prefix[:strings.LastIndexByte(prefix, '.')]
 				index.namespacePrefixes[prefix] = true
 			}
+		}
+		if spec != nil && spec.FileScopedNames {
+			if index.files == nil {
+				index.files = make(map[string]*model.SourceUnit)
+				index.filePackages = make(map[*model.SourceUnit]PackageID)
+			}
+			index.files[source.Unit.Path] = source.Unit
+			index.filePackages[source.Unit] = id
 		}
 		key := qualifiedName{Language: id.Language, Name: id.Name}
 		if !slices.Contains(index.packages[key], id) {

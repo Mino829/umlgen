@@ -60,16 +60,39 @@ func TestDetectionMessagesFollowRegistry(t *testing.T) {
 		t.Fatalf("two-language error = %v", err)
 	}
 	_, err = Select("auto", []string{t.TempDir()}, nil, nil)
-	if err == nil || err.Error() != "no Java, Go, or C# source files found; select a source directory or set --language" {
+	if err == nil || err.Error() != "no Java, Go, C#, or TypeScript source files found; select a source directory or set --language" {
 		t.Fatalf("no-source error = %v", err)
 	}
-	_, err = Select("auto", []string{"."}, nil, []string{"User.java", "user.go", "User.cs"})
-	if err == nil || err.Error() != "Java, Go, and C# sources were found; select one with --language java, --language go, or --language csharp" {
-		t.Fatalf("three-language error = %v", err)
+	_, err = Select("auto", []string{"."}, nil, []string{"User.java", "user.go", "User.cs", "user.ts"})
+	if err == nil || err.Error() != "Java, Go, C#, and TypeScript sources were found; select one with --language java, --language go, --language csharp, or --language typescript" {
+		t.Fatalf("four-language error = %v", err)
 	}
 	_, err = ForName("cobol")
-	if err == nil || err.Error() != `unsupported language "cobol"; supported languages: auto, java, go, csharp` {
+	if err == nil || err.Error() != `unsupported language "cobol"; supported languages: auto, java, go, csharp, typescript` {
 		t.Fatalf("unsupported error = %v", err)
+	}
+}
+
+func TestTypeScriptSourceSelection(t *testing.T) {
+	selected, err := ForName("TypeScript")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]bool{
+		"user.ts": true, "App.tsx": true, "UPPER.TS": true,
+		"types.d.ts": false, "user.test.ts": false, "user.spec.ts": false, "App.test.tsx": false, "App.spec.tsx": false,
+		"user.js": false, "user.mts": false,
+	} {
+		if got := selected.MatchesPath(path); got != want {
+			t.Errorf("MatchesPath(%q) = %v, want %v", path, got, want)
+		}
+	}
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "tsconfig.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if detected, err := Select("auto", []string{root}, nil, nil); err != nil || detected.Name() != "typescript" {
+		t.Fatalf("tsconfig.json marker selected %v (%v)", detected, err)
 	}
 }
 

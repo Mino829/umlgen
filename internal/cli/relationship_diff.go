@@ -132,6 +132,47 @@ func relationshipSnapshot(snapshot gitsnapshot.Snapshot, analysis *sourceAnalysi
 	var known, selected []model.Type
 	identities := make(map[string]string)
 	modulePackages := make(map[string]string)
+	take := func(unit *model.SourceUnit) error {
+		types := unit.Types
+		if analysis.parser.Spec().Namespaces {
+			// One file may declare types of several namespaces.
+			types = nil
+			for _, declaration := range unit.Types {
+				if includePackage(declaration.Package, include) && !excludePackage(declaration.Package, excludes) {
+					types = append(types, declaration)
+				} else {
+					known = append(known, declaration)
+				}
+			}
+		} else if !includePackage(unit.PackagePath, include) || excludePackage(unit.PackagePath, excludes) {
+			known = append(known, unit.Types...)
+			return nil
+		}
+		if analysis.parser.Spec().ModulePackages() {
+			if prior, exists := modulePackages[unit.PackagePath]; exists && prior != unit.PackageContext {
+				return fmt.Errorf("Git %s has ambiguous %s package %q in %q and %q", snapshot.Revision, analysis.parser.DisplayName(), unit.PackagePath, prior, unit.PackageContext)
+			}
+			modulePackages[unit.PackagePath] = unit.PackageContext
+		}
+		for _, declaration := range types {
+			// Go methods in another file of the package are receiver-only parts
+			// of one type, and C# partial types have several parts; Finalize
+			// merges them, so they are not second declarations.
+			if declaration.ReceiverOnly || declaration.Partial {
+				continue
+			}
+			name := declaration.QualifiedName()
+			if prior, exists := identities[name]; exists {
+				return fmt.Errorf("Git %s has ambiguous type %q in %q and %q", snapshot.Revision, name, prior, unit.Path)
+			}
+			identities[name] = unit.Path
+		}
+		selected = append(selected, types...)
+		return nil
+	}
+	// File-scoped names bind across the snapshot before types are copied.
+	link := analysis.parser.Spec().FileScopedNames
+	var units []*model.SourceUnit
 	for _, file := range snapshot.Files {
 		if !analysis.parser.MatchesPath(file.Path) {
 			continue
@@ -158,41 +199,19 @@ func relationshipSnapshot(snapshot gitsnapshot.Snapshot, analysis *sourceAnalysi
 		if details {
 			result.sources[file.Path] = file.Content
 		}
-		types := unit.Types
-		if analysis.parser.Spec().Namespaces {
-			// One file may declare types of several namespaces.
-			types = nil
-			for _, declaration := range unit.Types {
-				if includePackage(declaration.Package, include) && !excludePackage(declaration.Package, excludes) {
-					types = append(types, declaration)
-				} else {
-					known = append(known, declaration)
-				}
-			}
-		} else if !includePackage(unit.PackagePath, include) || excludePackage(unit.PackagePath, excludes) {
-			known = append(known, unit.Types...)
-			continue
+		if link {
+			units = append(units, unit)
+		} else if err := take(unit); err != nil {
+			return result, err
 		}
-		if analysis.parser.Spec().ModulePackages() {
-			if prior, exists := modulePackages[unit.PackagePath]; exists && prior != unit.PackageContext {
-				return result, fmt.Errorf("Git %s has ambiguous %s package %q in %q and %q", snapshot.Revision, analysis.parser.DisplayName(), unit.PackagePath, prior, unit.PackageContext)
+	}
+	if link {
+		analysis.parser.Link(units)
+		for _, unit := range units {
+			if err := take(unit); err != nil {
+				return result, err
 			}
-			modulePackages[unit.PackagePath] = unit.PackageContext
 		}
-		for _, declaration := range types {
-			// Go methods in another file of the package are receiver-only parts
-			// of one type, and C# partial types have several parts; Finalize
-			// merges them, so they are not second declarations.
-			if declaration.ReceiverOnly || declaration.Partial {
-				continue
-			}
-			name := declaration.QualifiedName()
-			if prior, exists := identities[name]; exists {
-				return result, fmt.Errorf("Git %s has ambiguous type %q in %q and %q", snapshot.Revision, name, prior, file.Path)
-			}
-			identities[name] = file.Path
-		}
-		selected = append(selected, types...)
 	}
 	selected = analysis.parser.Finalize(selected, true)
 	if len(known) > 0 {

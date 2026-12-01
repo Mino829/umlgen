@@ -1,0 +1,666 @@
+// Package typescript parses TypeScript and TSX declarations with the official
+// Tree-sitter grammars. Files are modules: BindContext places each file in
+// its directory package below the nearest project marker and resolves import
+// specifiers to project files, and Link binds the names each file imports
+// across the parsed files. Nothing is compiled, executed or downloaded.
+package typescript
+
+import (
+	"fmt"
+	"os"
+	"sort"
+	"strings"
+
+	sitter "github.com/tree-sitter/go-tree-sitter"
+	tree_sitter_typescript "github.com/tree-sitter/tree-sitter-typescript/bindings/go"
+
+	"github.com/Mino829/umlgen/internal/language/langspec"
+	"github.com/Mino829/umlgen/internal/model"
+)
+
+// SchemaVersion identifies the persisted TypeScript source-unit syntax model.
+const SchemaVersion = "typescript-tree-sitter-v1"
+
+// ParseFile parses a TypeScript or TSX file.
+func ParseFile(path string) (*model.SourceUnit, error) {
+	source, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSource(path, source)
+}
+
+// ParseSource converts declarations into the language-neutral model. The
+// result depends only on source and the .tsx extension of path; BindContext
+// adds packages, modules and import paths.
+func ParseSource(path string, source []byte) (*model.SourceUnit, error) {
+	unit := model.NewSourceUnit(langspec.TypeScript.Name, path, source)
+	tree, err := parseTree(path, source)
+	if err != nil {
+		return unit, err
+	}
+	defer tree.Close()
+	root := tree.RootNode()
+	if root.HasError() {
+		span, err := syntaxError(root, source)
+		unit.Diagnostics = append(unit.Diagnostics, model.SourceDiagnostic{Code: "syntax-error", Span: span})
+		return unit, err
+	}
+	p := &fileParser{source: source, path: path, unit: unit}
+	p.statements(root, nil, true)
+	for i := range p.types {
+		p.types[i].Imports = unit.Imports
+	}
+	SortTypes(p.types)
+	unit.Types = p.types
+	return unit, nil
+}
+
+func parseTree(path string, source []byte) (*sitter.Tree, error) {
+	parser := sitter.NewParser()
+	defer parser.Close()
+	grammar := tree_sitter_typescript.LanguageTypescript()
+	if strings.EqualFold(extension(path), ".tsx") {
+		grammar = tree_sitter_typescript.LanguageTSX()
+	}
+	if err := parser.SetLanguage(sitter.NewLanguage(grammar)); err != nil {
+		return nil, fmt.Errorf("initialize TypeScript parser: %w", err)
+	}
+	tree := parser.Parse(source, nil)
+	if tree == nil {
+		return nil, fmt.Errorf("Tree-sitter returned no syntax tree")
+	}
+	return tree, nil
+}
+
+// SortTypes orders declarations by qualified name.
+func SortTypes(types []model.Type) {
+	sort.SliceStable(types, func(i, j int) bool {
+		return types[i].QualifiedName() < types[j].QualifiedName()
+	})
+}
+
+// Finalize returns the class declarations in qualified-name order. Type
+// aliases are not drawn; Link has already resolved through plain ones.
+func Finalize(types []model.Type) []model.Type {
+	declarations := make([]model.Type, 0, len(types))
+	for _, t := range types {
+		if t.Kind != model.Alias {
+			declarations = append(declarations, t)
+		}
+	}
+	SortTypes(declarations)
+	return declarations
+}
+
+type fileParser struct {
+	source []byte
+	path   string
+	unit   *model.SourceUnit
+	types  []model.Type
+}
+
+func (p *fileParser) text(node *sitter.Node) string {
+	return node.Utf8Text(p.source)
+}
+
+func (p *fileParser) diagnose(code string, node *sitter.Node) {
+	p.unit.Diagnostics = append(p.unit.Diagnostics, model.SourceDiagnostic{Code: code, Span: nodeSpan(node)})
+}
+
+// statements reads a program or namespace body. Imports and module exports
+// exist only at the top level (topLevel); namespaces nest declarations.
+func (p *fileParser) statements(body *sitter.Node, enclosing []string, topLevel bool) {
+	for i := uint(0); i < body.NamedChildCount(); i++ {
+		child := body.NamedChild(i)
+		switch child.Kind() {
+		case "import_statement":
+			if topLevel {
+				p.importStatement(child)
+			}
+		case "export_statement":
+			p.exportStatement(child, enclosing, topLevel)
+		case "expression_statement":
+			if inner := child.NamedChild(0); inner != nil && isNamespace(inner) {
+				p.declaration(inner, enclosing, false, false)
+			}
+		default:
+			p.declaration(child, enclosing, false, false)
+		}
+	}
+}
+
+func isNamespace(node *sitter.Node) bool {
+	return node.Kind() == "internal_module" || node.Kind() == "module"
+}
+
+// declaration parses one declaration node; exported marks module or
+// namespace exports and isDefault an export default declaration.
+func (p *fileParser) declaration(node *sitter.Node, enclosing []string, exported, isDefault bool) {
+	switch node.Kind() {
+	case "class_declaration", "abstract_class_declaration", "interface_declaration",
+		"enum_declaration", "type_alias_declaration":
+		name := node.ChildByFieldName("name")
+		if name == nil {
+			p.diagnose("unsupported-anonymous-declaration", node)
+			return
+		}
+		p.typeDeclaration(node, enclosing, exported)
+		if isDefault && len(enclosing) == 0 {
+			p.unit.Imports = append(p.unit.Imports, model.Import{
+				Export: true, Symbol: p.text(name), Alias: "default", Span: nodeSpan(node),
+			})
+		}
+	case "internal_module", "module":
+		name := node.ChildByFieldName("name")
+		body := node.ChildByFieldName("body")
+		if name == nil || name.Kind() == "string" {
+			p.diagnose("unsupported-module-augmentation", node)
+			return
+		}
+		if body == nil {
+			return
+		}
+		nested := append(append([]string(nil), enclosing...), strings.Split(compact(p.text(name)), ".")...)
+		p.statements(body, nested, false)
+	case "ambient_declaration":
+		for i := uint(0); i < node.ChildCount(); i++ {
+			child := node.Child(i)
+			if child.Kind() == "global" {
+				p.diagnose("unsupported-global-augmentation", node)
+				return
+			}
+		}
+		for i := uint(0); i < node.NamedChildCount(); i++ {
+			p.declaration(node.NamedChild(i), enclosing, exported, false)
+		}
+	}
+}
+
+func (p *fileParser) importStatement(node *sitter.Node) {
+	specifier := stringValue(node.ChildByFieldName("source"), p.source)
+	span := nodeSpan(node)
+	var bindings []model.Import
+	for i := uint(0); i < node.NamedChildCount(); i++ {
+		child := node.NamedChild(i)
+		switch child.Kind() {
+		case "import_clause":
+			for j := uint(0); j < child.NamedChildCount(); j++ {
+				part := child.NamedChild(j)
+				switch part.Kind() {
+				case "identifier":
+					bindings = append(bindings, model.Import{Name: specifier, Symbol: "default", Alias: p.text(part), Span: span})
+				case "namespace_import":
+					if local := firstNamed(part, "identifier"); local != nil {
+						bindings = append(bindings, model.Import{Name: specifier, Wildcard: true, Alias: p.text(local), Span: span})
+					}
+				case "named_imports":
+					for k := uint(0); k < part.NamedChildCount(); k++ {
+						if item := part.NamedChild(k); item.Kind() == "import_specifier" {
+							symbol, alias := p.specifierNames(item)
+							bindings = append(bindings, model.Import{Name: specifier, Symbol: symbol, Alias: alias, Span: span})
+						}
+					}
+				}
+			}
+		case "import_require_clause":
+			// import x = require("m") binds the module object, like a namespace.
+			specifier = stringValue(child.ChildByFieldName("source"), p.source)
+			if local := firstNamed(child, "identifier"); local != nil {
+				bindings = append(bindings, model.Import{Name: specifier, Wildcard: true, Alias: p.text(local), Span: span})
+			}
+		}
+	}
+	if specifier == "" {
+		return
+	}
+	if len(bindings) == 0 {
+		bindings = append(bindings, model.Import{Name: specifier, Span: span})
+	}
+	p.unit.Imports = append(p.unit.Imports, bindings...)
+}
+
+func (p *fileParser) specifierNames(node *sitter.Node) (symbol, alias string) {
+	if name := node.ChildByFieldName("name"); name != nil {
+		symbol = stringOrIdentifier(name, p.source)
+	}
+	alias = symbol
+	if local := node.ChildByFieldName("alias"); local != nil {
+		alias = stringOrIdentifier(local, p.source)
+	}
+	return symbol, alias
+}
+
+func (p *fileParser) exportStatement(node *sitter.Node, enclosing []string, topLevel bool) {
+	isDefault := false
+	star := false
+	for i := uint(0); i < node.ChildCount(); i++ {
+		switch node.Child(i).Kind() {
+		case "default":
+			isDefault = true
+		case "*":
+			star = true
+		}
+	}
+	if declaration := node.ChildByFieldName("declaration"); declaration != nil {
+		p.declaration(declaration, enclosing, true, isDefault)
+		return
+	}
+	if !topLevel {
+		return
+	}
+	span := nodeSpan(node)
+	specifier := ""
+	if source := node.ChildByFieldName("source"); source != nil {
+		specifier = stringValue(source, p.source)
+	}
+	if isDefault {
+		// export default Name; names a local declaration or import, and
+		// export default class { ... } has no name to diagram or bind.
+		switch value := node.ChildByFieldName("value"); {
+		case value == nil:
+		case value.Kind() == "identifier":
+			p.unit.Imports = append(p.unit.Imports, model.Import{Export: true, Symbol: p.text(value), Alias: "default", Span: span})
+		case value.Kind() == "class":
+			p.diagnose("unsupported-anonymous-declaration", value)
+		}
+		return
+	}
+	if star && specifier != "" {
+		p.unit.Imports = append(p.unit.Imports, model.Import{Name: specifier, Wildcard: true, Export: true, Span: span})
+		return
+	}
+	for i := uint(0); i < node.NamedChildCount(); i++ {
+		child := node.NamedChild(i)
+		switch child.Kind() {
+		case "namespace_export":
+			if local := firstNamed(child, "identifier"); local != nil && specifier != "" {
+				p.unit.Imports = append(p.unit.Imports, model.Import{Name: specifier, Wildcard: true, Export: true, Alias: p.text(local), Span: span})
+			}
+		case "export_clause":
+			for j := uint(0); j < child.NamedChildCount(); j++ {
+				if item := child.NamedChild(j); item.Kind() == "export_specifier" {
+					symbol, alias := p.specifierNames(item)
+					p.unit.Imports = append(p.unit.Imports, model.Import{Name: specifier, Symbol: symbol, Alias: alias, Export: true, Span: span})
+				}
+			}
+		}
+	}
+}
+
+func (p *fileParser) typeDeclaration(node *sitter.Node, enclosing []string, exported bool) {
+	t := model.Type{
+		Name:       p.text(node.ChildByFieldName("name")),
+		Enclosing:  append([]string(nil), enclosing...),
+		Visibility: model.Package,
+		Source:     p.path,
+		Line:       line(node),
+	}
+	if exported {
+		t.Visibility = model.Public
+	}
+	if parameters := node.ChildByFieldName("type_parameters"); parameters != nil {
+		t.TypeParameters = compact(p.text(parameters))
+		t.TypeParameterNames = p.typeParameterNames(parameters)
+	}
+	switch node.Kind() {
+	case "class_declaration", "abstract_class_declaration":
+		t.Kind = model.Class
+		t.Abstract = node.Kind() == "abstract_class_declaration"
+		for i := uint(0); i < node.NamedChildCount(); i++ {
+			if heritage := node.NamedChild(i); heritage.Kind() == "class_heritage" {
+				p.classHeritage(&t, heritage)
+			}
+		}
+		if body := node.ChildByFieldName("body"); body != nil {
+			p.classBody(&t, body)
+		}
+	case "interface_declaration":
+		t.Kind = model.Interface
+		for i := uint(0); i < node.NamedChildCount(); i++ {
+			if clause := node.NamedChild(i); clause.Kind() == "extends_type_clause" {
+				for j := uint(0); j < clause.NamedChildCount(); j++ {
+					t.Extends = append(t.Extends, p.reference(clause.NamedChild(j)))
+				}
+			}
+		}
+		if body := node.ChildByFieldName("body"); body != nil {
+			p.interfaceBody(&t, body)
+		}
+	case "enum_declaration":
+		t.Kind = model.Enum
+		if body := node.ChildByFieldName("body"); body != nil {
+			for i := uint(0); i < body.NamedChildCount(); i++ {
+				member := body.NamedChild(i)
+				if member.Kind() == "enum_assignment" {
+					member = member.ChildByFieldName("name")
+				}
+				if member != nil {
+					t.EnumValues = append(t.EnumValues, stringOrIdentifier(member, p.source))
+				}
+			}
+		}
+	case "type_alias_declaration":
+		// Aliases are never drawn. A plain named target lets references
+		// resolve through the alias; object, union and other types do not.
+		t.Kind = model.Alias
+		if value := node.ChildByFieldName("value"); value != nil {
+			switch value.Kind() {
+			case "type_identifier", "nested_type_identifier", "generic_type":
+				t.Extends = append(t.Extends, p.reference(value))
+			}
+		}
+	}
+	p.types = append(p.types, t)
+}
+
+func (p *fileParser) reference(node *sitter.Node) model.TypeReference {
+	return model.TypeReference{Name: compact(p.text(node)), Source: p.path, Line: line(node)}
+}
+
+func (p *fileParser) classHeritage(t *model.Type, heritage *sitter.Node) {
+	for i := uint(0); i < heritage.NamedChildCount(); i++ {
+		clause := heritage.NamedChild(i)
+		switch clause.Kind() {
+		case "extends_clause":
+			// The superclass expression and its type arguments are siblings.
+			for j := uint(0); j < clause.ChildCount(); j++ {
+				child := clause.Child(j)
+				switch clause.FieldNameForChild(uint32(j)) {
+				case "value":
+					t.Extends = append(t.Extends, p.reference(child))
+				case "type_arguments":
+					if n := len(t.Extends); n > 0 {
+						t.Extends[n-1].Name += compact(p.text(child))
+					}
+				}
+			}
+		case "implements_clause":
+			for j := uint(0); j < clause.NamedChildCount(); j++ {
+				t.Implements = append(t.Implements, p.reference(clause.NamedChild(j)))
+			}
+		}
+	}
+}
+
+func (p *fileParser) classBody(t *model.Type, body *sitter.Node) {
+	// Overload signatures replace their implementation's own signature.
+	overloaded := map[string]bool{}
+	for i := uint(0); i < body.NamedChildCount(); i++ {
+		if member := body.NamedChild(i); member.Kind() == "method_signature" {
+			overloaded[p.memberName(member)] = true
+		}
+	}
+	for i := uint(0); i < body.NamedChildCount(); i++ {
+		member := body.NamedChild(i)
+		switch member.Kind() {
+		case "public_field_definition":
+			p.field(t, member, memberVisibility(member, p.source), hasToken(member, "static"))
+		case "method_definition", "method_signature", "abstract_method_signature":
+			name := p.memberName(member)
+			if member.Kind() == "method_definition" && name == "constructor" {
+				// Parameter properties exist only on the implementation.
+				p.parameterProperties(t, member)
+			}
+			if member.Kind() == "method_definition" && overloaded[name] {
+				continue
+			}
+			method := p.method(t, member, memberVisibility(member, p.source))
+			method.Static = hasToken(member, "static")
+			method.Abstract = member.Kind() == "abstract_method_signature"
+			t.Methods = append(t.Methods, method)
+		}
+	}
+}
+
+func (p *fileParser) interfaceBody(t *model.Type, body *sitter.Node) {
+	for i := uint(0); i < body.NamedChildCount(); i++ {
+		member := body.NamedChild(i)
+		switch member.Kind() {
+		case "property_signature":
+			p.field(t, member, model.Public, false)
+		case "method_signature":
+			method := p.method(t, member, model.Public)
+			method.Abstract = true
+			t.Methods = append(t.Methods, method)
+		}
+	}
+}
+
+func (p *fileParser) memberName(member *sitter.Node) string {
+	if name := member.ChildByFieldName("name"); name != nil {
+		return stringOrIdentifier(name, p.source)
+	}
+	return ""
+}
+
+// field records a property; an optional property (name?: T) holds T or
+// undefined, which gives its relation multiplicity 0..1.
+func (p *fileParser) field(t *model.Type, member *sitter.Node, visibility model.Visibility, static bool) {
+	name := p.memberName(member)
+	if name == "" {
+		return
+	}
+	t.Fields = append(t.Fields, model.Field{
+		Name:       name,
+		Type:       p.annotation(member.ChildByFieldName("type"), hasToken(member, "?")),
+		Visibility: visibility,
+		Static:     static,
+		Source:     p.path,
+		Line:       line(member),
+	})
+}
+
+func (p *fileParser) method(t *model.Type, member *sitter.Node, visibility model.Visibility) model.Method {
+	name := p.memberName(member)
+	m := model.Method{
+		Name:        name,
+		Constructor: name == "constructor" && t.Kind == model.Class,
+		Visibility:  visibility,
+		Parameters:  p.parameters(member.ChildByFieldName("parameters")),
+		ReturnType:  p.annotation(member.ChildByFieldName("return_type"), false),
+		Source:      p.path,
+		Line:        line(member),
+	}
+	if m.Constructor {
+		m.Name = t.Name
+		m.ReturnType = ""
+	}
+	m.TypeParameterNames = t.TypeParameterNames
+	if parameters := member.ChildByFieldName("type_parameters"); parameters != nil {
+		m.TypeParameterNames = append(append([]string(nil), t.TypeParameterNames...), p.typeParameterNames(parameters)...)
+	}
+	return m
+}
+
+func (p *fileParser) parameters(list *sitter.Node) []model.Parameter {
+	if list == nil {
+		return nil
+	}
+	var result []model.Parameter
+	for i := uint(0); i < list.NamedChildCount(); i++ {
+		parameter := list.NamedChild(i)
+		if parameter.Kind() != "required_parameter" && parameter.Kind() != "optional_parameter" {
+			continue
+		}
+		name := p.parameterName(parameter)
+		if name == "" || name == "this" {
+			continue
+		}
+		result = append(result, model.Parameter{
+			Name: name,
+			Type: p.annotation(parameter.ChildByFieldName("type"), parameter.Kind() == "optional_parameter"),
+			Line: line(parameter),
+		})
+	}
+	return result
+}
+
+func (p *fileParser) parameterName(parameter *sitter.Node) string {
+	pattern := parameter.ChildByFieldName("pattern")
+	if pattern == nil {
+		return ""
+	}
+	if pattern.Kind() == "rest_pattern" {
+		if local := firstNamed(pattern, "identifier"); local != nil {
+			return p.text(local)
+		}
+	}
+	return compact(p.text(pattern))
+}
+
+// parameterProperties records constructor parameters declared with an
+// accessibility modifier, readonly or override as fields.
+func (p *fileParser) parameterProperties(t *model.Type, constructor *sitter.Node) {
+	list := constructor.ChildByFieldName("parameters")
+	if list == nil {
+		return
+	}
+	for i := uint(0); i < list.NamedChildCount(); i++ {
+		parameter := list.NamedChild(i)
+		if parameter.Kind() != "required_parameter" && parameter.Kind() != "optional_parameter" {
+			continue
+		}
+		modifier := firstNamed(parameter, "accessibility_modifier")
+		if modifier == nil && !hasToken(parameter, "readonly") && firstNamed(parameter, "override_modifier") == nil {
+			continue
+		}
+		visibility := model.Public
+		if modifier != nil {
+			visibility = model.Visibility(strings.TrimSpace(p.text(modifier)))
+		}
+		name := p.parameterName(parameter)
+		if name == "" {
+			continue
+		}
+		t.Fields = append(t.Fields, model.Field{
+			Name:       name,
+			Type:       p.annotation(parameter.ChildByFieldName("type"), parameter.Kind() == "optional_parameter"),
+			Visibility: visibility,
+			Source:     p.path,
+			Line:       line(parameter),
+		})
+	}
+}
+
+// annotation returns the type of a ": T" annotation. An optional declaration
+// adds "| undefined" unless the type already admits undefined.
+func (p *fileParser) annotation(node *sitter.Node, optional bool) string {
+	if node == nil {
+		return ""
+	}
+	text := compact(p.text(node))
+	text = strings.TrimSpace(strings.TrimPrefix(text, ":"))
+	if optional && text != "" && !admitsUndefined(text) {
+		text += " | undefined"
+	}
+	return text
+}
+
+func admitsUndefined(text string) bool {
+	for _, member := range strings.Split(text, "|") {
+		if strings.TrimSpace(member) == "undefined" {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *fileParser) typeParameterNames(parameters *sitter.Node) []string {
+	var names []string
+	for i := uint(0); i < parameters.NamedChildCount(); i++ {
+		if parameter := parameters.NamedChild(i); parameter.Kind() == "type_parameter" {
+			if name := parameter.ChildByFieldName("name"); name != nil {
+				names = append(names, p.text(name))
+			}
+		}
+	}
+	return names
+}
+
+func memberVisibility(member *sitter.Node, source []byte) model.Visibility {
+	if name := member.ChildByFieldName("name"); name != nil && name.Kind() == "private_property_identifier" {
+		return model.Private
+	}
+	if modifier := firstNamed(member, "accessibility_modifier"); modifier != nil {
+		return model.Visibility(strings.TrimSpace(modifier.Utf8Text(source)))
+	}
+	return model.Public
+}
+
+func hasToken(node *sitter.Node, token string) bool {
+	for i := uint(0); i < node.ChildCount(); i++ {
+		if child := node.Child(i); !child.IsNamed() && child.Kind() == token {
+			return true
+		}
+	}
+	return false
+}
+
+func firstNamed(node *sitter.Node, kind string) *sitter.Node {
+	for i := uint(0); i < node.NamedChildCount(); i++ {
+		if child := node.NamedChild(i); child.Kind() == kind {
+			return child
+		}
+	}
+	return nil
+}
+
+// stringValue returns a string literal's contents without its quotes.
+func stringValue(node *sitter.Node, source []byte) string {
+	if node == nil {
+		return ""
+	}
+	var value strings.Builder
+	for i := uint(0); i < node.NamedChildCount(); i++ {
+		value.WriteString(node.NamedChild(i).Utf8Text(source))
+	}
+	return value.String()
+}
+
+func stringOrIdentifier(node *sitter.Node, source []byte) string {
+	if node.Kind() == "string" {
+		return stringValue(node, source)
+	}
+	return node.Utf8Text(source)
+}
+
+// compact joins whitespace runs so multi-line types read as one line.
+func compact(text string) string {
+	return strings.Join(strings.Fields(text), " ")
+}
+
+func line(node *sitter.Node) int {
+	return int(node.StartPosition().Row) + 1
+}
+
+func nodeSpan(node *sitter.Node) model.SourceSpan {
+	start, end := node.StartPosition(), node.EndPosition()
+	return model.SourceSpan{
+		Start: model.SourcePosition{Offset: int(node.StartByte()), Line: int(start.Row) + 1, Column: int(start.Column) + 1},
+		End:   model.SourcePosition{Offset: int(node.EndByte()), Line: int(end.Row) + 1, Column: int(end.Column) + 1},
+	}
+}
+
+func syntaxError(root *sitter.Node, source []byte) (model.SourceSpan, error) {
+	var find func(*sitter.Node) *sitter.Node
+	find = func(node *sitter.Node) *sitter.Node {
+		if node.IsError() || node.IsMissing() {
+			return node
+		}
+		for i := uint(0); i < node.ChildCount(); i++ {
+			if bad := find(node.Child(i)); bad != nil {
+				return bad
+			}
+		}
+		return nil
+	}
+	if bad := find(root); bad != nil {
+		snippet := strings.TrimSpace(bad.Utf8Text(source))
+		if len(snippet) > 80 {
+			snippet = snippet[:80] + "..."
+		}
+		return nodeSpan(bad), fmt.Errorf("TypeScript syntax error at line %d near %q", bad.StartPosition().Row+1, snippet)
+	}
+	return nodeSpan(root), fmt.Errorf("TypeScript syntax error")
+}

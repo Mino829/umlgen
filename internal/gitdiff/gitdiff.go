@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/Mino829/umlgen/internal/fsidentity"
+	"github.com/Mino829/umlgen/internal/language"
 	"github.com/Mino829/umlgen/internal/language/langspec"
 	"github.com/Mino829/umlgen/internal/model"
 )
@@ -96,7 +97,7 @@ func Analyze(workingDir, rangeSpec string) (Result, error) {
 		}
 	}
 	if len(result.Current) == 0 && len(result.Deleted) == 0 {
-		return Result{}, fmt.Errorf("no changed Java or Go files found in Git diff: %s", rangeSpec)
+		return Result{}, fmt.Errorf("no changed %s files found in Git diff: %s", language.Enumerate(language.DisplayNames(), "or"), rangeSpec)
 	}
 	ignoreCase, err := runGit(root, "config", "--type=bool", "--default=false", "core.ignorecase")
 	if err != nil {

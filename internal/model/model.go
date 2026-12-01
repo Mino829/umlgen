@@ -49,6 +49,19 @@ type Import struct {
 	// Scope is the full name of the C# namespace declaration containing the
 	// using directive; empty at compilation-unit level and for other languages.
 	Scope string `json:",omitempty"`
+	// TypeScript records one Import per binding: Name is the module specifier,
+	// Alias the local (or, with Export, the exported) name, Symbol the
+	// exported name it binds ("default" included) and Wildcard a namespace
+	// (import * as ns, export *). Export marks an export declaration; with an
+	// empty Name it exports the local declaration Symbol as Alias.
+	Symbol string `json:",omitempty"`
+	Export bool   `json:",omitempty"`
+	// Path is the analysed file a TypeScript specifier names, bound with the
+	// filesystem or Git snapshot; it is empty for packages outside the project.
+	// After Link, a type's Imports are resolved bindings whose Alias is a
+	// local reference and Name the declaration's qualified name; an external
+	// binding has an empty Path, the specifier as Name and Symbol as above.
+	Path string `json:"-"`
 }
 
 type Type struct {
@@ -89,12 +102,19 @@ type Type struct {
 	// Stereotypes are rendered after the final and sealed stereotypes, such
 	// as C#'s static classes and record structs.
 	Stereotypes []string `json:",omitempty"`
+	// Module identifies the declaring file for languages whose names are
+	// file scoped (TypeScript): Package is its directory, and QualifiedName
+	// starts with Module so equal names in sibling files stay distinct. A
+	// TypeScript alias records a plain `type X = Y` target in Extends.
+	Module string `json:"-"`
 }
 
 func (t Type) QualifiedName() string {
 	parts := append([]string{}, t.Enclosing...)
 	parts = append(parts, t.Name)
-	if t.Package != "" {
+	if t.Module != "" {
+		parts = append([]string{t.Module}, parts...)
+	} else if t.Package != "" {
 		parts = append([]string{t.Package}, parts...)
 	}
 	return strings.Join(parts, ".")

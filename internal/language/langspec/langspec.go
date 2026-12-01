@@ -35,7 +35,8 @@ type Spec struct {
 	// package's import path. BindContext then stores that import path in
 	// SourceUnit.PackagePath and the module root in SourceUnit.PackageContext,
 	// which identify the package instead of its declared name within the
-	// configured source root; such packages are never unnamed.
+	// configured source root; such packages are never unnamed. A language may
+	// also root packages at its other ProjectMarkers, as TypeScript does.
 	ModuleFile string
 	// PackageSeparator separates the segments of a package name.
 	PackageSeparator string
@@ -55,11 +56,19 @@ type Spec struct {
 	// optional, such as "?" in C#'s T?; the relation multiplicity is "0..1"
 	// unless the type without it holds many values.
 	NullableSuffix string
+	// FileScopedNames reports that a declaration is visible only in its own
+	// file unless imported: Type.Module identifies the file, and the parser's
+	// Link replaces each type's Imports with resolved bindings.
+	FileScopedNames bool
 	// BuiltinTypes are type names that never resolve to a declaration.
 	BuiltinTypes map[string]bool
 	// CollectionTypes and OptionalTypes are simple type names whose relations
 	// have multiplicity "*" and "0..1".
 	CollectionTypes, OptionalTypes map[string]bool
+	// NullTypes are union members (A | B, split at top-level "|") that make
+	// the reference optional: a union containing one has multiplicity "0..1",
+	// unless exactly one other member remains and that member is "*".
+	NullTypes map[string]bool
 }
 
 // Java and Go have always shared one builtin and multiplicity table, so each
@@ -75,6 +84,25 @@ var (
 	)
 	javaGoCollectionTypes = set("List", "Set", "Collection", "Iterable", "Map", "Queue", "Deque", "Stream")
 	javaGoOptionalTypes   = set("Optional")
+)
+
+// TypeScript's builtin table also lists type-operator keywords and global
+// library types, so their names never become class references.
+var (
+	typeScriptCollectionTypes = set(
+		"Array", "ReadonlyArray", "Set", "ReadonlySet", "Map", "ReadonlyMap", "WeakMap", "WeakSet",
+		"Record", "Iterable", "AsyncIterable", "IterableIterator", "ArrayLike",
+	)
+	typeScriptBuiltinTypes = union(typeScriptCollectionTypes, set(
+		"string", "number", "boolean", "bigint", "symbol", "object", "any", "unknown", "never", "void",
+		"undefined", "null", "this", "true", "false",
+		"typeof", "keyof", "readonly", "infer", "is", "asserts", "unique", "new", "in", "out", "const",
+		"String", "Number", "Boolean", "BigInt", "Symbol", "Object", "Function", "Date", "RegExp", "Error",
+		"Promise", "PromiseLike", "Awaited", "Partial", "Required", "Readonly", "Pick", "Omit", "Exclude",
+		"Extract", "NonNullable", "ReturnType", "Parameters", "ConstructorParameters", "InstanceType",
+		"Iterator", "AsyncIterator", "Generator", "AsyncGenerator", "Uppercase", "Lowercase",
+		"Capitalize", "Uncapitalize", "ThisType", "NoInfer",
+	))
 )
 
 var (
@@ -134,10 +162,25 @@ var (
 		),
 		OptionalTypes: set("Nullable"),
 	}
+	// TypeScript packages are directories below the nearest package.json or
+	// tsconfig.json; a file module is Type.Module within its directory.
+	TypeScript = &Spec{
+		Name:             "typescript",
+		DisplayName:      "TypeScript",
+		Extensions:       []string{".ts", ".tsx"},
+		ExcludedSuffixes: []string{".d.ts", ".test.ts", ".spec.ts", ".test.tsx", ".spec.tsx"},
+		ProjectMarkers:   []string{"tsconfig.json", "package.json"},
+		ModuleFile:       "package.json",
+		PackageSeparator: "/",
+		FileScopedNames:  true,
+		BuiltinTypes:     typeScriptBuiltinTypes,
+		CollectionTypes:  typeScriptCollectionTypes,
+		NullTypes:        set("undefined", "null"),
+	}
 )
 
 // registry orders languages in help, error text and detection.
-var registry = []*Spec{Java, Go, CSharp}
+var registry = []*Spec{Java, Go, CSharp, TypeScript}
 
 // All returns the registered languages in registration order. Callers must
 // not modify the result.
@@ -229,6 +272,12 @@ func (s *Spec) IsOptionalType(name string) bool {
 	return s.has(name, func(l *Spec) map[string]bool { return l.OptionalTypes })
 }
 
+// IsNullType reports whether union member name makes a reference optional;
+// nil s matches every registered table.
+func (s *Spec) IsNullType(name string) bool {
+	return s.has(name, func(l *Spec) map[string]bool { return l.NullTypes })
+}
+
 func (s *Spec) has(name string, table func(*Spec) map[string]bool) bool {
 	if s != nil {
 		return table(s)[name]
@@ -245,6 +294,16 @@ func set(names ...string) map[string]bool {
 	result := make(map[string]bool, len(names))
 	for _, name := range names {
 		result[name] = true
+	}
+	return result
+}
+
+func union(sets ...map[string]bool) map[string]bool {
+	result := make(map[string]bool)
+	for _, names := range sets {
+		for name := range names {
+			result[name] = true
+		}
 	}
 	return result
 }

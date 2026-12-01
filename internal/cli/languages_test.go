@@ -32,6 +32,7 @@ func (fakeParser) ParseSource(string, []byte) (*model.SourceUnit, error) {
 }
 func (fakeParser) RecoverDeclaredPackage(string, []byte) string { return "" }
 func (fakeParser) BindContext(*model.SourceUnit)                {}
+func (fakeParser) Link([]*model.SourceUnit)                     {}
 func (fakeParser) Finalize(types []model.Type, _ bool) []model.Type {
 	return types
 }
@@ -65,8 +66,8 @@ func TestSemanticDiagramsRejectLanguageWithoutBackend(t *testing.T) {
 func TestLanguageHelpFollowsRegistry(t *testing.T) {
 	t.Cleanup(language.Register(fakeParser{}))
 	for command, want := range map[string]string{
-		"class":    "source language: auto, java, go, csharp, or fake",
-		"package":  "auto, java, go, csharp, or fake",
+		"class":    "source language: auto, java, go, csharp, typescript, or fake",
+		"package":  "auto, java, go, csharp, typescript, or fake",
 		"sequence": "auto, java, or go\n",
 		"activity": "auto, java, or go\n",
 		"state":    "auto, java, or go\n",

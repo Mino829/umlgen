@@ -57,7 +57,9 @@ package "github<U+002E>com<U+002F>Mino829<U+002F>umlgen<U+002F>internal<U+002F>s
 }
 package "github<U+002E>com<U+002F>Mino829<U+002F>umlgen<U+002F>internal<U+002F>state" as PKG_27 {
 }
-package "github<U+002E>com<U+002F>Mino829<U+002F>umlgen<U+002F>internal<U+002F>watch" as PKG_28 {
+package "github<U+002E>com<U+002F>Mino829<U+002F>umlgen<U+002F>internal<U+002F>typescript" as PKG_28 {
+}
+package "github<U+002E>com<U+002F>Mino829<U+002F>umlgen<U+002F>internal<U+002F>watch" as PKG_29 {
 }
 PKG_0 --> PKG_2 : types=0; imports=1
 PKG_1 --> PKG_17 : types=0; imports=1
@@ -86,7 +88,7 @@ PKG_2 --> PKG_24 : types=0; imports=3
 PKG_2 --> PKG_25 : types=0; imports=1
 PKG_2 --> PKG_26 : types=0; imports=1
 PKG_2 --> PKG_27 : types=0; imports=2
-PKG_2 --> PKG_28 : types=0; imports=4
+PKG_2 --> PKG_29 : types=0; imports=4
 PKG_3 --> PKG_9 : types=0; imports=1
 PKG_3 --> PKG_16 : types=0; imports=2
 PKG_3 --> PKG_19 : types=0; imports=2
@@ -109,6 +111,7 @@ PKG_7 --> PKG_27 : types=0; imports=1
 PKG_8 --> PKG_17 : types=0; imports=1
 PKG_8 --> PKG_21 : types=0; imports=1
 PKG_10 --> PKG_9 : types=0; imports=1
+PKG_10 --> PKG_15 : types=0; imports=1
 PKG_10 --> PKG_16 : types=0; imports=1
 PKG_10 --> PKG_17 : types=0; imports=1
 PKG_11 --> PKG_9 : types=0; imports=1
@@ -116,6 +119,7 @@ PKG_11 --> PKG_12 : types=0; imports=1
 PKG_11 --> PKG_16 : types=0; imports=1
 PKG_11 --> PKG_17 : types=0; imports=1
 PKG_11 --> PKG_23 : types=0; imports=1
+PKG_11 --> PKG_28 : types=0; imports=1
 PKG_12 --> PKG_17 : types=0; imports=1
 PKG_12 --> PKG_21 : types=0; imports=1
 PKG_13 --> PKG_17 : types=0; imports=1
@@ -128,12 +132,14 @@ PKG_15 --> PKG_13 : types=0; imports=1
 PKG_15 --> PKG_16 : types=0; imports=1
 PKG_15 --> PKG_17 : types=0; imports=1
 PKG_15 --> PKG_23 : types=0; imports=1
+PKG_15 --> PKG_28 : types=0; imports=1
 PKG_18 --> PKG_17 : types=0; imports=1
 PKG_18 --> PKG_19 : types=0; imports=3
 PKG_18 --> PKG_21 : types=0; imports=2
-PKG_19 --> PKG_16 : types=0; imports=3
-PKG_19 --> PKG_17 : types=0; imports=6
+PKG_19 --> PKG_16 : types=0; imports=4
+PKG_19 --> PKG_17 : types=0; imports=7
 PKG_19 --> PKG_21 : types=0; imports=6
+PKG_19 --> PKG_28 : types=0; imports=1
 PKG_20 --> PKG_1 : types=0; imports=1
 PKG_20 --> PKG_3 : types=0; imports=1
 PKG_20 --> PKG_6 : types=0; imports=1
@@ -158,11 +164,13 @@ PKG_26 --> PKG_27 : types=0; imports=1
 PKG_27 --> PKG_1 : types=0; imports=2
 PKG_27 --> PKG_17 : types=0; imports=1
 PKG_27 --> PKG_24 : types=0; imports=1
+PKG_28 --> PKG_16 : types=0; imports=3
+PKG_28 --> PKG_17 : types=0; imports=3
 
 legend bottom
 Dependencies: imports; types = declaration relations, imports = source declarations
-Selected analysis scope: 29 packages, 99 dependencies
-Visible: 29 packages, 99 dependencies; hidden: 0 packages, 0 dependencies
+Selected analysis scope: 30 packages, 105 dependencies
+Visible: 30 packages, 105 dependencies; hidden: 0 packages, 0 dependencies
 Type relation selection: all
 External import paths: hidden; existence/types/build compatibility unverified
 Cycles in selected analysis scope: declared=0; candidate=0

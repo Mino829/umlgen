@@ -2,9 +2,9 @@ English | [日本語](README.md)
 
 # umlgen
 
-**Generate editable PlantUML diagrams from Java, Go, and C# source code, and deployment diagrams from Compose/Kubernetes manifests.**
+**Generate editable PlantUML diagrams from Java, Go, C#, and TypeScript source code, and deployment diagrams from Compose/Kubernetes manifests.**
 
-umlgen is a command-line tool that analyzes Java, Go, and C# projects locally and writes PlantUML class, package, sequence, activity, state, component, and deployment diagrams, optionally rendered to SVG or PNG. Analysis never executes, builds, or downloads your code. Generated PlantUML leaves your machine only if you explicitly select the `server` renderer, and deployment diagrams never read environment, Secret, or ConfigMap values. It can also diff diagrams between Git commits and publish them from a reusable GitHub Actions workflow.
+umlgen is a command-line tool that analyzes Java, Go, C#, and TypeScript projects locally and writes PlantUML class, package, sequence, activity, state, component, and deployment diagrams, optionally rendered to SVG or PNG (C# and TypeScript: class, package, and component diagrams). Analysis never executes, builds, or downloads your code. Generated PlantUML leaves your machine only if you explicitly select the `server` renderer, and deployment diagrams never read environment, Secret, or ConfigMap values. It can also diff diagrams between Git commits and publish them from a reusable GitHub Actions workflow.
 
 The latest stable release is [v0.7.2](https://github.com/Mino829/umlgen/releases/tag/v0.7.2). This English README is a concise overview; the [Japanese README](README.md) is the complete reference.
 
@@ -17,6 +17,9 @@ umlgen class . --language go
 
 # Class diagram of a C# project (no .NET SDK needed)
 umlgen class ./src --language csharp
+
+# Class diagram of a TypeScript project (.ts / .tsx)
+umlgen class . --language typescript
 ```
 
 ## Demo
@@ -29,15 +32,15 @@ The demo (recorded with v0.6.0 on a Go sample) shows class diagram generation, n
 
 ## Supported languages and diagrams
 
-| Diagram | Command | Java | Go | C# | Extra input |
-| --- | --- | --- | --- | --- | --- |
-| Class | `class` | Tree-sitter syntax analysis, no JDK | Standard `go/ast` | Tree-sitter, no .NET SDK | — |
-| Package dependencies | `package` | Tree-sitter, no JDK | Standard `go/ast` | Tree-sitter (namespaces) | — |
-| Static sequence | `sequence` | javac semantic analysis, **JDK 17+** | `go/types` over selected local sources | — | `--entry` |
-| Single-function activity | `activity` | javac, **JDK 17+** | `go/types` | — | `--function` |
-| Explicit state machine | `state` | javac, **JDK 17+** | `go/types` | — | `version: 1` machine YAML |
-| Explicit components | `component` | Tree-sitter, no JDK | Standard `go/ast` | Tree-sitter | `version: 1` boundary YAML |
-| Declared deployment | `deployment` | — | — | — | Compose or Kubernetes manifest (no source scan) |
+| Diagram | Command | Java | Go | C# | TypeScript | Extra input |
+| --- | --- | --- | --- | --- | --- | --- |
+| Class | `class` | Tree-sitter syntax analysis, no JDK | Standard `go/ast` | Tree-sitter, no .NET SDK | Tree-sitter TypeScript/TSX, no Node.js | — |
+| Package dependencies | `package` | Tree-sitter, no JDK | Standard `go/ast` | Tree-sitter (namespaces) | Tree-sitter; directories are packages | — |
+| Static sequence | `sequence` | javac semantic analysis, **JDK 17+** | `go/types` over selected local sources | — | — | `--entry` |
+| Single-function activity | `activity` | javac, **JDK 17+** | `go/types` | — | — | `--function` |
+| Explicit state machine | `state` | javac, **JDK 17+** | `go/types` | — | — | `version: 1` machine YAML |
+| Explicit components | `component` | Tree-sitter, no JDK | Standard `go/ast` | Tree-sitter | Tree-sitter | `version: 1` boundary YAML |
+| Declared deployment | `deployment` | — | — | — | — | Compose or Kubernetes manifest (no source scan) |
 
 Requirements beyond the umlgen binary:
 
@@ -57,6 +60,14 @@ C# support (`--language csharp`, files `*.cs`) reads source syntax only: no `.cs
 - `global using` directives and the project's `ImplicitUsings` are not applied, since they depend on build configuration. Names they would bind stay unresolved (`--explain` lists them; `global using` is also an `unsupported-global-using` diagnostic). Declarations in every `#if` branch are kept with an `unevaluated-preprocessor-conditional` diagnostic.
 - Generated `*.g.cs`, `*.g.i.cs`, `*.Designer.cs`, `*.AssemblyInfo.cs`, and `*.AssemblyAttributes.cs` files are skipped. Exclude build output such as `bin` and `obj` with `--exclude bin --exclude obj` when it lies inside the target.
 - `sequence`, `activity`, and `state` do not support C# yet and exit with 2.
+
+### TypeScript notes
+
+- `.ts` and `.tsx` files are analyzed; `.d.ts`, `.test.ts`, `.spec.ts`, `.test.tsx`, and `.spec.tsx` are skipped (like Go's `_test.go`). `tsconfig.json` or `package.json` selects TypeScript in `--language auto`.
+- A package is a directory below the nearest `package.json` or `tsconfig.json`, named after `package.json`'s `name` (else the directory), for example `shop/src/domain`. Type names are qualified by file (`shop/src/domain/order.Order`), so same-named types in sibling files (each component's `Props`) stay distinct.
+- Imports resolve relative paths (`.ts`/`.tsx`/`index` inference, `.js` spellings) and `tsconfig.json` `baseUrl`/`paths`, following `extends` only by path within the repository. Bare package names (`react`, `@scope/pkg`) are external; `node_modules` and `package.json` `exports` are never read. Default, named, and namespace imports, re-exports (`export { X } from`, `export * from`), and plain aliases (`type X = Y`) are followed to the declaration; aliases themselves are not drawn.
+- Only explicit `implements` creates implementation edges; structural compatibility is not inferred. `T[]`, `Array<T>`, `Map`, `Record`, … are `*`; `T | undefined`, `T | null`, and optional members (`x?: T`, shown as `T | undefined`) are `0..1`.
+- `sequence`, `activity`, and `state` reject TypeScript with an argument error (exit 2).
 
 ## Installation
 
@@ -134,7 +145,7 @@ mv umlgen ~/.local/bin/
 ## Quick start
 
 ```bash
-# Language is detected from go.mod, pom.xml, Gradle files, *.csproj/*.sln, or the sources
+# Language is detected from go.mod, pom.xml, Gradle files, *.csproj/*.sln, tsconfig.json, package.json, or the sources
 umlgen class ./src/main/java -o diagram.puml
 
 # Also render SVG (writes diagram.puml and diagram.svg; needs PlantUML)
@@ -191,6 +202,9 @@ Java types in the default package are resolved only from the default package. A 
 ```bash
 # Count Go type relations and imports separately, show external import paths
 umlgen package . --language go --dependency-source both --external show --explain
+
+# TypeScript directory packages, with npm packages shown as external
+umlgen package ./web --language typescript --dependency-source both --external show
 
 # Two package hops around one package
 umlgen package ./src --focus com.example.service --depth 2 --direction out
@@ -261,7 +275,7 @@ components:
 
 ### Watch mode
 
-`watch` regenerates class (default) or package diagrams when sources, `go.mod`, or the configuration change, and publishes only fully successful generations.
+`watch` regenerates class (default) or package diagrams when sources, `go.mod`, TypeScript's `package.json`/`tsconfig.json`, or the configuration change, and publishes only fully successful generations.
 
 ```bash
 umlgen watch ./src --language go -o diagrams/classes.puml
@@ -308,7 +322,7 @@ umlgen diff main...HEAD --diagram package --dependency-source both --explain
 umlgen diff main...HEAD --report relationships --language go --explain
 ```
 
-Class diffs color added types green, modified yellow, and deleted red (deleted files are read from Git history); the default output is `change-diagram.puml`. Package diffs compare complete Git trees, exclude uncommitted changes, and default to `package-change-diagram.puml`. On case-insensitive checkouts (Git `core.ignorecase`, as on Windows and default macOS), targets and the working directory may differ in case from Git's paths; a target matching several case variants is an error. Details: [PR diff guide](docs/pr-diff.md) (Japanese).
+Class diffs color added types green, modified yellow, and deleted red (deleted files are read from Git history); the default output is `change-diagram.puml`. A TypeScript type moved to another file appears as deleted and added, because its identity includes the file. Package diffs compare complete Git trees, exclude uncommitted changes, and default to `package-change-diagram.puml`. On case-insensitive checkouts (Git `core.ignorecase`, as on Windows and default macOS), targets and the working directory may differ in case from Git's paths; a target matching several case variants is an error. Details: [PR diff guide](docs/pr-diff.md) (Japanese).
 
 ### Reusable GitHub Actions workflow
 
@@ -324,14 +338,14 @@ jobs:
       source: src/main/java
 ```
 
-Inputs include `source`, `language` (`java`, `go`, or `csharp`, default `java`), `depth`, `direction`, `umlgen-version`, and `relationship-report`. Pin a release tag or commit SHA instead of `@main` in production. A fenced `umlgen` block in the PR description can narrow the diff with `--include`, `--relations`, `--depth`, and `--direction`. See the [GitHub Actions guide](docs/github-actions.md) (Japanese) for inputs, outputs, and fork security notes.
+Inputs include `source`, `language` (`java`, `go`, `csharp`, or `typescript`, default `java`), `depth`, `direction`, `umlgen-version`, and `relationship-report`. Pin a release tag or commit SHA instead of `@main` in production. A fenced `umlgen` block in the PR description can narrow the diff with `--include`, `--relations`, `--depth`, and `--direction`. See the [GitHub Actions guide](docs/github-actions.md) (Japanese) for inputs, outputs, and fork security notes.
 
 ## Configuration
 
 `umlgen init` writes a commented `.umlgen.yaml` with every setting. A minimal file:
 
 ```yaml
-language: auto          # auto, java, or go
+language: auto          # auto, java, go, or typescript
 source:
   - src/main/java
 exclude:

@@ -2,9 +2,9 @@
 
 # umlgen
 
-**Java／Go／C#のソースコードから各種UML図、Compose／Kubernetesの宣言から配置図を生成するCLIツール**
+**Java／Go／C#／TypeScriptのソースコードから各種UML図、Compose／Kubernetesの宣言から配置図を生成するCLIツール**
 
-umlgenは、Java・Go・C#のソースコードや対応する配置manifestを解析して、編集可能なPlantUMLを生成します。解析はローカルで行います。明示的にserverレンダラーを選んだ場合のみ、生成済みPlantUMLを外部送信します。配置図は環境変数・Secret／ConfigMapの値を取り込みません。
+umlgenは、Java・Go・C#・TypeScriptのソースコードや対応する配置manifestを解析して、編集可能なPlantUMLを生成します。C#・TypeScriptはクラス図・パッケージ依存図・コンポーネント図（Git差分・watchを含む）に対応し、シーケンス図・アクティビティ図・状態遷移図はJava／Goのみです。解析はローカルで行います。明示的にserverレンダラーを選んだ場合のみ、生成済みPlantUMLを外部送信します。配置図は環境変数・Secret／ConfigMapの値を取り込みません。
 
 最新安定版は[v0.7.2](https://github.com/Mino829/umlgen/releases/tag/v0.7.2)です。Java／Goのクラス関係を2つのGitコミット間で比較でき、クラス差分の省略リビジョンと大文字・混在拡張子の扱いも修正しました。[変更点](docs/next-steps.md#v072公開安定版)を参照してください。
 
@@ -17,6 +17,9 @@ umlgen class . --language go
 
 # C#プロジェクトのクラス図を生成（.NET SDK不要）
 umlgen class ./src --language csharp
+
+# TypeScriptプロジェクト（.ts／.tsx）のクラス図を生成
+umlgen class . --language typescript
 ```
 
 ## 🎬 紹介動画
@@ -93,6 +96,7 @@ umlgen class ./src --include com.example.service
 - **Java**: class／packageはTree-sitter、sequence／activity／stateはJDKコンパイラーによる意味解析
 - **Go**: class／packageは標準AST、sequence／activity／stateは選択済みローカルソースの`go/types`による意味解析
 - **C#**: class／package／componentはTree-sitterによる構文解析（.NET SDK・プロジェクト設定は不要、読まない）。sequence／activity／stateは未対応
+- **TypeScript**: class／package／componentはTree-sitterのTypeScript／TSX文法。import・barrel・`tsconfig.json`の`paths`をたどってファイル単位で型を解決。sequence／activity／stateは未対応
 
 ### 🎨 柔軟な出力
 - PlantUML（編集可能）
@@ -129,6 +133,8 @@ umlgen class ./src --include com.example.service
 - class、interface、annotation、enum、recordの抽出
 - Goのstruct、interface、field、methodの抽出
 - Goのembeddingと暗黙的なinterface実装の関係生成
+- TypeScriptのclass、interface、enum、constructorの引数プロパティ、generic、明示した`extends`／`implements`の抽出
+- TypeScriptの相対import・`tsconfig.json`の`baseUrl`／`paths`・再export（barrel）・default exportをたどる型解決
 - importと入れ子型を考慮した型解決
 - フィールド、メソッド、コンストラクタの抽出
 - 継承、実装、フィールド型、引数型、戻り値型による関係の生成
@@ -250,11 +256,15 @@ umlgen class ./src/main/java
 # go.modからGoプロジェクトを自動判定
 umlgen class .
 
-# 言語を明示
-umlgen class . --language go
-
 # .csproj／.sln／.slnxからC#プロジェクトを自動判定
 umlgen class ./src
+
+# tsconfig.json／package.jsonからTypeScriptプロジェクトを自動判定
+umlgen class ./web
+
+# 言語を明示
+umlgen class . --language go
+umlgen class ./web --language typescript
 
 # 出力先を指定
 umlgen class ./src/main/java -o docs/domain.puml
@@ -381,6 +391,9 @@ umlgen package . --language go --dependency-source both --external show --explai
 
 # C#のnamespace単位で型関係とusingを数える
 umlgen package ./src --language csharp --dependency-source both
+
+# TypeScriptのディレクトリ単位で依存を集約し、npm packageも表示
+umlgen package ./web --language typescript --dependency-source both --external show
 
 # package近傍を2hopまで表示。配置方向とは別の指定
 umlgen package ./src --focus com.example.service --depth 2 --direction out \
@@ -571,7 +584,7 @@ components:
     provides: [Storage]
 ```
 
-- 各selectorは必須`language: go|java|csharp`と、1つ以上の制約を持ちます。行内はAND、同じcomponent内の複数行はOR。`package_prefix`はGoの`/`・Java／C#の`.`の区切り単位で一致し、`api`は`api2`を含みません。glob・正規表現ではありません。C#の`package_prefix`はnamespaceの接頭辞です。
+- 各selectorは必須`language: go|java|csharp|typescript`と、1つ以上の制約を持ちます。行内はAND、同じcomponent内の複数行はOR。`package_prefix`はGo・TypeScriptの`/`・Java／C#の`.`の区切り単位で一致し、`api`は`api2`を含みません。glob・正規表現ではありません。C#の`package_prefix`はnamespaceの接頭辞です。TypeScriptのpackage名は`shop/src/domain`のようなディレクトリpackageです（[TypeScript](#typescript)）。
 - `go_module`は取得した`go.mod`のmoduleパスとの完全一致で、Go専用です。Java module・Maven／Gradle・`go.work`・依存ライブラリ一覧は解析しません。
 - `source_root`は境界YAMLからの相対パスまたは絶対パスで、**解析文脈の物理rootとの完全一致**です。Goはmodule root（moduleなしはpackage directory）、Java／C#は選択targetのroot（単一ファイルなら親directory）。任意のサブdirectory配下を選ぶ条件ではありません。symlink・同一filesystem上の大小文字aliasを同じ物理rootとして扱い、空白・角括弧等は文字どおりのパスです。存在しない通常の将来rootは未使用診断になります。
 - 複数componentに所属するpackageは終了コード2で旧図を保持します。境界YAMLの欠落・読み込み失敗は終了コード1、内容の不正は2です。先勝ち・最長prefix優先はありません。同じcomponentの複数selectorに一致することは許容します。未割当packageは文脈別の独立ノード、未使用境界は空ノードと診断で残します。外部packageをcomponentへ所属させません。
@@ -653,7 +666,7 @@ diagrams:
 
 ## 保存に追従するwatch
 
-`watch`はJava／Go／C#の**class／package図**を継続再生成します。既定はclass。既存の解析キャッシュ・設定・図別flagを再利用し、ソースや任意のhook／buildを実行しません。
+`watch`はJava／Go／C#／TypeScriptの**class／package図**を継続再生成します。既定はclass。既存の解析キャッシュ・設定・図別flagを再利用し、ソースや任意のhook／buildを実行しません。TypeScriptでは祖先の`package.json`・`tsconfig.json`の変更にも追従します（`extends`先の別名の設定ファイルは監視しません）。
 
 ```bash
 # classは省略可能。設定変更・追加・削除・renameにも追従
@@ -681,9 +694,9 @@ umlgen watch class ./src --interval 1s --debounce 300ms --verbose
 
 ## 解析キャッシュ
 
-class／package／componentのJava／Go／C#構文解析結果はOSのユーザーキャッシュ領域へ保存され、変更のない2回目以降の実行で再利用されます。キャッシュキーはファイル内容、umlgenバージョン、言語別解析スキーマだけで決まります。解析対象・exclude・出力先・表示設定は構文解析の結果に影響しないためキーに含めず、それらを変えた場合や`watch`でも同じエントリーを再利用します。componentの境界・module情報は実行ごとに現在の入力へ適用します。sequence／activity／stateはこのキャッシュを使用せず、取得した現在の入力から毎回意味解析します。
+class／package／componentのJava／Go／C#／TypeScript構文解析結果はOSのユーザーキャッシュ領域へ保存され、変更のない2回目以降の実行で再利用されます。キャッシュキーはファイル内容、umlgenバージョン、言語別解析スキーマだけで決まります。解析対象・exclude・出力先・表示設定は構文解析の結果に影響しないためキーに含めず、それらを変えた場合や`watch`でも同じエントリーを再利用します。componentの境界・module情報は実行ごとに現在の入力へ適用します。sequence／activity／stateはこのキャッシュを使用せず、取得した現在の入力から毎回意味解析します。
 
-Goではpackage節などの構文情報だけを再利用し、packageパスは各実行で現在の`go.mod`とソースの配置から決定します。同じソースを別moduleへ置いた場合や、`go.mod`のmodule名・配置ディレクトリを変更した場合も、以前のpackageパスを引き継ぎません。祖先に`go.mod`がなければpackage節の名前を使います。解析スキーマが変わった場合、旧エントリーは自動的にmissになります。
+Goではpackage節などの構文情報だけを再利用し、packageパスは各実行で現在の`go.mod`とソースの配置から決定します。同じソースを別moduleへ置いた場合や、`go.mod`のmodule名・配置ディレクトリを変更した場合も、以前のpackageパスを引き継ぎません。祖先に`go.mod`がなければpackage節の名前を使います。TypeScriptも同様に、packageとimport先のファイルは各実行で現在の`package.json`・`tsconfig.json`とファイル配置から決定します。解析スキーマが変わった場合、旧エントリーは自動的にmissになります。
 
 詳細ログではヒット数を確認できます。
 
@@ -734,7 +747,7 @@ umlgen class ./src \
 
 ### 関係線の根拠を確認する
 
-`--explain`は、生成した関係線の種類・意味、解決先、根拠となった型・メンバー、ソースファイルと1始まりの宣言行番号に加え、宣言のソース抜粋と解析状況を標準出力へ表示します。Java／Go／C#に対応し、通常の`.puml`や画像の内容は変更しません。
+`--explain`は、生成した関係線の種類・意味、解決先、根拠となった型・メンバー、ソースファイルと1始まりの宣言行番号に加え、宣言のソース抜粋と解析状況を標準出力へ表示します。Java／Go／C#／TypeScriptに対応し、通常の`.puml`や画像の内容は変更しません。
 
 ```bash
 # 図を生成しながら、関係線の理由も読む
@@ -782,7 +795,7 @@ go run ./cmd/umlgen class ./src --focus UserService --depth 0 --explain --quiet
 
 ## Git差分からクラス図を生成
 
-変更されたJava／Go／C#型と、その周辺の型だけを生成します。
+変更されたJava／Go／C#／TypeScript型と、その周辺の型だけを生成します。
 
 ```bash
 # 直前の状態との差分
@@ -803,7 +816,7 @@ umlgen diff main...HEAD --report relationships --language go --explain
 
 `--report relationships`は、2つのGitコミット間のクラス関係の追加・削除・根拠の変更・不確定を標準出力へテキストで出力します。作業ツリーは使わず、`--diagram`や画像・出力先・focus・探索系のflagとは併用できません。
 
-差分図では追加を緑、変更を黄色、削除を赤で表示します。削除されたJava／Go／C#ファイルもGit履歴から読み込んで図に含めます。デフォルト出力先は`change-diagram.puml`です。
+差分図では追加を緑、変更を黄色、削除を赤で表示します。削除されたJava／Go／C#／TypeScriptファイルもGit履歴から読み込んで図に含めます。TypeScriptの型はファイル単位で識別するため、別ファイルへ移動した型は削除と追加として表示します。デフォルト出力先は`change-diagram.puml`です。
 
 大文字小文字を区別しないcheckout（Gitの`core.ignorecase`が有効。Windowsや既定のmacOS）では、対象パスや作業ディレクトリの表記がGitのパスと大文字小文字だけ異なっても、Gitの表記に合わせて照合します（class差分・package差分・関係レポート共通）。完全一致がなく、大文字小文字だけ異なるGitパスが複数ある対象はエラーです。
 
@@ -918,7 +931,7 @@ diagrams:
     mapping_config: ""
 ```
 
-`language`は`auto`、`java`、`go`、`csharp`から選択できます。`auto`は対象ファイルと`go.mod`、`pom.xml`、Gradle設定、`*.csproj`／`*.sln`／`*.slnx`から判定します。複数の言語が混在して判定できない場合は、`--language`または設定ファイルで明示してください。
+`language`は`auto`、`java`、`go`、`csharp`、`typescript`から選択できます。`auto`は対象ファイルと`go.mod`、`pom.xml`、Gradle設定、`*.csproj`／`*.sln`／`*.slnx`、`tsconfig.json`、`package.json`から判定します。複数の言語が混在して判定できない場合は、`--language`または設定ファイルで明示してください。
 
 優先順位は、コマンドライン、設定ファイル、デフォルト値の順です。設定ファイルはカレントディレクトリの`.umlgen.yaml`で、`--config`を指定した場合はそのファイルだけを読みます（`.umlgen.yaml`とは併用しません）。`--config`で指定したファイルが存在しない場合はエラーです。コマンドラインで明示した値は空文字でも設定より優先します（例: `--language ""`は`auto`）。`--format`、`--language`、`--renderer`は前後の空白と大文字・小文字を区別しません。全コマンドとwatchで同じ規則と同じエラー文を使います。
 
@@ -1075,6 +1088,33 @@ C#の宣言構文は公式Tree-sitter C#文法の構文木から取得します�
 
 互換性は、partial型、複数namespaceファイル、using alias／static、record struct、global usingを含むC# fixture（`testdata/csharp/compatibility`）のclass図・package図goldenで継続的に確認します。
 
+### TypeScript
+
+TypeScriptの宣言構文はTree-sitterのTypeScript／TSX文法（`.ts`／`.tsx`）から取得します。TypeScriptのコンパイラー・Node.js・`node_modules`は使わず、プロジェクトのbuildやscriptも実行しません。
+
+- `.d.ts`（宣言ファイル）と`.test.ts`／`.spec.ts`／`.test.tsx`／`.spec.tsx`はGoの`_test.go`と同じくデフォルトの解析対象から除外する。明示したファイルも解析しない
+- packageは**ディレクトリ**。最も近い祖先の`package.json`または`tsconfig.json`があるディレクトリをrootとし、`package.json`の`name`（なければrootのディレクトリ名）に相対ディレクトリを続けた名前にする（例: `shop/src/domain`）。どちらもなければファイルのディレクトリをrootとする。`--include`／`--exclude`、package図の`--focus`、componentの`package_prefix`はこのpackage名を使う
+- TypeScriptではファイルがmoduleなので、型の完全修飾名はファイルを含む（`shop/src/domain/order.Order`）。同じディレクトリの別ファイルにある同名の型（各コンポーネントの`Props`など）も区別する
+- class、abstract class、interface、enum（`const enum`を含む）、namespace内の宣言（`Outer.Inner.Type`と表示）、`declare class`を図にする
+- フィールド（constructorの`private`／`public`／`protected`／`readonly`付き引数プロパティを含む）、メソッド、getter／setter、constructor、static、abstract、可視性（`#private`は`-`）、generic型パラメーターを反映する。overloadは宣言したシグネチャを表示し、実装シグネチャは省略する
+- `extends`は継承、`implements`は実装、interfaceの`extends`は継承として表示する。**構造的に互換なだけのclassから実装関係は推定しない**（明示した`implements`のみ）
+- `T[]`・`Array<T>`・`ReadonlyArray<T>`・`Set`・`Map`・`Record`などは多重度`*`、`T | undefined`・`T | null`と省略可能なプロパティ・引数（`name?: T`は`T | undefined`と表示）は`0..1`
+- importは相対パス（`./x`、`../y`、`.ts`／`.tsx`／`index.ts`の補完、`./x.js`のような`.js`表記）と、`tsconfig.json`の`baseUrl`／`paths`（`extends`はリポジトリ内のパス指定だけをたどる）で解決する。それ以外のpackage名（`react`、`@scope/pkg`）は外部とし、`package.json`の`exports`や`node_modules`は読まない
+- default／named／namespace import、`import x = require()`、`export { X } from`・`export * from`・`export * as ns from`による再export（barrel）、`export default`、`export { A as B }`をたどって参照先の宣言を特定する。複数の`export *`が同名を公開する曖昧な場合は解決しない
+- `type X = Y`（`Y`が型名だけの単純なalias）は`Y`へ解決する。aliasそのものとobject型・union型などのaliasは図に出さない
+- 型注釈のないプロパティは型なしで表示し、初期値から型を推論しない
+
+現在、次の要素はTypeScriptの解析対象外です。
+
+- シーケンス図・アクティビティ図・状態遷移図（`--language typescript`は引数エラー）
+- 型推論、条件型・mapped型などの型演算の評価、関数・変数・class式・mixinの関係
+- `declare module 'x'`／`declare global`による拡張（診断として記録）、名前のない`export default class`
+- import先が解析対象外・存在しないファイル、CSSなどのasset import（package図では未解決importとして説明に残す）
+- ファイルをまたぐnamespaceの合成とmodule宣言のmerge
+- `package.json`の`exports`・workspace、`node_modules`内の型
+
+互換性は、tsconfigの`paths`／`extends`、barrel、default export、namespace import、alias、TSXを含むTypeScript fixtureとgolden testで継続的に確認します。
+
 ## 🔧 トラブルシューティング
 
 ### `umlgen`コマンドが見つからない
@@ -1110,7 +1150,7 @@ export PLANTUML_JAR=/path/to/plantuml.jar
 ### 図が空になる
 
 - `--include`や`--exclude`ですべてのファイルが除外されていないか確認
-- 対象ディレクトリにJava/Goファイルがあるか確認
+- 対象ディレクトリにJava／Go／TypeScriptファイルがあるか確認
 - `--verbose`オプションで詳細ログを確認
 
 ```bash

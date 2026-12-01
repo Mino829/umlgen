@@ -176,6 +176,7 @@ func runPackageMode(args []string, inherited commonOptions, stdout, stderr io.Wr
 		}
 		return exitParse, fmt.Errorf("watch preserves the previous diagram because %d source file(s) failed to parse", warnings)
 	}
+	linkSources(sources, backend)
 	if backend.Spec().StructuralImplementations {
 		packageImplementations(sources, backend, o.explain)
 	}
@@ -369,6 +370,18 @@ func packageSourceContext(path string, roots []string) string {
 		}
 	}
 	return filepath.Dir(path)
+}
+
+// linkSources binds file-scoped names across one snapshot's parsed units.
+func linkSources(sources []packagegraph.Source, backend language.Parser) {
+	if !backend.Spec().FileScopedNames {
+		return
+	}
+	units := make([]*model.SourceUnit, len(sources))
+	for i, source := range sources {
+		units[i] = source.Unit
+	}
+	backend.Link(units)
 }
 
 // Preserve each file's imports/members while attaching derived implementation

@@ -152,6 +152,7 @@ func runComponent(args []string, inherited commonOptions, stdout, stderr io.Writ
 		sources = append(sources, packagegraph.Source{Context: context, Unit: result.Unit})
 	}
 	analysis.reportCache()
+	linkSources(sources, backend)
 	if backend.Spec().StructuralImplementations {
 		packageImplementations(sources, backend, o.explain)
 	}

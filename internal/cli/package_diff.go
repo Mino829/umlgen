@@ -204,6 +204,7 @@ func analyzePackageSnapshot(snapshot gitsnapshot.Snapshot, targets []string, o p
 		}
 	}
 	result.report.Scope.Files = result.files
+	linkSources(sources, analysis.parser)
 	if analysis.parser.Spec().StructuralImplementations {
 		packageImplementations(sources, analysis.parser, o.explain)
 	}

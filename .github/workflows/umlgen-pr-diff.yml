@@ -9,7 +9,7 @@ on:
         default: .
         type: string
       language:
-        description: Source language (java, go, or csharp)
+        description: Source language (java, go, csharp, or typescript)
         required: false
         default: java
         type: string
@@ -174,11 +174,19 @@ jobs:
           set -euo pipefail
           # A language name is not a file extension. Add one row per workflow
           # language, matching umlgen's --language value, and allow it in
-          # umlgen-review-filters.yml. Excluded suffixes are space-separated.
+          # umlgen-review-filters.yml. Extensions and excluded suffixes are
+          # space-separated lists.
           case "$LANGUAGE" in
-            java) display_name=Java extension=.java excluded_suffixes= ;;
-            go) display_name=Go extension=.go excluded_suffixes=_test.go ;;
-            csharp) display_name=C# extension=.cs excluded_suffixes=".g.cs .g.i.cs .designer.cs .assemblyinfo.cs .assemblyattributes.cs" ;;
+            java) display_name=Java extensions=.java excluded_suffixes= ;;
+            go) display_name=Go extensions=.go excluded_suffixes=_test.go ;;
+            csharp)
+              display_name=C# extensions=.cs
+              excluded_suffixes='.g.cs .g.i.cs .designer.cs .assemblyinfo.cs .assemblyattributes.cs'
+              ;;
+            typescript)
+              display_name=TypeScript extensions='.ts .tsx'
+              excluded_suffixes='.d.ts .test.ts .spec.ts .test.tsx .spec.tsx'
+              ;;
             *)
               echo "::error::Unsupported workflow language: $LANGUAGE"
               exit 1
@@ -186,7 +194,7 @@ jobs:
           esac
           {
             echo "display-name=$display_name"
-            echo "extension=$extension"
+            echo "extensions=$extensions"
             echo "excluded-suffixes=$excluded_suffixes"
           } >> "$GITHUB_OUTPUT"
 
@@ -198,22 +206,32 @@ jobs:
           HEAD_SHA: ${{ steps.revisions.outputs.head-sha }}
           SOURCE: ${{ inputs.source }}
           LANGUAGE: ${{ inputs.language }}
-          EXTENSION: ${{ steps.language.outputs.extension }}
+          EXTENSIONS: ${{ steps.language.outputs.extensions }}
           EXCLUDED_SUFFIXES: ${{ steps.language.outputs.excluded-suffixes }}
         run: |
           set -euo pipefail
           shopt -s nocasematch
           candidates="$RUNNER_TEMP/umlgen-source-paths"
+          read -r -a extensions <<< "$EXTENSIONS"
           read -r -a excluded_suffixes <<< "$EXCLUDED_SUFFIXES"
+          is_source() {
+            local suffix
+            for suffix in ${excluded_suffixes[@]+"${excluded_suffixes[@]}"}; do
+              if [[ "$1" == *"$suffix" ]]; then
+                return 1
+              fi
+            done
+            for suffix in "${extensions[@]}"; do
+              if [[ "$1" == *"$suffix" ]]; then
+                return 0
+              fi
+            done
+            return 1
+          }
           has_source() {
-            local path suffix
+            local path
             while IFS= read -r -d '' path; do
-              for suffix in ${excluded_suffixes[@]+"${excluded_suffixes[@]}"}; do
-                if [[ "$path" == *"$suffix" ]]; then
-                  continue 2
-                fi
-              done
-              if [[ "$path" == *"$EXTENSION" ]]; then
+              if is_source "$path"; then
                 return 0
               fi
             done < "$candidates"

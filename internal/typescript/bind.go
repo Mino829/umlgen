@@ -1,0 +1,436 @@
+package typescript
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/Mino829/umlgen/internal/language/langspec"
+	"github.com/Mino829/umlgen/internal/model"
+)
+
+// Files is the project content visible to binding: the working tree or an
+// immutable Git snapshot. Only project markers, tsconfig files and the
+// existence of module files are consulted; node_modules is never read.
+type Files interface {
+	// IsFile reports whether path names a regular file.
+	IsFile(path string) bool
+	// ReadFile returns the content of a project marker or tsconfig file.
+	ReadFile(path string) ([]byte, bool)
+	// Boundary returns the repository root containing directory, or "" when
+	// unknown; tsconfig lookup and extends never leave it.
+	Boundary(directory string) string
+}
+
+// WorkingTree reads the current filesystem.
+type WorkingTree struct{}
+
+func (WorkingTree) IsFile(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular()
+}
+
+func (WorkingTree) ReadFile(path string) ([]byte, bool) {
+	content, err := os.ReadFile(path)
+	return content, err == nil
+}
+
+func (WorkingTree) Boundary(directory string) string {
+	for current := directory; ; current = filepath.Dir(current) {
+		if _, err := os.Lstat(filepath.Join(current, ".git")); err == nil {
+			return current
+		}
+		if parent := filepath.Dir(current); parent == current {
+			return ""
+		}
+	}
+}
+
+// BindContext places unit in its directory package below the nearest
+// directory holding package.json or tsconfig.json (the package context), named
+// by package.json's "name" or that directory, and resolves each import
+// specifier to the project file it names: relative paths with .ts, .tsx and
+// index inference, then tsconfig paths and baseUrl. Package imports outside
+// the project keep an empty Path.
+func BindContext(unit *model.SourceUnit, files Files) {
+	directory := filepath.Dir(unit.Path)
+	root, name := ProjectRoot(directory, files)
+	pkg := name
+	if relative, err := filepath.Rel(root, directory); err == nil && relative != "." {
+		pkg += "/" + filepath.ToSlash(relative)
+	}
+	unit.PackagePath, unit.PackageContext = pkg, root
+	module := pkg + "/" + moduleName(unit.Path)
+	for i := range unit.Types {
+		unit.Types[i].Package = pkg
+		unit.Types[i].Module = module
+	}
+	b := binder{files: files, from: unit.Path, root: root}
+	for i := range unit.Imports {
+		if unit.Imports[i].Name != "" {
+			unit.Imports[i].Path = b.resolve(unit.Imports[i].Name)
+		}
+	}
+}
+
+// ProjectRoot returns the nearest ancestor of directory holding a TypeScript
+// project marker and its package name, or directory itself when none exists.
+func ProjectRoot(directory string, files Files) (string, string) {
+	for current := directory; ; current = filepath.Dir(current) {
+		for _, marker := range langspec.TypeScript.ProjectMarkers {
+			if files.IsFile(filepath.Join(current, marker)) {
+				name := ""
+				if content, ok := files.ReadFile(filepath.Join(current, "package.json")); ok {
+					name = packageName(content)
+				}
+				if name == "" {
+					name = filepath.Base(current)
+				}
+				return current, name
+			}
+		}
+		if parent := filepath.Dir(current); parent == current {
+			break
+		}
+	}
+	return directory, filepath.Base(directory)
+}
+
+func packageName(content []byte) string {
+	var manifest struct {
+		Name string `json:"name"`
+	}
+	if json.Unmarshal(stripJSONC(content), &manifest) != nil {
+		return ""
+	}
+	name := strings.TrimSpace(manifest.Name)
+	if strings.ContainsAny(name, " \t\r\n\"") {
+		return ""
+	}
+	return name
+}
+
+func moduleName(path string) string {
+	base := filepath.Base(path)
+	return base[:len(base)-len(extension(base))]
+}
+
+// extension returns a lower-case TypeScript or JavaScript extension of path,
+// or "" for any other name.
+func extension(path string) string {
+	lower := strings.ToLower(path)
+	for _, ext := range []string{".tsx", ".ts", ".jsx", ".mjs", ".cjs", ".js"} {
+		if strings.HasSuffix(lower, ext) {
+			return ext
+		}
+	}
+	return ""
+}
+
+type binder struct {
+	files      Files
+	from, root string
+	loaded     bool
+	config     *config
+}
+
+func isRelative(specifier string) bool {
+	return specifier == "." || specifier == ".." || strings.HasPrefix(specifier, "./") || strings.HasPrefix(specifier, "../")
+}
+
+func (b *binder) resolve(specifier string) string {
+	if isRelative(specifier) {
+		return modulePath(b.files, filepath.Join(filepath.Dir(b.from), filepath.FromSlash(specifier)))
+	}
+	if !b.loaded {
+		b.loaded = true
+		b.config = governingConfig(b.files, filepath.Dir(b.from), b.root)
+	}
+	if b.config == nil {
+		return ""
+	}
+	if substitutions, ok := b.config.match(specifier); ok {
+		first := ""
+		for _, substitution := range substitutions {
+			candidate := modulePath(b.files, substitution)
+			if b.files.IsFile(candidate) {
+				return candidate
+			}
+			if first == "" {
+				first = candidate
+			}
+		}
+		// A matching paths pattern names a project file even if it is missing.
+		return first
+	}
+	if b.config.baseURL != "" {
+		if candidate := modulePath(b.files, filepath.Join(b.config.baseURL, filepath.FromSlash(specifier))); b.files.IsFile(candidate) {
+			return candidate
+		}
+	}
+	return ""
+}
+
+// modulePath returns the first existing file a module path names, trying it
+// as written, with a .js family extension replaced, then with .ts, .tsx and
+// index files. Without one it returns the extensionless path.
+func modulePath(files Files, base string) string {
+	stem := base
+	switch ext := extension(base); ext {
+	case ".ts", ".tsx":
+		if files.IsFile(base) {
+			return base
+		}
+		stem = base[:len(base)-len(ext)]
+	case ".js", ".jsx", ".mjs", ".cjs":
+		stem = base[:len(base)-len(ext)]
+	}
+	for _, candidate := range Candidates(stem) {
+		if files.IsFile(candidate) {
+			return candidate
+		}
+	}
+	return stem
+}
+
+// Candidates lists the analysable files an extensionless module path may
+// name, in TypeScript's lookup order.
+func Candidates(stem string) []string {
+	return []string{stem + ".ts", stem + ".tsx", filepath.Join(stem, "index.ts"), filepath.Join(stem, "index.tsx")}
+}
+
+type config struct {
+	baseURL   string
+	pathsBase string
+	paths     []mapping
+}
+
+type mapping struct {
+	prefix, suffix string
+	wildcard       bool
+	targets        []string
+}
+
+// governingConfig loads the nearest tsconfig.json at or above directory,
+// staying within the repository (else the project root).
+func governingConfig(files Files, directory, root string) *config {
+	boundary := files.Boundary(root)
+	if boundary == "" || !within(boundary, root) {
+		boundary = root
+	}
+	for current := directory; within(boundary, current); current = filepath.Dir(current) {
+		path := filepath.Join(current, "tsconfig.json")
+		if files.IsFile(path) {
+			return loadConfig(files, path, boundary, map[string]bool{})
+		}
+		if parent := filepath.Dir(current); parent == current {
+			break
+		}
+	}
+	return nil
+}
+
+type rawConfig struct {
+	Extends         json.RawMessage `json:"extends"`
+	CompilerOptions struct {
+		BaseURL *string             `json:"baseUrl"`
+		Paths   map[string][]string `json:"paths"`
+	} `json:"compilerOptions"`
+}
+
+func loadConfig(files Files, path, boundary string, seen map[string]bool) *config {
+	if seen[path] {
+		return nil
+	}
+	seen[path] = true
+	content, ok := files.ReadFile(path)
+	if !ok {
+		return nil
+	}
+	var raw rawConfig
+	if json.Unmarshal(stripJSONC(content), &raw) != nil {
+		return nil
+	}
+	result := &config{}
+	for _, parent := range ExtendedConfigs(path, raw.Extends, files) {
+		if !within(boundary, parent) {
+			continue
+		}
+		if base := loadConfig(files, parent, boundary, seen); base != nil {
+			if base.baseURL != "" {
+				result.baseURL = base.baseURL
+			}
+			if base.paths != nil {
+				result.paths, result.pathsBase = base.paths, base.pathsBase
+			}
+		}
+	}
+	directory := filepath.Dir(path)
+	if raw.CompilerOptions.BaseURL != nil {
+		result.baseURL = filepath.Join(directory, filepath.FromSlash(*raw.CompilerOptions.BaseURL))
+	}
+	if raw.CompilerOptions.Paths != nil {
+		result.paths, result.pathsBase = mappings(raw.CompilerOptions.Paths), directory
+	}
+	return result
+}
+
+// ExtendedConfigs returns the files a tsconfig's extends names by path, in
+// order. Package names (resolved from node_modules) are ignored.
+func ExtendedConfigs(path string, extends json.RawMessage, files Files) []string {
+	var names []string
+	if len(extends) != 0 {
+		var single string
+		if json.Unmarshal(extends, &single) == nil {
+			names = []string{single}
+		} else {
+			_ = json.Unmarshal(extends, &names)
+		}
+	}
+	var result []string
+	for _, name := range names {
+		if !isRelative(name) && !filepath.IsAbs(name) {
+			continue
+		}
+		target := filepath.Join(filepath.Dir(path), filepath.FromSlash(name))
+		if !strings.EqualFold(filepath.Ext(target), ".json") && !files.IsFile(target) {
+			target += ".json"
+		}
+		result = append(result, target)
+	}
+	return result
+}
+
+// ConfigExtends parses a tsconfig file's content and returns ExtendedConfigs.
+func ConfigExtends(path string, content []byte, files Files) []string {
+	var raw rawConfig
+	if json.Unmarshal(stripJSONC(content), &raw) != nil {
+		return nil
+	}
+	return ExtendedConfigs(path, raw.Extends, files)
+}
+
+func mappings(paths map[string][]string) []mapping {
+	result := make([]mapping, 0, len(paths))
+	for pattern, targets := range paths {
+		prefix, suffix, wildcard := strings.Cut(pattern, "*")
+		result = append(result, mapping{prefix: prefix, suffix: suffix, wildcard: wildcard, targets: targets})
+	}
+	// TypeScript prefers an exact pattern, then the longest prefix.
+	sort.Slice(result, func(i, j int) bool {
+		a, b := result[i], result[j]
+		if a.wildcard != b.wildcard {
+			return !a.wildcard
+		}
+		if len(a.prefix) != len(b.prefix) {
+			return len(a.prefix) > len(b.prefix)
+		}
+		return a.prefix+"*"+a.suffix < b.prefix+"*"+b.suffix
+	})
+	return result
+}
+
+func (c *config) match(specifier string) ([]string, bool) {
+	base := c.baseURL
+	if base == "" {
+		base = c.pathsBase
+	}
+	for _, m := range c.paths {
+		var captured string
+		switch {
+		case !m.wildcard && specifier == m.prefix:
+		case m.wildcard && len(specifier) >= len(m.prefix)+len(m.suffix) &&
+			strings.HasPrefix(specifier, m.prefix) && strings.HasSuffix(specifier, m.suffix):
+			captured = specifier[len(m.prefix) : len(specifier)-len(m.suffix)]
+		default:
+			continue
+		}
+		substitutions := make([]string, 0, len(m.targets))
+		for _, target := range m.targets {
+			target = strings.Replace(target, "*", captured, 1)
+			substitutions = append(substitutions, filepath.Join(base, filepath.FromSlash(target)))
+		}
+		return substitutions, len(substitutions) != 0
+	}
+	return nil, false
+}
+
+func within(root, path string) bool {
+	relative, err := filepath.Rel(root, path)
+	return err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator))
+}
+
+// stripJSONC removes comments and trailing commas that tsconfig and
+// package.json readers accept, leaving strings intact.
+func stripJSONC(content []byte) []byte {
+	content = bytes.TrimPrefix(content, []byte("\xef\xbb\xbf"))
+	out := make([]byte, 0, len(content))
+	for i := 0; i < len(content); i++ {
+		c := content[i]
+		switch {
+		case c == '"':
+			start := i
+			for i++; i < len(content) && content[i] != '"'; i++ {
+				if content[i] == '\\' {
+					i++
+				}
+			}
+			end := min(i+1, len(content))
+			out = append(out, content[start:end]...)
+		case c == '/' && i+1 < len(content) && content[i+1] == '/':
+			for i < len(content) && content[i] != '\n' {
+				i++
+			}
+			if i < len(content) {
+				out = append(out, '\n')
+			}
+		case c == '/' && i+1 < len(content) && content[i+1] == '*':
+			i += 2
+			for i+1 < len(content) && !(content[i] == '*' && content[i+1] == '/') {
+				i++
+			}
+			i++
+			out = append(out, ' ')
+		default:
+			out = append(out, c)
+		}
+	}
+	return trailingCommas(out)
+}
+
+// trailingCommas removes commas left before a closing bracket once comments
+// are gone.
+func trailingCommas(content []byte) []byte {
+	out := content[:0]
+	inString := false
+	for i := 0; i < len(content); i++ {
+		c := content[i]
+		if inString {
+			out = append(out, c)
+			if c == '\\' && i+1 < len(content) {
+				i++
+				out = append(out, content[i])
+			} else if c == '"' {
+				inString = false
+			}
+			continue
+		}
+		if c == '"' {
+			inString = true
+		}
+		if c == ',' {
+			next := i + 1
+			for next < len(content) && strings.ContainsRune(" \t\r\n", rune(content[next])) {
+				next++
+			}
+			if next < len(content) && (content[next] == '}' || content[next] == ']') {
+				continue
+			}
+		}
+		out = append(out, c)
+	}
+	return out
+}
