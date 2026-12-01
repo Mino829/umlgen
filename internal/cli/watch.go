@@ -111,7 +111,7 @@ Watch flags:
 
 The default diagram is class. All normal class/package flags, configuration
 precedence and syntax cache settings apply; see 'umlgen help class/package'.
-Java and Go sources, relevant module/language markers and shared configuration
+`+languageList("and")+` sources, relevant module/language markers and shared configuration
 are re-observed. Adds/deletes/renames and configuration scope/output changes apply.
 Complete generations are staged before publication. Parse/config/render failures
 keep BOTH the previous successful PlantUML and image; fixes resume on input changes.

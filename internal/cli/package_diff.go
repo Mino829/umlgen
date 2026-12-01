@@ -11,6 +11,7 @@ import (
 	"github.com/Mino829/umlgen/internal/explain"
 	"github.com/Mino829/umlgen/internal/gitsnapshot"
 	"github.com/Mino829/umlgen/internal/language"
+	"github.com/Mino829/umlgen/internal/language/langspec"
 	"github.com/Mino829/umlgen/internal/packagediff"
 	"github.com/Mino829/umlgen/internal/packagegraph"
 	"github.com/Mino829/umlgen/internal/plantuml"
@@ -150,24 +151,20 @@ func snapshotLanguage(configured string, pair gitsnapshot.Pair, mode string) (la
 	if configured != "" && configured != "auto" {
 		return language.ForName(configured)
 	}
-	javaFound, goFound := false, false
+	var found *langspec.Spec
+	mixed := false
 	for _, snapshot := range []gitsnapshot.Snapshot{pair.Before, pair.After} {
 		for _, file := range snapshot.Files {
-			lower := strings.ToLower(file.Path)
-			if strings.HasSuffix(lower, ".java") {
-				javaFound = true
-			} else if strings.HasSuffix(lower, ".go") && !strings.HasSuffix(lower, "_test.go") {
-				goFound = true
+			if spec := langspec.ForSource(file.Path); spec != nil {
+				mixed = mixed || found != nil && found != spec
+				found = spec
 			}
 		}
 	}
-	if javaFound == goFound {
-		return nil, fmt.Errorf("%s snapshots contain mixed or no source languages; select --language java or --language go", mode)
+	if found == nil || mixed {
+		return nil, fmt.Errorf("%s snapshots contain mixed or no source languages; select %s", mode, language.SelectionHint())
 	}
-	if javaFound {
-		return language.ForName("java")
-	}
-	return language.ForName("go")
+	return language.ForName(found.Name)
 }
 
 func analyzePackageSnapshot(snapshot gitsnapshot.Snapshot, targets []string, o packageOptions, cfg config.Config, mode packagegraph.DependencySource, fullOpts, displayOpts packagegraph.ViewOptions, analysis *sourceAnalysis, stderr io.Writer) (packageSnapshotAnalysis, error) {
@@ -200,14 +197,14 @@ func analyzePackageSnapshot(snapshot gitsnapshot.Snapshot, targets []string, o p
 		if parsed.Unit != nil {
 			snapshot.BindContext(parsed.Unit)
 			context := file.Context
-			if analysis.parser.Name() == "go" {
+			if analysis.parser.Spec().ModulePackages() {
 				context = parsed.Unit.PackageContext
 			}
 			sources = append(sources, packagegraph.Source{Context: context, Unit: parsed.Unit})
 		}
 	}
 	result.report.Scope.Files = result.files
-	if analysis.parser.Name() == "go" {
+	if analysis.parser.Spec().StructuralImplementations {
 		packageImplementations(sources, analysis.parser, o.explain)
 	}
 	known, err := packagegraph.Build(sources, mode)

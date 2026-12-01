@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"slices"
 
+	"github.com/Mino829/umlgen/internal/language/langspec"
 	"github.com/Mino829/umlgen/internal/model"
 )
 
@@ -35,9 +36,31 @@ type resolutionResult struct {
 	Exhaustive bool
 }
 
+// languageResolver resolves one language's imports and declared type
+// references. A language without an entry cannot build a package graph.
+type languageResolver struct {
+	resolveImport func(*resolverIndex, Source, model.Import) resolutionResult
+	resolveType   func(index *resolverIndex, source Source, owner model.Type, reference string, inferred bool) resolutionResult
+}
+
+var resolvers = map[string]languageResolver{
+	langspec.Java.Name: {
+		resolveImport: (*resolverIndex).resolveJavaImport,
+		resolveType: func(index *resolverIndex, source Source, owner model.Type, reference string, _ bool) resolutionResult {
+			return index.resolveJavaType(source, owner, reference)
+		},
+	},
+	langspec.Go.Name: {
+		resolveImport: (*resolverIndex).resolveGoImport,
+		resolveType: func(index *resolverIndex, source Source, _ model.Type, reference string, inferred bool) resolutionResult {
+			return index.resolveGoType(source, reference, inferred)
+		},
+	},
+}
+
 func packageID(source Source) PackageID {
 	name := source.Unit.Package.Name
-	if source.Unit.Language == "go" {
+	if language := langspec.ByName(source.Unit.Language); language != nil && language.ModulePackages() {
 		name = source.Unit.PackagePath
 	}
 	return PackageID{Language: source.Unit.Language, Context: source.Context, Name: name}

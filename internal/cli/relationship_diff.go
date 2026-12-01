@@ -131,14 +131,14 @@ func relationshipSnapshot(snapshot gitsnapshot.Snapshot, analysis *sourceAnalysi
 	}
 	var known, selected []model.Type
 	identities := make(map[string]string)
-	goPackages := make(map[string]string)
+	modulePackages := make(map[string]string)
 	for _, file := range snapshot.Files {
 		if !analysis.parser.MatchesPath(file.Path) {
 			continue
 		}
 		parsed := analysis.parseSnapshotSource(file.Path, file.Content)
 		if parsed.Err != nil {
-			if relationshipFailureOutside(snapshot, file, analysis.parser.Name(), include, excludes) {
+			if relationshipFailureOutside(snapshot, file, analysis.parser, include, excludes) {
 				result.outsideFailed++
 				if details {
 					result.outsideFailures = append(result.outsideFailures, file.Path)
@@ -162,11 +162,11 @@ func relationshipSnapshot(snapshot gitsnapshot.Snapshot, analysis *sourceAnalysi
 			known = append(known, unit.Types...)
 			continue
 		}
-		if unit.Language == "go" {
-			if prior, exists := goPackages[unit.PackagePath]; exists && prior != unit.PackageContext {
-				return result, fmt.Errorf("Git %s has ambiguous Go package %q in %q and %q", snapshot.Revision, unit.PackagePath, prior, unit.PackageContext)
+		if analysis.parser.Spec().ModulePackages() {
+			if prior, exists := modulePackages[unit.PackagePath]; exists && prior != unit.PackageContext {
+				return result, fmt.Errorf("Git %s has ambiguous %s package %q in %q and %q", snapshot.Revision, analysis.parser.DisplayName(), unit.PackagePath, prior, unit.PackageContext)
 			}
-			goPackages[unit.PackagePath] = unit.PackageContext
+			modulePackages[unit.PackagePath] = unit.PackageContext
 		}
 		for _, declaration := range unit.Types {
 			// Go methods in another file of the package are receiver-only parts
@@ -208,15 +208,15 @@ func relationshipSnapshot(snapshot gitsnapshot.Snapshot, analysis *sourceAnalysi
 	return result, nil
 }
 
-func relationshipFailureOutside(snapshot gitsnapshot.Snapshot, file gitsnapshot.File, lang, include string, excludes []string) bool {
+func relationshipFailureOutside(snapshot gitsnapshot.Snapshot, file gitsnapshot.File, parser language.Parser, include string, excludes []string) bool {
 	if include == "" && len(excludes) == 0 {
 		return false
 	}
-	name := language.RecoverDeclaredPackage(lang, file.Path, file.Content)
+	name := parser.RecoverDeclaredPackage(file.Path, file.Content)
 	if name == "" {
 		return false
 	}
-	unit := model.SourceUnit{Language: lang, Path: file.Path, Package: model.PackageDeclaration{Name: name}}
+	unit := model.SourceUnit{Language: parser.Name(), Path: file.Path, Package: model.PackageDeclaration{Name: name}}
 	snapshot.BindContext(&unit)
 	return !includePackage(unit.PackagePath, include) || excludePackage(unit.PackagePath, excludes)
 }

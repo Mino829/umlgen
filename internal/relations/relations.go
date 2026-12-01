@@ -1,12 +1,12 @@
 package relations
 
 import (
-	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
 	"unicode"
 
+	"github.com/Mino829/umlgen/internal/language/langspec"
 	"github.com/Mino829/umlgen/internal/model"
 )
 
@@ -125,7 +125,7 @@ func (i *Index) Declaring(owner model.Type) *Index {
 
 func (i *Index) Resolve(owner model.Type, reference string) (string, bool) {
 	reference = Base(reference)
-	if reference == "" || isBuiltin(reference) || isTypeParameter(owner, reference) {
+	if reference == "" || langspec.ForExtension(owner.Source).IsBuiltinType(reference) || isTypeParameter(owner, reference) {
 		return "", false
 	}
 	// A dotless exact match is a default-package type, visible only from the
@@ -285,7 +285,7 @@ func build(types, known []model.Type, explain bool, resolve func(model.Type, str
 	}
 	var seenDiagnostics map[ReferenceDiagnostic]bool
 	diagnose := func(owner model.Type, ref string, kind Kind, evidence Evidence) {
-		if !explain || ref == "" || isBuiltin(Base(ref)) || isTypeParameter(owner, Base(ref)) {
+		if !explain || ref == "" || langspec.ForExtension(owner.Source).IsBuiltinType(Base(ref)) || isTypeParameter(owner, Base(ref)) {
 			return
 		}
 		diagnostic := ReferenceDiagnostic{
@@ -319,11 +319,11 @@ func build(types, known []model.Type, explain bool, resolve func(model.Type, str
 		}
 		unique[key] = r
 	}
-	add := func(owner model.Type, raw string, kind Kind, label, multiplicity string, evidence Evidence) {
+	add := func(owner model.Type, language *langspec.Spec, raw string, kind Kind, label, multiplicity string, evidence Evidence) {
 		if explain {
 			evidence = locateEvidence(owner, evidence)
 		}
-		for _, ref := range References(raw) {
+		for _, ref := range References(language, raw) {
 			if isTypeParameter(owner, ref) {
 				continue
 			}
@@ -343,6 +343,7 @@ func build(types, known []model.Type, explain bool, resolve func(model.Type, str
 		}
 	}
 	for _, t := range types {
+		language := langspec.ForExtension(t.Source)
 		if t.Kind == model.Alias || index != nil && index.aliases != nil && index.aliases[t.QualifiedName()] {
 			continue
 		}
@@ -378,7 +379,7 @@ func build(types, known []model.Type, explain bool, resolve func(model.Type, str
 			}
 		}
 		for _, field := range t.Fields {
-			add(t, field.Type, Field, field.Name, Multiplicity(field.Type), Evidence{
+			add(t, language, field.Type, Field, field.Name, Multiplicity(language, field.Type), Evidence{
 				Member: field.Name, Type: field.Type, Source: field.Source, Line: field.Line,
 			})
 		}
@@ -404,12 +405,12 @@ func build(types, known []model.Type, explain bool, resolve func(model.Type, str
 				if explain {
 					parameterMember = parameter.Name + " of " + member
 				}
-				add(methodOwner, parameter.Type, Parameter, method.Name+"("+parameter.Name+")", Multiplicity(parameter.Type), Evidence{
+				add(methodOwner, language, parameter.Type, Parameter, method.Name+"("+parameter.Name+")", Multiplicity(language, parameter.Type), Evidence{
 					Member: parameterMember, Type: parameter.Type, Source: method.Source, Line: parameter.Line,
 				})
 			}
 			if !method.Constructor {
-				add(methodOwner, method.ReturnType, Return, method.Name, Multiplicity(method.ReturnType), Evidence{
+				add(methodOwner, language, method.ReturnType, Return, method.Name, Multiplicity(language, method.ReturnType), Evidence{
 					Member: member, Type: method.ReturnType, Source: method.Source, Line: method.Line,
 				})
 			}
@@ -451,16 +452,15 @@ func relationKey(r Relation) string {
 
 func locateEvidence(owner model.Type, evidence Evidence) Evidence {
 	evidence.OwnerKind = owner.Kind
-	switch {
-	case strings.EqualFold(filepath.Ext(owner.Source), ".go"):
-		evidence.Language = "go"
-	case strings.EqualFold(filepath.Ext(owner.Source), ".java"):
-		evidence.Language = "java"
+	if language := langspec.ForExtension(owner.Source); language != nil {
+		evidence.Language = language.Name
 	}
 	return evidence
 }
 
-func References(text string) []string {
+// References returns the type names in text, skipping builtin types of
+// language (any registered language when nil) and wildcard keywords.
+func References(language *langspec.Spec, text string) []string {
 	runes := []rune(text)
 	var result []string
 	for pos := 0; pos < len(runes); {
@@ -474,7 +474,7 @@ func References(text string) []string {
 			pos++
 		}
 		word := string(runes[start:pos])
-		if !typeKeyword(word) {
+		if !typeKeyword(language, word) {
 			result = append(result, word)
 		}
 	}
@@ -510,7 +510,10 @@ normalized:
 	return text
 }
 
-func Multiplicity(text string) string {
+// Multiplicity derives a relation's multiplicity from a declared type; the
+// collection and optional names come from language (any registered language
+// when nil).
+func Multiplicity(language *langspec.Spec, text string) string {
 	trimmed := strings.TrimSpace(text)
 	if strings.HasSuffix(trimmed, "[]") || strings.HasSuffix(trimmed, "...") ||
 		strings.HasPrefix(trimmed, "[]") || strings.HasPrefix(trimmed, "map[") ||
@@ -521,34 +524,21 @@ func Multiplicity(text string) string {
 	if dot := strings.LastIndex(base, "."); dot >= 0 {
 		base = base[dot+1:]
 	}
-	switch base {
-	case "List", "Set", "Collection", "Iterable", "Map", "Queue", "Deque", "Stream":
+	switch {
+	case language.IsCollectionType(base):
 		return "*"
-	case "Optional":
+	case language.IsOptionalType(base):
 		return "0..1"
 	default:
 		return "1"
 	}
 }
 
-func isBuiltin(name string) bool {
-	switch name {
-	case "byte", "short", "int", "long", "float", "double", "boolean", "char", "void",
-		"String", "Integer", "Long", "Short", "Byte", "Float", "Double", "Boolean", "Character",
-		"string", "bool", "rune", "uintptr", "uint", "uint8", "uint16", "uint32", "uint64",
-		"int8", "int16", "int32", "int64", "float32", "float64", "complex64", "complex128",
-		"any", "error", "map", "chan", "func", "interface", "struct":
-		return true
-	default:
-		return false
-	}
-}
-
-func typeKeyword(name string) bool {
+func typeKeyword(language *langspec.Spec, name string) bool {
 	switch name {
 	case "extends", "super", "?":
 		return true
 	default:
-		return isBuiltin(name)
+		return language.IsBuiltinType(name)
 	}
 }

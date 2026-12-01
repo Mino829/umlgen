@@ -14,8 +14,6 @@ import (
 	"github.com/Mino829/umlgen/internal/explain"
 	"github.com/Mino829/umlgen/internal/plantuml"
 	"github.com/Mino829/umlgen/internal/sequence"
-	"github.com/Mino829/umlgen/internal/sequencego"
-	"github.com/Mino829/umlgen/internal/sequencejava"
 )
 
 type activityOptions struct {
@@ -95,11 +93,7 @@ func runActivity(args []string, inherited commonOptions, stdout, stderr io.Write
 	if len(selected.sources) > 0 {
 		ctx, cancel := context.WithTimeout(context.Background(), settings.AnalysisTimeout)
 		defer cancel()
-		if selected.backend.Name() == "go" {
-			graph, err = sequencego.AnalyzeActivity(ctx, selected.sources, settings.Function, settings.MaxNodes)
-		} else {
-			graph, err = sequencejava.AnalyzeActivity(ctx, selected.sources, settings.Function, settings.MaxNodes, sequencejava.Options{Release: settings.JavaRelease})
-		}
+		graph, err = selected.semantic.activity(ctx, selected.sources, settings.Function, settings.MaxNodes, settings.JavaRelease)
 	} else {
 		err = fmt.Errorf("%w: no readable selected sources", activity.ErrSelection)
 	}
@@ -140,7 +134,7 @@ Usage:
 
 Flags:
       --function string           unique name, qualified name/signature, or context::selector
-      --language string           auto, java, or go
+      --language string           `+semanticLanguageChoices()+`
       --max-nodes int             hard CFG node cap including entry/exit (default 500)
       --java-release int          Java source release >=17 (default 17); Java only
       --analysis-timeout duration analysis deadline (default 30s; cooperative for Go)

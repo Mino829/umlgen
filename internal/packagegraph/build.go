@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/Mino829/umlgen/internal/language/langspec"
 	"github.com/Mino829/umlgen/internal/model"
 	"github.com/Mino829/umlgen/internal/relations"
 )
@@ -103,15 +104,15 @@ func prepareSources(sources []Source) ([]Source, error) {
 		if u == nil || source.Context == "" || u.Path == "" || u.ContentHash == "" {
 			return nil, fmt.Errorf("package graph requires a source context, path and content hash")
 		}
-		if u.Language != "java" && u.Language != "go" {
+		if _, ok := resolvers[u.Language]; !ok {
 			return nil, fmt.Errorf("unsupported source language %q", u.Language)
 		}
 		if language != "" && language != u.Language {
 			return nil, fmt.Errorf("package graph requires a single source language")
 		}
 		language = u.Language
-		if u.Language == "go" && hasPackage(u) && u.PackagePath == "" {
-			return nil, fmt.Errorf("Go source %s has no bound package path", u.Path)
+		if spec := langspec.ByName(u.Language); spec.ModulePackages() && hasPackage(u) && u.PackagePath == "" {
+			return nil, fmt.Errorf("%s source %s has no bound package path", spec.DisplayName, u.Path)
 		}
 		id := fileID{u.Language, source.Context, u.Path}
 		if hash, exists := seen[id]; exists {
@@ -169,13 +170,9 @@ func (b *graphBuilder) dependency(from PackageID, target Target, status Resoluti
 
 func (b *graphBuilder) addImports(index *resolverIndex, source Source) {
 	from, file := packageID(source), sourceFile(source)
+	resolveImport := resolvers[source.Unit.Language].resolveImport
 	for _, imported := range source.Unit.Imports {
-		var result resolutionResult
-		if source.Unit.Language == "go" {
-			result = index.resolveGoImport(source, imported)
-		} else {
-			result = index.resolveJavaImport(source, imported)
-		}
+		result := resolveImport(index, source, imported)
 		if result.Status != Resolved && result.Status != External {
 			b.addDiagnostic(Diagnostic{
 				From: from, Status: result.Status, Code: string(result.Status) + "-import",
@@ -206,16 +203,13 @@ func (b *graphBuilder) addTypes(index *resolverIndex, source Source) {
 	// identities even when two roots contain the same fully qualified type name.
 	tokens := make(map[Target]string)
 	targets := make(map[string]resolutionResult)
+	resolveType := resolvers[source.Unit.Language].resolveType
 	resolve := func(owner model.Type, reference string, inferred bool) (string, bool) {
 		reference = relations.Base(reference)
 		key := lookup{owner.QualifiedName(), reference, inferred}
 		result, exists := resolved[key]
 		if !exists {
-			if source.Unit.Language == "go" {
-				result = index.resolveGoType(source, reference, inferred)
-			} else {
-				result = index.resolveJavaType(source, owner, reference)
-			}
+			result = resolveType(index, source, owner, reference, inferred)
 			resolved[key] = result
 		}
 		if result.Status != Resolved && result.Status != External {

@@ -15,8 +15,6 @@ import (
 	"github.com/Mino829/umlgen/internal/language"
 	"github.com/Mino829/umlgen/internal/plantuml"
 	"github.com/Mino829/umlgen/internal/sequence"
-	"github.com/Mino829/umlgen/internal/sequencego"
-	"github.com/Mino829/umlgen/internal/sequencejava"
 )
 
 type sequenceOptions struct {
@@ -105,11 +103,7 @@ func runSequence(args []string, inherited commonOptions, stdout, stderr io.Write
 	if len(selected.sources) > 0 {
 		ctx, cancel := context.WithTimeout(context.Background(), settings.AnalysisTimeout)
 		defer cancel()
-		if selected.backend.Name() == "go" {
-			program, err = sequencego.Analyze(ctx, selected.sources)
-		} else {
-			program, err = sequencejava.Analyze(ctx, selected.sources, sequencejava.Options{Release: settings.JavaRelease})
-		}
+		program, err = selected.semantic.sequence(ctx, selected.sources, settings.JavaRelease)
 		if err != nil {
 			return exitError, err
 		}
@@ -146,22 +140,28 @@ func runSequence(args []string, inherited commonOptions, stdout, stderr io.Write
 // analysis and --explain see identical bytes.
 type selectedSources struct {
 	backend  language.Parser
+	semantic semanticBackend
 	files    []string
 	sources  []sequence.Source
 	failures []sequence.Diagnostic
 	captured map[string]explain.Source
 }
 
-// readSelectedSources selects the backend and reads every selected source of a
-// sequence, activity or state analysis. Unreadable or non-regular files become
-// source-read-error diagnostics instead of aborting the analysis.
+// readSelectedSources selects the parser and semantic backend and reads every
+// selected source of a sequence, activity or state analysis. A language without
+// a semantic backend is an argument error. Unreadable or non-regular files
+// become source-read-error diagnostics instead of aborting the analysis.
 func readSelectedSources(kind string, cfg config.Config, positional []string, javaRelease, verbose, capture bool, stdout io.Writer) (selectedSources, int, error) {
 	targets := diagramTargets(cfg.Source, positional)
 	backend, err := language.Select(cfg.Language, targets, cfg.Exclude, nil)
 	if err != nil {
 		return selectedSources{}, exitArgs, err
 	}
-	if backend.Name() != "java" && javaRelease {
+	semantic, err := semanticBackendFor(kind, backend)
+	if err != nil {
+		return selectedSources{}, exitArgs, err
+	}
+	if !semantic.javaRelease && javaRelease {
 		return selectedSources{}, exitArgs, fmt.Errorf("--java-release is only supported for Java %s analysis", kind)
 	}
 	files, err := scanSourceFiles(targets, cfg.Exclude, backend)
@@ -175,7 +175,7 @@ func readSelectedSources(kind string, cfg config.Config, positional []string, ja
 	if err != nil {
 		return selectedSources{}, exitError, err
 	}
-	s := selectedSources{backend: backend, files: files, sources: make([]sequence.Source, 0, len(files))}
+	s := selectedSources{backend: backend, semantic: semantic, files: files, sources: make([]sequence.Source, 0, len(files))}
 	if capture {
 		s.captured = make(map[string]explain.Source, len(files))
 	}
@@ -226,7 +226,7 @@ Usage:
 
 Flags:
       --entry string              unique simple name, qualified name/signature, or context::selector
-      --language string           auto, java, or go
+      --language string           `+semanticLanguageChoices()+`
       --max-call-depth int        direct-call expansion depth; 0 keeps entry calls only (default 3)
       --max-participants int      participant cap including entry (default 30)
       --max-messages int          call/async/defer/channel message cap (default 200)

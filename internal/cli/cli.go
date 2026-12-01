@@ -468,7 +468,7 @@ It cannot be combined with --diagram, image/output options, focus or traversal f
 }
 
 func printClassHelp(w io.Writer) {
-	fmt.Fprint(w, `Generate a PlantUML class diagram from Java or Go source code.
+	fmt.Fprint(w, `Generate a PlantUML class diagram from `+languageList("or")+` source code.
 
 Usage:
   umlgen class [target] [flags]
@@ -476,7 +476,7 @@ Usage:
 Flags:
       --exclude string      exclude paths or packages (repeatable)
   -f, --format string       output format: plantuml, svg, or png
-      --language string     source language: auto, java, or go
+      --language string     source language: `+languageChoices()+`
       --hide-fields         hide class fields
       --hide-methods        hide class methods
       --hide-private        hide private members

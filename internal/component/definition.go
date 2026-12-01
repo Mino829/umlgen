@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/Mino829/umlgen/internal/fsidentity"
+	"github.com/Mino829/umlgen/internal/language/langspec"
 
 	"gopkg.in/yaml.v3"
 )
@@ -173,13 +174,13 @@ func (d Definition) Validate() error {
 			return fmt.Errorf("%w: component %q requires match rows", ErrBoundary, b.Name)
 		}
 		for _, s := range b.Match {
-			if s.Language != "go" && s.Language != "java" {
+			if langspec.ByName(s.Language) == nil {
 				return fmt.Errorf("%w: unsupported selector language %q", ErrBoundary, s.Language)
 			}
 			if s.PackagePrefix == "" && s.SourceRoot == "" && s.GoModule == "" {
 				return fmt.Errorf("%w: selector requires a constraint", ErrBoundary)
 			}
-			if s.GoModule != "" && s.Language != "go" {
+			if s.GoModule != "" && s.Language != langspec.Go.Name {
 				return fmt.Errorf("%w: go_module is Go-only", ErrBoundary)
 			}
 			// Filesystem roots are literal identities: brackets, parentheses
@@ -196,10 +197,7 @@ func (d Definition) Validate() error {
 				}
 			}
 			if s.PackagePrefix != "" {
-				separator := "/"
-				if s.Language == "java" {
-					separator = "."
-				}
+				separator := langspec.ByName(s.Language).PackageSeparator
 				for _, part := range strings.Split(s.PackagePrefix, separator) {
 					if part == "" || part == "." || part == ".." || strings.ContainsAny(part, " \t\r\n") {
 						return fmt.Errorf("%w: invalid package_prefix %q", ErrBoundary, s.PackagePrefix)

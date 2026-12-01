@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Mino829/umlgen/internal/language/langspec"
 	"github.com/Mino829/umlgen/internal/packagegraph"
 )
 
@@ -183,7 +184,7 @@ func validateProjectionSource(source packagegraph.Graph, modules []Module) (map[
 	packages := make(map[packagegraph.PackageID]packagegraph.PackageKind, len(source.Packages))
 	for _, pkg := range source.Packages {
 		id := pkg.ID
-		if (id.Language != "go" && id.Language != "java") || id.Context == "" || (id.Language == "go" && id.Name == "") {
+		if spec := langspec.ByName(id.Language); spec == nil || id.Context == "" || spec.ModulePackages() && id.Name == "" {
 			return nil, nil, fmt.Errorf("%w: invalid source package identity %#v", ErrBoundary, id)
 		}
 		if pkg.Kind != packagegraph.InternalPackage && pkg.Kind != packagegraph.ExternalPackage {
@@ -213,7 +214,7 @@ func validateProjectionSource(source packagegraph.Graph, modules []Module) (map[
 		moduleByContext[module.Context] = module
 	}
 	for _, pkg := range source.Packages {
-		if pkg.Kind != packagegraph.InternalPackage || pkg.ID.Language != "go" {
+		if pkg.Kind != packagegraph.InternalPackage || pkg.ID.Language != langspec.Go.Name {
 			continue
 		}
 		if module, exists := moduleByContext[pkg.ID.Context]; exists && !delimitedPrefix(pkg.ID.Name, module.Name, "/") {
@@ -229,17 +230,14 @@ func matchesPackage(id packagegraph.PackageID, selector Selector, modules map[st
 		return false
 	}
 	if selector.PackagePrefix != "" {
-		delimiter := "."
-		if id.Language == "go" {
-			delimiter = "/"
-		}
-		if !delimitedPrefix(id.Name, selector.PackagePrefix, delimiter) {
+		spec := langspec.ByName(id.Language)
+		if spec == nil || !delimitedPrefix(id.Name, selector.PackagePrefix, spec.PackageSeparator) {
 			return false
 		}
 	}
 	if selector.GoModule != "" {
 		module, exists := modules[id.Context]
-		if id.Language != "go" || !exists || module.Name != selector.GoModule || !delimitedPrefix(id.Name, module.Name, "/") {
+		if id.Language != langspec.Go.Name || !exists || module.Name != selector.GoModule || !delimitedPrefix(id.Name, module.Name, "/") {
 			return false
 		}
 	}
