@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/Mino829/umlgen/internal/config"
+	"github.com/Mino829/umlgen/internal/fsidentity"
 	"github.com/Mino829/umlgen/internal/renderer"
 )
 
@@ -44,9 +45,12 @@ func diagramOutputPath(output string) string {
 }
 
 func writeDiagram(path, content string) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return fmt.Errorf("failed to create output directory %s: %w", dir, err)
+	// MkdirAll resolves an uncleaned directory as the OS does, while
+	// filepath.Dir would turn link/../new into ./new before link resolves.
+	if dir := strings.TrimSuffix(path, filepath.Base(path)); dir != "" {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			return fmt.Errorf("failed to create output directory %s: %w", filepath.Dir(path), err)
+		}
 	}
 	if err := replaceFile(path, []byte(content)); err != nil {
 		return fmt.Errorf("failed to write output file %s: %w", path, err)
@@ -54,17 +58,27 @@ func writeDiagram(path, content string) error {
 	return nil
 }
 
-// replaceFile stages data beside the destination and renames it into place,
-// so a failed write never leaves a truncated diagram. A symbolic link is
-// written through and an existing file keeps its permissions; a new file is
-// created as 0644 subject to the umask, like os.WriteFile.
+// replaceFile stages data beside the physical destination and renames it into
+// place, so a failed write never leaves a truncated diagram. Like
+// os.WriteFile, it writes through symbolic links (creating a missing link
+// target), refuses a file the user cannot write, and creates a new file as
+// 0644 subject to the umask; an existing file keeps its permissions.
 func replaceFile(path string, data []byte) (err error) {
-	if resolved, err := filepath.EvalSymlinks(path); err == nil {
-		path = resolved
+	if path, err = outputTarget(path); err != nil {
+		return err
 	}
 	info, err := os.Stat(path)
 	if err != nil && !os.IsNotExist(err) {
 		return err
+	}
+	if info != nil && info.Mode().IsRegular() {
+		// Renaming needs only directory access; keep the file's own write
+		// permission authoritative without truncating it.
+		file, err := os.OpenFile(path, os.O_WRONLY, 0)
+		if err != nil {
+			return err
+		}
+		file.Close()
 	}
 	staged, err := createStagedFile(filepath.Dir(path))
 	if err != nil {
@@ -83,6 +97,35 @@ func replaceFile(path string, data []byte) (err error) {
 		return err
 	}
 	return os.Rename(staged.Name(), path)
+}
+
+// outputTarget returns the physical file that writing path would create or
+// replace. fsidentity.Resolve keeps a dangling final link as is, so its target
+// is followed here, relative to the link's own directory.
+func outputTarget(path string) (string, error) {
+	for range 255 {
+		resolved, err := fsidentity.Resolve(path)
+		if err != nil {
+			return "", err
+		}
+		info, err := os.Lstat(resolved)
+		if os.IsNotExist(err) || err == nil && info.Mode()&os.ModeSymlink == 0 {
+			return resolved, nil
+		}
+		if err != nil {
+			return "", err
+		}
+		target, err := os.Readlink(resolved)
+		if err != nil {
+			return "", err
+		}
+		if !filepath.IsAbs(target) {
+			// Join would clean target's ../ before the links in it resolve.
+			target = filepath.Dir(resolved) + string(os.PathSeparator) + target
+		}
+		path = target
+	}
+	return "", &os.PathError{Op: "resolve", Path: path, Err: errors.New("too many levels of symbolic links")}
 }
 
 func createStagedFile(dir string) (*os.File, error) {

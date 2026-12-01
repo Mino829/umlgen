@@ -110,6 +110,109 @@ func TestWriteDiagramWritesThroughSymlink(t *testing.T) {
 	}
 }
 
+func TestWriteDiagramCreatesDanglingSymlinkTarget(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symbolic links require extra privileges on Windows")
+	}
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "docs", "nested"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A relative target names a file beside the link, and a chain of
+	// dangling links ends at the file that is finally created.
+	link := filepath.Join(dir, "diagram.puml")
+	middle := filepath.Join(dir, "docs", "nested", "middle.puml")
+	if err := os.Symlink(filepath.Join("docs", "nested", "middle.puml"), link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("..", "diagram.puml"), middle); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeDiagram(link, "created"); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{link, middle} {
+		if info, err := os.Lstat(path); err != nil || info.Mode()&fs.ModeSymlink == 0 {
+			t.Fatalf("symbolic link %s replaced: %v %v", path, info, err)
+		}
+	}
+	if got := packageCLIRead(t, filepath.Join(dir, "docs", "diagram.puml")); got != "created" {
+		t.Fatalf("link target = %q", got)
+	}
+}
+
+func TestWriteDiagramUsesPhysicalDirectory(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("requires symbolic links and POSIX directory permissions enforced for the current user")
+	}
+	root := t.TempDir()
+	lexical := filepath.Join(root, "lexical")
+	physical := filepath.Join(root, "physical")
+	if err := os.MkdirAll(filepath.Join(physical, "child"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(lexical, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(physical, "child"), filepath.Join(lexical, "link")); err != nil {
+		t.Fatal(err)
+	}
+	// link/.. is physical/, not lexical/: creating directories or staging in
+	// the lexically cleaned directory would fail here (and could cross
+	// filesystems in general).
+	if err := os.Chmod(lexical, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(lexical, 0o755) })
+	for _, name := range []string{"diagram.puml", "new/diagram.puml"} {
+		if err := writeDiagram(lexical+"/link/../"+name, "content"); err != nil {
+			t.Fatal(err)
+		}
+		want := filepath.Join(physical, filepath.FromSlash(name))
+		if got := packageCLIRead(t, want); got != "content" {
+			t.Fatalf("physical diagram %s = %q", want, got)
+		}
+		entries, err := os.ReadDir(filepath.Dir(want))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range entries {
+			if strings.HasPrefix(entry.Name(), ".umlgen-output-") {
+				t.Fatalf("staging residue left: %v", entries)
+			}
+		}
+	}
+}
+
+func TestCommandsRefuseReadOnlyDiagram(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses file permissions")
+	}
+	for _, command := range []string{"class", "package"} {
+		t.Run(command, func(t *testing.T) {
+			root := t.TempDir()
+			writeJava(t, root, "User.java", "package app; class User {}")
+			dir := filepath.Join(root, "docs")
+			output := filepath.Join(dir, "diagram.puml")
+			packageCLIWrite(t, output, "previous")
+			if err := os.Chmod(output, 0o444); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { os.Chmod(output, 0o644) })
+			result := packageCLIRun(command, root, "--language", "java", "--output", output)
+			if result.code != exitOutput || !errors.Is(result.err, fs.ErrPermission) || !strings.Contains(result.err.Error(), "permission") {
+				t.Fatalf("code=%d err=%v, want exit %d permission error", result.code, result.err, exitOutput)
+			}
+			if got := packageCLIRead(t, output); got != "previous" {
+				t.Fatalf("read-only diagram replaced: %q", got)
+			}
+			if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+				t.Fatalf("staging residue left: %v %v", entries, err)
+			}
+		})
+	}
+}
+
 func TestWriteDiagramReportsCauseAndKeepsPreviousDiagram(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("requires POSIX directory permissions enforced for the current user")
