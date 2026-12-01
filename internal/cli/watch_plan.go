@@ -307,7 +307,7 @@ func resolveWatchPlanInputs(req watchRequest) (watchPlan, error) {
 		}
 		liveTargets = append(liveTargets, target)
 		scope := scanner.NewScope(target, cfg.Exclude)
-		err = filepath.WalkDir(target, func(path string, entry fs.DirEntry, walkErr error) error {
+		err = scanner.WalkDir(target, func(path string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
 				return walkErr
 			}
