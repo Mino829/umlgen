@@ -1,8 +1,11 @@
 package plantuml
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -427,5 +430,54 @@ func TestGenerateMarksParenthesisedFieldsAsFields(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q:\n%s", want, got)
 		}
+	}
+}
+
+// TestRelationOwnersMatchesReanalyzingEachCopy pins the shared-index
+// attribution to the original semantics: re-analyzing every copy with its
+// namesakes removed, including copies that are aliases or shadow an alias.
+func TestRelationOwnersMatchesReanalyzingEachCopy(t *testing.T) {
+	types := []model.Type{
+		{Package: "com.x", Name: "Alpha", Kind: model.Class},
+		{Package: "com.x", Name: "Beta", Kind: model.Class},
+		{Package: "com.x", Name: "Foo", Kind: model.Class, Source: "m1/Foo.java",
+			Fields: []model.Field{{Name: "a", Type: "Alpha"}, {Name: "self", Type: "com.x.Foo"}}},
+		{Package: "com.x", Name: "Foo", Kind: model.Class, Source: "m2/Foo.java",
+			Extends: []model.TypeReference{{Name: "Beta"}}, Fields: []model.Field{{Name: "a", Type: "Alpha"}}},
+		{Package: "com.x", Name: "Foo", Kind: model.Alias, Source: "m3/Foo.go"},
+		{Package: "com.x", Name: "Bar", Kind: model.Alias, Source: "m1/Bar.go"},
+		{Package: "com.x", Name: "Bar", Kind: model.Class, Source: "m2/Bar.java",
+			Fields: []model.Field{{Name: "f", Type: "Foo"}, {Name: "self", Type: "Bar"}}},
+		{Package: "com.x", Name: "User", Kind: model.Class, Fields: []model.Field{{Name: "bar", Type: "Bar"}}},
+	}
+	sorted := slices.Clone(types)
+	slices.SortStableFunc(sorted, compareDeclarations)
+	aliases := map[string]string{}
+	for i, declaration := range sorted {
+		aliases[declarationKey(declaration)] = fmt.Sprint("T", i)
+	}
+
+	want := map[relationIdentity][]string{}
+	for start := 0; start < len(sorted); {
+		name := sorted[start].QualifiedName()
+		end := start + 1
+		for end < len(sorted) && sorted[end].QualifiedName() == name {
+			end++
+		}
+		for i := start; end-start > 1 && i < end; i++ {
+			subset := slices.Concat(sorted[:start], sorted[i:i+1], sorted[end:])
+			for _, relation := range relations.Analyze(relations.Input{Types: subset}, false).Relations {
+				if relation.From == name {
+					want[identityOf(relation)] = append(want[identityOf(relation)], aliases[declarationKey(sorted[i])])
+				}
+			}
+		}
+		start = end
+	}
+	if len(want) == 0 {
+		t.Fatal("fixture produced no attributed relations")
+	}
+	if got := relationOwners(sorted, aliases); !reflect.DeepEqual(got, want) {
+		t.Fatalf("relationOwners =\n%v\nwant\n%v", got, want)
 	}
 }
