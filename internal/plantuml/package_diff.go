@@ -98,7 +98,7 @@ func GeneratePackageDiff(result packagediff.Result, opts PackageOptions) (string
 		return compareDiagramCycle(*packageDiffCycle(a), *packageDiffCycle(b))
 	})
 	var out strings.Builder
-	writePreamble(&out, packageText(opts.Title), Options{LayoutDirection: opts.LayoutDirection, SkinParams: opts.SkinParams})
+	writePreamble(&out, opts.Title, Options{LayoutDirection: opts.LayoutDirection, SkinParams: opts.SkinParams})
 	out.WriteByte('\n')
 	if len(packages) == 0 {
 		out.WriteString("note \"No packages visible in the before/after union\" as NoPackages\n")
