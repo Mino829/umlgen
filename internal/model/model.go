@@ -42,9 +42,10 @@ type Import struct {
 	Alias    string
 	Wildcard bool
 	Static   bool
-	// Span covers the import declaration (Java), import spec (Go) or using
-	// directive (C#). Alias preserves Go's explicit name, including "." and
-	// "_", and the name a C# using alias directive declares.
+	// Span covers the import declaration (Java, Kotlin), import spec (Go) or
+	// using directive (C#). Alias preserves Go's explicit name, including "."
+	// and "_", the name a C# using alias directive declares, or the name a
+	// Kotlin `import a.B as C` binds.
 	Span SourceSpan
 	// Scope is the full name of the C# namespace declaration containing the
 	// using directive; empty at compilation-unit level and for other languages.
@@ -99,8 +100,10 @@ type Type struct {
 	// Partial marks one part of a C# partial type; Finalize merges the parts
 	// sharing a qualified name, possibly from several files.
 	Partial bool `json:",omitempty"`
-	// Stereotypes are rendered after the final and sealed stereotypes, such
-	// as C#'s static classes and record structs.
+	// Stereotypes are language-specific declaration traits without a TypeKind,
+	// rendered after the final and sealed stereotypes, such as C#'s static
+	// classes and record structs or Kotlin's object, companion, data and value
+	// classes.
 	Stereotypes []string `json:",omitempty"`
 	// Module identifies the declaring file for languages whose names are
 	// file scoped (TypeScript): Package is its directory, and QualifiedName

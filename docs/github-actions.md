@@ -1,6 +1,6 @@
 # GitHub ActionsでPull Request差分図と変更後の全体図を生成する
 
-再利用ワークフローは、Pull Requestのbase／headからJavaまたはGoの差分クラス図を生成し、headの全体クラス図とともにPlantUMLとSVGをActions artifactへ保存します。
+再利用ワークフローは、Pull Requestのbase／headからJava・Go・Kotlinのいずれかの差分クラス図を生成し、headの全体クラス図とともにPlantUMLとSVGをActions artifactへ保存します。
 
 差分図の読み方、精度、ローカルCLIの使い方については[`docs/pr-diff.md`](./pr-diff.md)を参照してください。
 
@@ -33,6 +33,8 @@ Goプロジェクトでは、Goに対応したworkflowを参照し、呼び出�
 
 C#プロジェクトでは`language: csharp`を指定し、`umlgen-version`にC#対応のリリースタグを指定します（v0.7.2以前はC#に対応しません）。`*.g.cs`・`*.g.i.cs`・`*.Designer.cs`・`*.AssemblyInfo.cs`・`*.AssemblyAttributes.cs`だけの変更はソース変更として扱いません。
 
+Kotlinプロジェクトでは`language: kotlin`と`source: src/main/kotlin`などを指定し、`umlgen-version`にはKotlinに対応した公開リリースを指定します（v0.7.2はKotlin未対応）。変更判定は`.kt`だけで、`build.gradle.kts`などの`*.kts`の変更はソース変更として数えません。JavaとKotlinが混在するリポジトリでは、言語ごとにworkflowを呼び出してください。
+
 実行後、Actionsのrun summaryに適用条件・比較commit・本文hashを表示し、Artifactsから`umlgen-pr-diff`をダウンロードする。既定の内容は次の5ファイル。
 
 ```text
@@ -50,7 +52,7 @@ review-scope.json
 | Input | Default | 説明 |
 | --- | --- | --- |
 | `source` | `.` | リポジトリ相対のソースパス |
-| `language` | `java` | `java`、`go`、`csharp`、`typescript`のいずれか。自動判定しない |
+| `language` | `java` | `java`、`go`、`csharp`、`typescript`、`kotlin`のいずれか。自動判定しない |
 | `depth` | `1` | 変更型から含める関係の深さ |
 | `direction` | `both` | 関係の探索方向：`in`、`out`、`both` |
 | `umlgen-version` | `v0.7.2` | ダウンロードするumlgenのリリースタグ（mainのworkflowの既定値。古いworkflow refでは明示指定） |
@@ -79,7 +81,7 @@ review-scope.json
 
 | 引数 | 受理する値 |
 | --- | --- |
-| `--include` | Javaのpackage prefix（Unicode可）、Goのimport path prefix、C#のnamespace prefix（Unicode可）、またはTypeScriptのディレクトリpackage prefix（`shop/src/domain`、`@acme/web/src`など）を1つ。Goの各要素はASCII英数字・`_`・`~`で始まり、以降は`.`・`+`・`-`も可。TypeScriptは先頭の`@`を許し、各要素はUnicode英数字・`_`・`~`・`$`で始まり、以降は`.`・`+`・`-`も可（`.`／`..`の要素は不可）。UTF-8で1024 bytes以下。CSV・glob・相対パスは不可 |
+| `--include` | Java／Kotlinのpackage prefix（Unicode可。Kotlinは`$`とバッククォートの識別子を除く）、Goのimport path prefix、C#のnamespace prefix（Unicode可）、またはTypeScriptのディレクトリpackage prefix（`shop/src/domain`、`@acme/web/src`など）を1つ。Goの各要素はASCII英数字・`_`・`~`で始まり、以降は`.`・`+`・`-`も可。TypeScriptは先頭の`@`を許し、各要素はUnicode英数字・`_`・`~`・`$`で始まり、以降は`.`・`+`・`-`も可（`.`／`..`の要素は不可）。UTF-8で1024 bytes以下。CSV・glob・相対パスは不可 |
 | `--relations` | `inheritance,implementation,field,parameter,return`の一意な部分集合、または`all`単独 |
 | `--depth` | `0`〜`10`の整数。符号・小数・指数・先頭0は禁止。`0`は変更型のみ |
 | `--direction` | `in`／`out`／`both` |

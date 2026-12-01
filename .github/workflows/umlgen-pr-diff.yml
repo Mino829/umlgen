@@ -9,7 +9,7 @@ on:
         default: .
         type: string
       language:
-        description: Source language (java, go, csharp, or typescript)
+        description: Source language (java, go, csharp, typescript, or kotlin)
         required: false
         default: java
         type: string
@@ -187,6 +187,8 @@ jobs:
               display_name=TypeScript extensions='.ts .tsx'
               excluded_suffixes='.d.ts .test.ts .spec.ts .test.tsx .spec.tsx'
               ;;
+            # Kotlin build scripts (*.kts) do not end in .kt and are not sources.
+            kotlin) display_name=Kotlin extensions=.kt excluded_suffixes= ;;
             *)
               echo "::error::Unsupported workflow language: $LANGUAGE"
               exit 1

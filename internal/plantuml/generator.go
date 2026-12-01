@@ -193,7 +193,8 @@ func writeType(b *strings.Builder, t model.Type, alias, indent string, opts Opti
 					modifier = "{field} " + modifier
 				}
 				if typeText == "" {
-					// A TypeScript property may omit its type annotation.
+					// A TypeScript or Kotlin property may omit its type, which a
+					// Kotlin property may infer from an initializer.
 					fmt.Fprintf(b, "%s  %s%s%s\n", indent, modifier, visibilitySymbol(f.Visibility), f.Name)
 					continue
 				}

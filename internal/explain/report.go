@@ -134,6 +134,12 @@ func reason(relation relations.Relation, evidence relations.Evidence) string {
 			}
 			return fmt.Sprintf("C# class inheritance: %s derives from base class %s, an analysed declaration other than an interface listed first in its base list.", relation.From, typeName)
 		}
+		if evidence.Language == "kotlin" {
+			if evidence.OwnerKind == model.Interface {
+				return fmt.Sprintf("Kotlin interface extension: %s extends interface %s.", relation.From, typeName)
+			}
+			return fmt.Sprintf("Kotlin class inheritance: %s extends superclass %s.", relation.From, typeName)
+		}
 		return fmt.Sprintf("%s declares %s as a parent type.", relation.From, typeName)
 	case relations.Implementation:
 		if evidence.Inferred {

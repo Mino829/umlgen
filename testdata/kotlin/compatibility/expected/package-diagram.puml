@@ -1,0 +1,31 @@
+@startuml
+
+package "com<U+002E>acme<U+002E>app" as PKG_0 {
+}
+package "com<U+002E>acme<U+002E>sales" as PKG_1 {
+}
+package "com<U+002E>acme<U+002E>shared" as PKG_2 {
+}
+package "com<U+002E>acme<U+002E>support" as PKG_3 {
+}
+PKG_0 --> PKG_1 : types=6; imports=2
+PKG_0 --> PKG_3 : types=3; imports=1
+PKG_1 --> PKG_2 : types=2; imports=3
+
+legend bottom
+Dependencies: both; types = declaration relations, imports = source declarations
+Selected analysis scope: 4 packages, 3 dependencies
+Visible: 4 packages, 3 dependencies; hidden: 0 packages, 0 dependencies
+Type relation selection: all
+External import paths: shown; existence/types/build compatibility unverified
+Cycles in selected analysis scope: declared=0; candidate=0
+Cycle groups are SCC member sets, not ordered call paths
+Cycle analysis precedes focus/external hiding; omitted edges may hide the cycle
+Selected-scope diagnostics: unresolved=5; ambiguous=0; syntax failures=0; read failures=0; unsupported=0
+Incomplete/unresolved analysis is not evidence of absent dependencies
+Solid arrows have declaration/import proof; dashed arrows are inferred-only
+Source model only: not compilation, Go import-cycle validation, or runtime behavior
+Build tags/classpath and unselected sources are not evaluated
+endlegend
+
+@enduml

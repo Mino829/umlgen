@@ -2,9 +2,9 @@ English | [日本語](README.md)
 
 # umlgen
 
-**Generate editable PlantUML diagrams from Java, Go, C#, and TypeScript source code, and deployment diagrams from Compose/Kubernetes manifests.**
+**Generate editable PlantUML diagrams from Java, Go, C#, TypeScript, and Kotlin source code, and deployment diagrams from Compose/Kubernetes manifests.**
 
-umlgen is a command-line tool that analyzes Java, Go, C#, and TypeScript projects locally and writes PlantUML class, package, sequence, activity, state, component, and deployment diagrams, optionally rendered to SVG or PNG (C# and TypeScript: class, package, and component diagrams). Analysis never executes, builds, or downloads your code. Generated PlantUML leaves your machine only if you explicitly select the `server` renderer, and deployment diagrams never read environment, Secret, or ConfigMap values. It can also diff diagrams between Git commits and publish them from a reusable GitHub Actions workflow.
+umlgen is a command-line tool that analyzes Java, Go, C#, TypeScript, and Kotlin projects locally and writes PlantUML class, package, sequence, activity, state, component, and deployment diagrams, optionally rendered to SVG or PNG (C#, TypeScript, and Kotlin: class, package, and component diagrams). Analysis never executes, builds, or downloads your code. Generated PlantUML leaves your machine only if you explicitly select the `server` renderer, and deployment diagrams never read environment, Secret, or ConfigMap values. It can also diff diagrams between Git commits and publish them from a reusable GitHub Actions workflow.
 
 The latest stable release is [v0.7.2](https://github.com/Mino829/umlgen/releases/tag/v0.7.2). This English README is a concise overview; the [Japanese README](README.md) is the complete reference.
 
@@ -20,6 +20,9 @@ umlgen class ./src --language csharp
 
 # Class diagram of a TypeScript project (.ts / .tsx)
 umlgen class . --language typescript
+
+# Class diagram of a Kotlin project
+umlgen class ./src/main/kotlin --language kotlin
 ```
 
 ## Demo
@@ -32,15 +35,15 @@ The demo (recorded with v0.6.0 on a Go sample) shows class diagram generation, n
 
 ## Supported languages and diagrams
 
-| Diagram | Command | Java | Go | C# | TypeScript | Extra input |
-| --- | --- | --- | --- | --- | --- | --- |
-| Class | `class` | Tree-sitter syntax analysis, no JDK | Standard `go/ast` | Tree-sitter, no .NET SDK | Tree-sitter TypeScript/TSX, no Node.js | — |
-| Package dependencies | `package` | Tree-sitter, no JDK | Standard `go/ast` | Tree-sitter (namespaces) | Tree-sitter; directories are packages | — |
-| Static sequence | `sequence` | javac semantic analysis, **JDK 17+** | `go/types` over selected local sources | — | — | `--entry` |
-| Single-function activity | `activity` | javac, **JDK 17+** | `go/types` | — | — | `--function` |
-| Explicit state machine | `state` | javac, **JDK 17+** | `go/types` | — | — | `version: 1` machine YAML |
-| Explicit components | `component` | Tree-sitter, no JDK | Standard `go/ast` | Tree-sitter | Tree-sitter | `version: 1` boundary YAML |
-| Declared deployment | `deployment` | — | — | — | — | Compose or Kubernetes manifest (no source scan) |
+| Diagram | Command | Java | Go | C# | TypeScript | Kotlin | Extra input |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Class | `class` | Tree-sitter syntax analysis, no JDK | Standard `go/ast` | Tree-sitter, no .NET SDK | Tree-sitter TypeScript/TSX, no Node.js | Tree-sitter, no compiler | — |
+| Package dependencies | `package` | Tree-sitter, no JDK | Standard `go/ast` | Tree-sitter (namespaces) | Tree-sitter; directories are packages | Tree-sitter | — |
+| Static sequence | `sequence` | javac semantic analysis, **JDK 17+** | `go/types` over selected local sources | — | — | — | `--entry` |
+| Single-function activity | `activity` | javac, **JDK 17+** | `go/types` | — | — | — | `--function` |
+| Explicit state machine | `state` | javac, **JDK 17+** | `go/types` | — | — | — | `version: 1` machine YAML |
+| Explicit components | `component` | Tree-sitter, no JDK | Standard `go/ast` | Tree-sitter | Tree-sitter | Tree-sitter | `version: 1` boundary YAML |
+| Declared deployment | `deployment` | — | — | — | — | — | Compose or Kubernetes manifest (no source scan) |
 
 Requirements beyond the umlgen binary:
 
@@ -68,6 +71,10 @@ C# support (`--language csharp`, files `*.cs`) reads source syntax only: no `.cs
 - Imports resolve relative paths (`.ts`/`.tsx`/`index` inference, `.js` spellings) and `tsconfig.json` `baseUrl`/`paths`, following `extends` only by path within the repository. Bare package names (`react`, `@scope/pkg`) are external; `node_modules` and `package.json` `exports` are never read. Default, named, and namespace imports, re-exports (`export { X } from`, `export * from`), and plain aliases (`type X = Y`) are followed to the declaration; aliases themselves are not drawn.
 - Only explicit `implements` creates implementation edges; structural compatibility is not inferred. `T[]`, `Array<T>`, `Map`, `Record`, … are `*`; `T | undefined`, `T | null`, and optional members (`x?: T`, shown as `T | undefined`) are `0..1`.
 - `sequence`, `activity`, and `state` reject TypeScript with an argument error (exit 2).
+
+### Kotlin notes
+
+Kotlin analyses `.kt` files only (`*.kts` build scripts are skipped). `object`, `companion object`, `data class`, and `value class` get stereotypes; `T?` has multiplicity `0..1`. A supertype with a constructor call (`: Base()`) is inheritance, other class supertypes are interfaces unless the class has no primary constructor, in which case analysed declarations decide. In a mixed Java/Kotlin repository each run analyses one language (`--language` is required when both are found), and Java types referenced from Kotlin stay unresolved; there is no cross-language resolution.
 
 ## Installation
 
@@ -246,6 +253,8 @@ See the [sequence examples](examples/sequence/README.md) (Japanese).
 # Package dependencies aggregated into boundaries you declare
 umlgen component testdata/package/go --language go \
   --boundary-config testdata/component/go/architecture.yaml --explain -o go-component.puml
+umlgen component testdata/kotlin/compatibility/project --language kotlin \
+  --boundary-config testdata/component/kotlin/architecture.yaml -o kotlin-component.puml
 
 # Declared Compose topology, optionally mapped to those components
 umlgen deployment --manifest testdata/deployment/compose.yaml \
@@ -338,7 +347,7 @@ jobs:
       source: src/main/java
 ```
 
-Inputs include `source`, `language` (`java`, `go`, `csharp`, or `typescript`, default `java`), `depth`, `direction`, `umlgen-version`, and `relationship-report`. Pin a release tag or commit SHA instead of `@main` in production. A fenced `umlgen` block in the PR description can narrow the diff with `--include`, `--relations`, `--depth`, and `--direction`. See the [GitHub Actions guide](docs/github-actions.md) (Japanese) for inputs, outputs, and fork security notes.
+Inputs include `source`, `language` (`java`, `go`, `csharp`, `typescript`, or `kotlin`, default `java`; Kotlin needs a `umlgen-version` that supports it), `depth`, `direction`, `umlgen-version`, and `relationship-report`. Pin a release tag or commit SHA instead of `@main` in production. A fenced `umlgen` block in the PR description can narrow the diff with `--include`, `--relations`, `--depth`, and `--direction`. See the [GitHub Actions guide](docs/github-actions.md) (Japanese) for inputs, outputs, and fork security notes.
 
 ## Configuration
 

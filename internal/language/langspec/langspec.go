@@ -53,8 +53,8 @@ type Spec struct {
 	// by it.
 	Namespaces bool
 	// NullableSuffix, when set, is a type suffix that makes the type
-	// optional, such as "?" in C#'s T?; the relation multiplicity is "0..1"
-	// unless the type without it holds many values.
+	// optional, such as "?" in C#'s and Kotlin's T?; the relation
+	// multiplicity is "0..1" unless the type without it holds many values.
 	NullableSuffix string
 	// FileScopedNames reports that a declaration is visible only in its own
 	// file unless imported: Type.Module identifies the file, and the parser's
@@ -69,6 +69,9 @@ type Spec struct {
 	// the reference optional: a union containing one has multiplicity "0..1",
 	// unless exactly one other member remains and that member is "*".
 	NullTypes map[string]bool
+	// ImplicitImports are the on-demand namespaces every source file imports
+	// without a declaration, searched after explicit and on-demand imports.
+	ImplicitImports []string
 }
 
 // Java and Go have always shared one builtin and multiplicity table, so each
@@ -115,6 +118,7 @@ var (
 		BuiltinTypes:     javaGoBuiltinTypes,
 		CollectionTypes:  javaGoCollectionTypes,
 		OptionalTypes:    javaGoOptionalTypes,
+		ImplicitImports:  []string{"java.lang"},
 	}
 	Go = &Spec{
 		Name:                      "go",
@@ -177,10 +181,38 @@ var (
 		CollectionTypes:  typeScriptCollectionTypes,
 		NullTypes:        set("undefined", "null"),
 	}
+	// Kotlin shares Gradle build files with Java. Java is registered first, so
+	// a shared marker keeps selecting Java; only settings.gradle.kts alone
+	// selects Kotlin. Build scripts (*.kts) are not analysed.
+	Kotlin = &Spec{
+		Name:             "kotlin",
+		DisplayName:      "Kotlin",
+		Extensions:       []string{".kt"},
+		ProjectMarkers:   []string{"build.gradle.kts", "settings.gradle.kts"},
+		PackageSeparator: ".",
+		// "in", "out" and "suspend" are variance and function-type keywords
+		// that remain in declared type text.
+		BuiltinTypes: set(
+			"Any", "Unit", "Nothing", "Boolean", "Byte", "Short", "Int", "Long", "Float", "Double", "Char",
+			"String", "Number", "CharSequence", "UByte", "UShort", "UInt", "ULong",
+			"BooleanArray", "ByteArray", "ShortArray", "IntArray", "LongArray", "FloatArray", "DoubleArray", "CharArray",
+			"UByteArray", "UShortArray", "UIntArray", "ULongArray", "dynamic", "in", "out", "suspend",
+		),
+		CollectionTypes: set(
+			"Array", "Iterable", "MutableIterable", "Collection", "MutableCollection", "List", "MutableList",
+			"Set", "MutableSet", "Map", "MutableMap", "Sequence", "ArrayList", "HashSet", "LinkedHashSet",
+			"HashMap", "LinkedHashMap",
+		),
+		NullableSuffix: "?",
+		ImplicitImports: []string{
+			"kotlin", "kotlin.annotation", "kotlin.collections", "kotlin.comparisons", "kotlin.io",
+			"kotlin.ranges", "kotlin.sequences", "kotlin.text", "kotlin.jvm", "java.lang",
+		},
+	}
 )
 
 // registry orders languages in help, error text and detection.
-var registry = []*Spec{Java, Go, CSharp, TypeScript}
+var registry = []*Spec{Java, Go, CSharp, TypeScript, Kotlin}
 
 // All returns the registered languages in registration order. Callers must
 // not modify the result.
