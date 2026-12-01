@@ -116,7 +116,7 @@ func BindComponents(graph Graph, boundaryPath, mappingPath string) (Graph, error
 				return Graph{}, err
 			}
 			namespace := ""
-			if fields["namespace"] != nil {
+			if !absent(fields["namespace"]) {
 				namespace, err = text(fields["namespace"])
 				if err != nil {
 					return Graph{}, err
