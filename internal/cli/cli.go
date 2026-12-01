@@ -174,10 +174,28 @@ func parseCommon(args []string) (commonOptions, []string, error) {
 	return c, fs.Args(), nil
 }
 
+// parseSubcommandCommon parses the common flags (--config, -q, -v) that may
+// follow a non-diagram subcommand and returns its positional arguments.
+func parseSubcommandCommon(name string, args []string, common *commonOptions) ([]string, error) {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	registerCommonFlags(fs, common)
+	if _, err := parseDiagramFlags(fs, args); err != nil {
+		return nil, err
+	}
+	if common.verbose && common.quiet {
+		return nil, errors.New("--verbose and --quiet cannot be used together")
+	}
+	return fs.Args(), nil
+}
+
 func runInit(args []string, common commonOptions, stdout io.Writer) (int, error) {
 	if has(args, "-h") || has(args, "--help") {
 		fmt.Fprintln(stdout, "Usage:\n  umlgen init\n\nCreate a .umlgen.yaml configuration file.")
 		return exitOK, nil
+	}
+	args, err := parseSubcommandCommon("init", args, &common)
+	if err != nil {
+		return exitArgs, err
 	}
 	if len(args) > 0 {
 		return exitArgs, fmt.Errorf("init accepts no arguments")
@@ -191,14 +209,14 @@ func runInit(args []string, common commonOptions, stdout io.Writer) (int, error)
 		if os.IsExist(err) {
 			return exitArgs, fmt.Errorf("%s already exists", path)
 		}
-		return exitOutput, fmt.Errorf("failed to create configuration: %s", path)
+		return exitOutput, fmt.Errorf("failed to create configuration: %s: %w", path, err)
 	}
 	if _, err = io.WriteString(file, config.Template); err != nil {
 		file.Close()
-		return exitOutput, fmt.Errorf("failed to write configuration: %s", path)
+		return exitOutput, fmt.Errorf("failed to write configuration: %s: %w", path, err)
 	}
 	if err = file.Close(); err != nil {
-		return exitOutput, fmt.Errorf("failed to write configuration: %s", path)
+		return exitOutput, fmt.Errorf("failed to write configuration: %s: %w", path, err)
 	}
 	if !common.quiet {
 		fmt.Fprintf(stdout, "Created %s\n", path)
@@ -210,6 +228,10 @@ func runCache(args []string, common commonOptions, stdout io.Writer) (int, error
 	if has(args, "-h") || has(args, "--help") {
 		printCacheHelp(stdout)
 		return exitOK, nil
+	}
+	args, err := parseSubcommandCommon("cache", args, &common)
+	if err != nil {
+		return exitArgs, err
 	}
 	if len(args) != 1 || args[0] != "clean" {
 		return exitArgs, errors.New("cache requires the clean subcommand")

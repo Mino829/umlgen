@@ -148,7 +148,7 @@ func TestRenderJar(t *testing.T) {
 
 func TestRenderServerRequiresURL(t *testing.T) {
 	_, err := Render("svg", "diagram.puml", Config{Type: TypeServer})
-	if err == nil || !strings.Contains(err.Error(), "server_url") {
+	if err == nil || !strings.Contains(err.Error(), "server_url") || strings.Contains(err.Error(), "PLANTUML_SERVER") {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }

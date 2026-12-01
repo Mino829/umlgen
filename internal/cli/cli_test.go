@@ -2,9 +2,11 @@ package cli
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"image"
 	"image/png"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1045,5 +1047,36 @@ func TestDiffExplainUsesDeletedSourceSnapshot(t *testing.T) {
 		if !strings.Contains(stdout.String(), want) {
 			t.Errorf("missing deleted-source evidence %q:\n%s", want, stdout.String())
 		}
+	}
+}
+
+func TestInitAndCacheAcceptCommonFlags(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "x.yaml")
+	var stdout, stderr bytes.Buffer
+	if code, err := Run([]string{"init", "--config", path, "-q"}, &stdout, &stderr); err != nil || code != exitOK {
+		t.Fatalf("init --config code=%d err=%v", code, err)
+	}
+	if _, err := os.Stat(path); err != nil || stdout.Len() != 0 {
+		t.Fatalf("config not written quietly: %v stdout=%q", err, stdout.String())
+	}
+	t.Setenv("UMLGEN_CACHE_DIR", filepath.Join(dir, "cache"))
+	for _, args := range [][]string{{"cache", "clean", "-q"}, {"cache", "--config", path, "-v", "clean"}} {
+		stdout.Reset()
+		if code, err := Run(args, &stdout, &stderr); err != nil || code != exitOK {
+			t.Fatalf("%v code=%d err=%v", args, code, err)
+		}
+	}
+	if code, err := Run([]string{"cache", "clean", "-q", "-v"}, &stdout, &stderr); err == nil || code != exitArgs {
+		t.Fatalf("conflicting flags code=%d err=%v", code, err)
+	}
+}
+
+func TestInitFailureWrapsOSError(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "missing", "x.yaml")
+	var stdout, stderr bytes.Buffer
+	code, err := Run([]string{"init", "--config", path}, &stdout, &stderr)
+	if code != exitOutput || !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("code=%d err=%v", code, err)
 	}
 }

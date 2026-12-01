@@ -524,7 +524,6 @@ func TestPackageCLIRenderFailureRetainsPlantUMLWithoutImplicitServer(t *testing.
 			}))
 			defer server.Close()
 			cfg := packageCLIConfig(t, root, fmt.Sprintf("renderer:\n  type: auto\n  server_url: %q\n", server.URL))
-			t.Setenv("PLANTUML_SERVER", server.URL)
 			t.Setenv("PLANTUML_JAR", "")
 			bin := t.TempDir()
 			t.Setenv("PATH", bin)

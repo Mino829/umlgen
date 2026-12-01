@@ -59,7 +59,7 @@ func (c Config) Validate() error {
 		return fmt.Errorf("unsupported renderer: %q (supported: auto, local, jar, server)", c.Type)
 	}
 	if c.Type == TypeServer && c.ServerURL == "" {
-		return errors.New("renderer server requires a server_url or PLANTUML_SERVER environment variable")
+		return errors.New("renderer server requires renderer.server_url")
 	}
 	return nil
 }
