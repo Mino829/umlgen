@@ -377,7 +377,9 @@ try {
     $stagedInstall = Join-Path $InstallDir ('.umlgen-install-' + [Guid]::NewGuid().ToString('N') + '.tmp')
     Copy-Item -LiteralPath $umlgenSource -Destination $stagedInstall
     if ([IO.File]::Exists($target)) {
-        [IO.File]::Replace($stagedInstall, $target, $null)
+        # PowerShell converts $null to '' for string arguments, which Replace
+        # rejects; [NullString]::Value passes a real null (no backup file).
+        [IO.File]::Replace($stagedInstall, $target, [NullString]::Value)
     }
     else {
         [IO.File]::Move($stagedInstall, $target)
@@ -425,7 +427,7 @@ try {
     $stagedInstall = Join-Path $InstallDir ('.umlgen-install-' + [Guid]::NewGuid().ToString('N') + '.tmp')
     [IO.File]::WriteAllLines($stagedInstall, [string[]]@($installedFiles))
     if ([IO.File]::Exists($manifestPath)) {
-        [IO.File]::Replace($stagedInstall, $manifestPath, $null)
+        [IO.File]::Replace($stagedInstall, $manifestPath, [NullString]::Value)
     }
     else {
         [IO.File]::Move($stagedInstall, $manifestPath)
