@@ -578,6 +578,10 @@ func (v stateVisitor) Visit(n ast.Node) ast.Visitor {
 		if !v.b.targetType(t) {
 			break
 		}
+		// An elided element type of a []*T or map[K]*T literal records as *T.
+		if pointer, ok := types.Unalias(t).(*types.Pointer); ok {
+			t = pointer.Elem()
+		}
 		structure, ok := t.Underlying().(*types.Struct)
 		if !ok {
 			break

@@ -208,7 +208,7 @@ umlgen state testdata/state/go --language go \
 - `sequence` defaults to call depth 3, 30 participants, and 200 messages. Dynamic dispatch is drawn as alternatives; Go `go`/`defer` are not synchronous calls.
 - `activity` caps the graph at `--max-nodes 500`; unsupported constructs become located analysis barriers, not normal exits.
 - `state` never infers a machine from enums: solid edges come from the YAML, and source assignments appear only as dashed "unknown previous state" candidates.
-- An ambiguous `--entry`/`--function` lists candidates and exits with 2. Both accept a simple name, qualified name, signature, or `context::selector`.
+- An ambiguous `--entry`/`--function` lists candidates and exits with 2. Both accept a simple name, qualified name, signature, or `context::selector`. A Go `package main` (e.g. a `//go:build ignore` generator beside a library) uses the context `<context>#main`, so same-named declarations stay distinct.
 
 See the [sequence examples](examples/sequence/README.md) (Japanese).
 
