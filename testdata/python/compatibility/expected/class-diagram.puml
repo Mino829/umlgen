@@ -1,29 +1,29 @@
 @startuml
 
-package "shop.domain.customer" as P_1 {
+package "shop<U+002E>domain<U+002E>customer" as P_1 {
   class "Customer" as T_shop_domain_customer_Customer {
     +name: str
-    +email: str | None
-    +display_name: str
+    +email: str <U+007C> None
+    +display<U+005F>name: str
   }
 }
 
-package "shop.domain.order" as P_2 {
+package "shop<U+002E>domain<U+002E>order" as P_2 {
   class "Item" as T_shop_domain_order_Item {
     +sku: str
     +quantity: int
   }
   class "Order" as T_shop_domain_order_Order {
     +id: int
-    +customer: Optional[Customer]
-    +items: list[Item]
+    +customer: Optional<U+005B>Customer<U+005D>
+    +items: list<U+005B>Item<U+005D>
     +status: Status
     {static} +created: int
-    -__total
-    +lines(): list[Order.Line]
-    #_recalculate(): None
+    -<U+005F><U+005F>total
+    +lines(): list<U+005B>Order<U+002E>Line<U+005D>
+    #<U+005F>recalculate(): None
   }
-  class "Order.Line" as T_shop_domain_order_Order_Line {
+  class "Order<U+002E>Line" as T_shop_domain_order_Order_Line {
     +item: Item
     +price: int
   }
@@ -34,40 +34,40 @@ package "shop.domain.order" as P_2 {
   }
 }
 
-package "shop.ports" as P_3 {
+package "shop<U+002E>ports" as P_3 {
   abstract class "Notifier" as T_shop_ports_Notifier {
     {abstract} +notify(order: Order, message: str): bool
   }
   interface "Repository" as T_shop_ports_Repository {
-    +find(order_id: int): Order | None
+    +find(order<U+005F>id: int): Order <U+007C> None
     +save(order: Order): None
   }
 }
 
-package "shop.service.audit" as P_4 {
+package "shop<U+002E>service<U+002E>audit" as P_4 {
   class "AuditLog" as T_shop_service_audit_AuditLog {
-    +entries: list[Entry]
+    +entries: list<U+005B>Entry<U+005D>
     +record(message)
   }
   class "Entry" as T_shop_service_audit_Entry {
     +message: str
-    +__init__(message: str)
+    +<U+005F><U+005F>init<U+005F><U+005F>(message: str)
   }
 }
 
-package "shop.service.orders" as P_5 {
+package "shop<U+002E>service<U+002E>orders" as P_5 {
   class "EmailNotifier" as T_shop_service_orders_EmailNotifier {
-    +notify(order: orders.Order, message: str): bool
+    +notify(order: orders<U+002E>Order, message: str): bool
   }
   class "OrderService" as T_shop_service_orders_OrderService {
-    {static} +default_limit
+    {static} +default<U+005F>limit
     +repository: Repository
-    #_notifier
+    #<U+005F>notifier
     +audit: AuditLog
-    +__init__(repository: Repository, notifier: Notifier | None)
+    +<U+005F><U+005F>init<U+005F><U+005F>(repository: Repository, notifier: Notifier <U+007C> None)
     {static} +create(repository: Repository): OrderService
     {static} +describe(): str
-    +pay(order_id: int): orders.Order | None
+    +pay(order<U+005F>id: int): orders<U+002E>Order <U+007C> None
   }
 }
 
@@ -76,17 +76,17 @@ package "shop.service.orders" as P_5 {
   T_shop_domain_order_Order --> "1" T_shop_domain_order_Status : field status
   T_shop_domain_order_Order ..> "*" T_shop_domain_order_Order_Line : returns lines
   T_shop_domain_order_Order_Line --> "1" T_shop_domain_order_Item : field item
-  T_shop_ports_Notifier ..> "1" T_shop_domain_order_Order : parameter notify(order)
+  T_shop_ports_Notifier ..> "1" T_shop_domain_order_Order : parameter notify<U+0028>order<U+0029>
   T_shop_ports_Notifier <|-- T_shop_service_orders_EmailNotifier
   T_shop_ports_Repository ..> "0..1" T_shop_domain_order_Order : returns find
-  T_shop_ports_Repository ..> "1" T_shop_domain_order_Order : parameter save(order)
+  T_shop_ports_Repository ..> "1" T_shop_domain_order_Order : parameter save<U+0028>order<U+0029>
   T_shop_service_audit_AuditLog --> "*" T_shop_service_audit_Entry : field entries
-  T_shop_service_orders_EmailNotifier ..> "1" T_shop_domain_order_Order : parameter notify(order)
+  T_shop_service_orders_EmailNotifier ..> "1" T_shop_domain_order_Order : parameter notify<U+0028>order<U+0029>
   T_shop_service_orders_OrderService --> "1" T_shop_ports_Repository : field repository
   T_shop_service_orders_OrderService --> "1" T_shop_service_audit_AuditLog : field audit
   T_shop_service_orders_OrderService ..> "0..1" T_shop_domain_order_Order : returns pay
-  T_shop_service_orders_OrderService ..> "0..1" T_shop_ports_Notifier : parameter __init__(notifier)
-  T_shop_service_orders_OrderService ..> "1" T_shop_ports_Repository : parameter __init__(repository)
-  T_shop_service_orders_OrderService ..> "1" T_shop_ports_Repository : parameter create(repository)
+  T_shop_service_orders_OrderService ..> "0..1" T_shop_ports_Notifier : parameter <U+005F><U+005F>init<U+005F><U+005F><U+0028>notifier<U+0029>
+  T_shop_service_orders_OrderService ..> "1" T_shop_ports_Repository : parameter <U+005F><U+005F>init<U+005F><U+005F><U+0028>repository<U+0029>
+  T_shop_service_orders_OrderService ..> "1" T_shop_ports_Repository : parameter create<U+0028>repository<U+0029>
 
 @enduml

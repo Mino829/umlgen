@@ -10,11 +10,11 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/Mino829/umlgen/internal/config"
 	"github.com/Mino829/umlgen/internal/gitsnapshot"
 	"github.com/Mino829/umlgen/internal/language"
 	"github.com/Mino829/umlgen/internal/model"
 	"github.com/Mino829/umlgen/internal/relations"
+	"github.com/Mino829/umlgen/internal/textsafe"
 )
 
 func runRelationshipDiff(rev string, args []string, inherited commonOptions, stdout, stderr io.Writer) (int, error) {
@@ -44,11 +44,15 @@ func runRelationshipDiff(rev string, args []string, inherited commonOptions, std
 	if flags.NArg() > 1 || inherited.quiet && inherited.verbose {
 		return exitArgs, errors.New("relationship report accepts one target and mutually exclusive --quiet/--verbose")
 	}
-	cfg, loaded, err := config.Load(inherited.configPath, inherited.configPath != "")
+	cfg, _, err := loadConfig(inherited.configPath, "", suppliedPaths(nil, flags.NArg() != 0)...)
 	if err != nil {
 		return exitArgs, err
 	}
-	config.ResolvePaths(&cfg, loaded)
+	if cfg.Implicit && cfg.Output.FileSet {
+		if err := confineOutputPath(&cfg, cfg.Output.File); err != nil {
+			return exitArgs, err
+		}
+	}
 	flags.Visit(func(f *flag.Flag) { excludesSet = excludesSet || f.Name == "exclude" })
 	if excludesSet {
 		cfg.Exclude = excludes
@@ -190,7 +194,7 @@ func relationshipSnapshot(snapshot gitsnapshot.Snapshot, analysis *sourceAnalysi
 					result.failures = append(result.failures, file.Path)
 				}
 			}
-			fmt.Fprintf(stderr, "Warning: failed to parse %q (Git %s): %v\n", file.Path, snapshot.Revision, parsed.Err)
+			textsafe.Fprintf(stderr, "Warning: failed to parse %q (Git %s): %v\n", file.Path, snapshot.Revision, parsed.Err)
 			continue
 		}
 		result.parsed++
@@ -278,7 +282,7 @@ func sameRelationshipProofs(before, after []relationshipProof) bool {
 
 func writeRelationshipDiff(out io.Writer, pair gitsnapshot.Pair, language string, before, after relationshipSide, details bool) error {
 	var report strings.Builder
-	fmt.Fprintf(&report, "Class relationship changes (%s)\nBefore: %s (%d parsed, %d failed)\nAfter: %s (%d parsed, %d failed)\n", language,
+	textsafe.Fprintf(&report, "Class relationship changes (%s)\nBefore: %s (%d parsed, %d failed)\nAfter: %s (%d parsed, %d failed)\n", language,
 		pair.Before.Revision, before.parsed, before.failed+before.outsideFailed,
 		pair.After.Revision, after.parsed, after.failed+after.outsideFailed)
 	incomplete := before.failed+after.failed > 0
@@ -291,7 +295,7 @@ func writeRelationshipDiff(out io.Writer, pair gitsnapshot.Pair, language string
 		}
 	}
 	if before.outsideFailed+after.outsideFailed > 0 {
-		fmt.Fprintf(&report, "Parse failures outside the package selection: before=%d, after=%d.\n", before.outsideFailed, after.outsideFailed)
+		textsafe.Fprintf(&report, "Parse failures outside the package selection: before=%d, after=%d.\n", before.outsideFailed, after.outsideFailed)
 		if details {
 			writeRelationshipFailures(&report, "before", pair.Root, before.outsideFailures)
 			writeRelationshipFailures(&report, "after", pair.Root, after.outsideFailures)
@@ -340,7 +344,7 @@ func writeRelationshipDiff(out io.Writer, pair gitsnapshot.Pair, language string
 				status = "uncertain"
 			}
 			changed = true
-			fmt.Fprintf(&report, "%s %s -> %s [%s] (evidence: %d -> %d)\n", status, key.from, key.to, key.kind, len(old), len(current))
+			textsafe.Fprintf(&report, "%s %s -> %s [%s] (evidence: %d -> %d)\n", status, key.from, key.to, key.kind, len(old), len(current))
 			if details {
 				writeRelationshipProofs(&report, "before", pair.Root, old, before.sources)
 				writeRelationshipProofs(&report, "after", pair.Root, current, after.sources)
@@ -358,14 +362,14 @@ func writeRelationshipDiff(out io.Writer, pair gitsnapshot.Pair, language string
 
 func writeRelationshipFailures(out *strings.Builder, side, root string, failures []string) {
 	for _, file := range failures {
-		fmt.Fprintf(out, "    %s failed to parse %q\n", side, relationshipReportPath(root, file))
+		textsafe.Fprintf(out, "    %s failed to parse %q\n", side, relationshipReportPath(root, file))
 	}
 }
 
 func writeRelationshipUnresolved(out *strings.Builder, side, root string, refs []relations.ReferenceDiagnostic) {
 	for _, ref := range refs {
 		evidence := ref.Evidence
-		fmt.Fprintf(out, "  %s unresolved reference %q at %q:%d member=%q\n", side, ref.Reference,
+		textsafe.Fprintf(out, "  %s unresolved reference %q at %q:%d member=%q\n", side, ref.Reference,
 			relationshipReportPath(root, evidence.Source), evidence.Line, evidence.Member)
 	}
 }
@@ -381,7 +385,7 @@ func relationshipReportPath(root, source string) string {
 func writeRelationshipProofs(out *strings.Builder, side, root string, proofs []relationshipProof, sources map[string][]byte) {
 	for _, proof := range proofs {
 		evidence := proof.evidence
-		fmt.Fprintf(out, "  %s %q:%d member=%q type=%q inferred=%t\n", side, relationshipReportPath(root, evidence.Source), evidence.Line, evidence.Member, evidence.Type, evidence.Inferred)
+		textsafe.Fprintf(out, "  %s %q:%d member=%q type=%q inferred=%t\n", side, relationshipReportPath(root, evidence.Source), evidence.Line, evidence.Member, evidence.Type, evidence.Inferred)
 		if evidence.Line < 1 {
 			continue
 		}
@@ -392,7 +396,7 @@ func writeRelationshipProofs(out *strings.Builder, side, root string, proofs []r
 				break
 			}
 			if n >= evidence.Line {
-				fmt.Fprintf(out, "    %d | %s\n", n, bytes.TrimSuffix(line, []byte{'\r'}))
+				textsafe.Fprintf(out, "    %d | %s\n", n, bytes.TrimSuffix(line, []byte{'\r'}))
 			}
 		}
 	}

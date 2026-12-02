@@ -28,6 +28,16 @@ on:
         required: false
         default: v0.7.2
         type: string
+      umlgen-sha256:
+        description: Optional SHA-256 of umlgen-linux-amd64.tar.gz for umlgen-version; the downloaded archive must match it
+        required: false
+        default: ""
+        type: string
+      body-filters:
+        description: Honour the umlgen review-filter block in the PR body
+        required: false
+        default: true
+        type: boolean
       relationship-report:
         description: Include a text report of class relationship changes (requires a compatible released CLI)
         required: false
@@ -79,6 +89,7 @@ jobs:
       depth: ${{ inputs.depth }}
       direction: ${{ inputs.direction }}
       language: ${{ inputs.language }}
+      body-filters: ${{ inputs.body-filters }}
 
   generate:
     name: Generate PR class diagram
@@ -87,11 +98,73 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+    env:
+      # PlantUML reads no local file or URL named by diagram text. The pinned
+      # JAR renders class and package diagrams with Graphviz under this profile.
+      PLANTUML_SECURITY_PROFILE: SANDBOX
     outputs:
       artifact-url: ${{ steps.artifact.outputs.artifact-url }}
       no-source-changes: ${{ steps.sources.outputs.no-source-changes }}
       no-java-changes: ${{ steps.sources.outputs.no-java-changes }}
     steps:
+      - name: Resolve source language
+        id: language
+        shell: bash
+        env:
+          LANGUAGE: ${{ inputs.language }}
+          UMLGEN_VERSION: ${{ inputs.umlgen-version }}
+        run: |
+          set -euo pipefail
+          # A language name is not a file extension. Add one row per workflow
+          # language, matching umlgen's --language value, and allow it in
+          # umlgen-review-filters.yml. Extensions and excluded suffixes are
+          # space-separated lists. newer_than names the last release without
+          # the language; leave it empty once every supported CLI has it.
+          newer_than=
+          case "$LANGUAGE" in
+            java) display_name=Java extensions=.java excluded_suffixes= ;;
+            go) display_name=Go extensions=.go excluded_suffixes=_test.go ;;
+            csharp)
+              display_name=C# extensions=.cs newer_than=v0.7.2
+              excluded_suffixes='.g.cs .g.i.cs .designer.cs .assemblyinfo.cs .assemblyattributes.cs'
+              ;;
+            typescript)
+              display_name=TypeScript extensions='.ts .tsx' newer_than=v0.7.2
+              excluded_suffixes='.d.ts .test.ts .spec.ts .test.tsx .spec.tsx'
+              ;;
+            # Kotlin build scripts (*.kts) do not end in .kt and are not sources.
+            kotlin) display_name=Kotlin extensions=.kt excluded_suffixes= newer_than=v0.7.2 ;;
+            python) display_name=Python extensions=.py excluded_suffixes= newer_than=v0.7.2 ;;
+            *)
+              echo "::error::Unsupported workflow language: $LANGUAGE"
+              exit 1
+              ;;
+          esac
+          # Report a CLI that predates the language before anything is
+          # downloaded. Tags that are not vX.Y.Z are left to the download step.
+          if [[ -n "$newer_than" && "$UMLGEN_VERSION" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)([-+].*)?$ ]]; then
+            selected=("${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}")
+            IFS=. read -r -a floor <<< "${newer_than#v}"
+            newer=false
+            for index in 0 1 2; do
+              if (( 10#${selected[index]} > 10#${floor[index]} )); then
+                newer=true
+                break
+              elif (( 10#${selected[index]} < 10#${floor[index]} )); then
+                break
+              fi
+            done
+            if [[ "$newer" != true ]]; then
+              echo "::error::language $LANGUAGE needs an umlgen release newer than $newer_than, but umlgen-version is $UMLGEN_VERSION. Set umlgen-version to a release that supports $display_name."
+              exit 1
+            fi
+          fi
+          {
+            echo "display-name=$display_name"
+            echo "extensions=$extensions"
+            echo "excluded-suffixes=$excluded_suffixes"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Check out pull request
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -117,9 +190,16 @@ jobs:
           BASE_SHA="$(git rev-parse --verify --end-of-options "${BASE_SHA}^{commit}")"
           HEAD_SHA="$(git rev-parse --verify --end-of-options "${HEAD_SHA}^{commit}")"
           COMPARISON_BASE_SHA="$(git merge-base "$BASE_SHA" "$HEAD_SHA")"
+          # Compare the tree entries (mode, type and object) of the repository
+          # configuration, independent of diff attributes.
+          config_changed=false
+          if [[ "$(git ls-tree "$COMPARISON_BASE_SHA" -- .umlgen.yaml)" != "$(git ls-tree "$HEAD_SHA" -- .umlgen.yaml)" ]]; then
+            config_changed=true
+          fi
           echo "base-sha=$BASE_SHA" >> "$GITHUB_OUTPUT"
           echo "head-sha=$HEAD_SHA" >> "$GITHUB_OUTPUT"
           echo "comparison-base-sha=$COMPARISON_BASE_SHA" >> "$GITHUB_OUTPUT"
+          echo "config-changed=$config_changed" >> "$GITHUB_OUTPUT"
 
       - name: Prepare review receipt
         id: receipt
@@ -130,6 +210,7 @@ jobs:
           BASE_SHA: ${{ steps.revisions.outputs.base-sha }}
           HEAD_SHA: ${{ steps.revisions.outputs.head-sha }}
           COMPARISON_BASE_SHA: ${{ steps.revisions.outputs.comparison-base-sha }}
+          CONFIG_CHANGED: ${{ steps.revisions.outputs.config-changed }}
           SOURCE: ${{ inputs.source }}
           LANGUAGE: ${{ inputs.language }}
           UMLGEN_VERSION: ${{ inputs.umlgen-version }}
@@ -149,12 +230,13 @@ jobs:
               base_sha: process.env.BASE_SHA,
               head_sha: process.env.HEAD_SHA,
               comparison_base_sha: process.env.COMPARISON_BASE_SHA,
+              config_changed_in_pr: process.env.CONFIG_CHANGED === 'true',
               source_path: process.env.SOURCE,
               language: process.env.LANGUAGE,
               umlgen_version: process.env.UMLGEN_VERSION,
               run_id: process.env.GITHUB_RUN_ID,
               run_attempt: process.env.GITHUB_RUN_ATTEMPT,
-              full_diagram: 'Unfiltered PR-head context; repository configuration still applies.'
+              full_diagram: 'Unfiltered PR-head context; the merge-base repository configuration still applies.'
             };
             fs.writeFileSync(path.join(output, 'review-scope.json'),
               JSON.stringify(receipt, null, 2) + '\n', {mode: 0o600});
@@ -165,41 +247,34 @@ jobs:
           HEAD_SHA: ${{ steps.revisions.outputs.head-sha }}
         run: git checkout --detach "$HEAD_SHA"
 
-      - name: Resolve source language
-        id: language
+      - name: Select merge-base repository configuration
+        id: config
         shell: bash
         env:
-          LANGUAGE: ${{ inputs.language }}
+          COMPARISON_BASE_SHA: ${{ steps.revisions.outputs.comparison-base-sha }}
+          CONFIG_CHANGED: ${{ steps.revisions.outputs.config-changed }}
         run: |
           set -euo pipefail
-          # A language name is not a file extension. Add one row per workflow
-          # language, matching umlgen's --language value, and allow it in
-          # umlgen-review-filters.yml. Extensions and excluded suffixes are
-          # space-separated lists.
-          case "$LANGUAGE" in
-            java) display_name=Java extensions=.java excluded_suffixes= ;;
-            go) display_name=Go extensions=.go excluded_suffixes=_test.go ;;
-            csharp)
-              display_name=C# extensions=.cs
-              excluded_suffixes='.g.cs .g.i.cs .designer.cs .assemblyinfo.cs .assemblyattributes.cs'
+          # The pull request must not choose the settings of its own review
+          # diagrams, so every umlgen run reads .umlgen.yaml as of the
+          # comparison merge-base. The copy stays in the repository root, where
+          # paths inside the configuration resolve as they do for .umlgen.yaml.
+          config="$(mktemp "$GITHUB_WORKSPACE/.umlgen-review-config.XXXXXXXX")"
+          entry="$(git ls-tree "$COMPARISON_BASE_SHA" -- .umlgen.yaml)"
+          case "$entry" in
+            '') echo '{}' > "$config" ;;
+            '100644 blob '*|'100755 blob '*)
+              git cat-file blob "$COMPARISON_BASE_SHA:.umlgen.yaml" > "$config"
               ;;
-            typescript)
-              display_name=TypeScript extensions='.ts .tsx'
-              excluded_suffixes='.d.ts .test.ts .spec.ts .test.tsx .spec.tsx'
-              ;;
-            # Kotlin build scripts (*.kts) do not end in .kt and are not sources.
-            kotlin) display_name=Kotlin extensions=.kt excluded_suffixes= ;;
-            python) display_name=Python extensions=.py excluded_suffixes= ;;
             *)
-              echo "::error::Unsupported workflow language: $LANGUAGE"
+              echo '::error::.umlgen.yaml at the comparison merge-base must be a regular file.'
               exit 1
               ;;
           esac
-          {
-            echo "display-name=$display_name"
-            echo "extensions=$extensions"
-            echo "excluded-suffixes=$excluded_suffixes"
-          } >> "$GITHUB_OUTPUT"
+          if [[ "$CONFIG_CHANGED" == true ]]; then
+            echo '::notice::This pull request changes .umlgen.yaml. The diagrams use the comparison merge-base version, not the version at PR head.'
+          fi
+          echo "path=$config" >> "$GITHUB_OUTPUT"
 
       - name: Detect changed and current source paths
         id: sources
@@ -254,12 +329,24 @@ jobs:
           echo "head-has-source=$head_has_source" >> "$GITHUB_OUTPUT"
 
       - name: Download and verify umlgen
+        id: download
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           UMLGEN_VERSION: ${{ inputs.umlgen-version }}
+          UMLGEN_SHA256: ${{ inputs.umlgen-sha256 }}
+          # Archive digest recorded for the default umlgen-version.
+          # scripts/update-package-managers.py rewrites that default and both
+          # values together from the published release.
+          PINNED_UMLGEN_VERSION: v0.7.2
+          PINNED_UMLGEN_SHA256: b02989d15c489183dd4e0409f23352becde3d825734c3cdccdf2e40454ffe184
         run: |
           set -euo pipefail
+          expected_sha256="$(tr 'A-F' 'a-f' <<< "$UMLGEN_SHA256")"
+          if [[ -n "$expected_sha256" && ! "$expected_sha256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo '::error::umlgen-sha256 must be the 64 hexadecimal characters of a SHA-256 digest.'
+            exit 1
+          fi
           INSTALL_DIR="$RUNNER_TEMP/umlgen"
           mkdir -p "$INSTALL_DIR"
           gh release download "$UMLGEN_VERSION" \
@@ -269,10 +356,71 @@ jobs:
             --dir "$INSTALL_DIR"
           (
             cd "$INSTALL_DIR"
-            grep '  umlgen-linux-amd64.tar.gz$' SHA256SUMS.txt | sha256sum -c -
-            tar -xzf umlgen-linux-amd64.tar.gz
+            archive=umlgen-linux-amd64.tar.gz
+            manifest_sha256="$(awk -v name="$archive" '$2 == name || $2 == "*" name {print tolower($1)}' SHA256SUMS.txt)"
+            if [[ ! "$manifest_sha256" =~ ^[0-9a-f]{64}$ ]]; then
+              echo "::error::Expected one SHA-256 entry for $archive in SHA256SUMS.txt."
+              exit 1
+            fi
+            actual_sha256="$(sha256sum "$archive")"
+            actual_sha256="${actual_sha256%% *}"
+            if [[ "$actual_sha256" != "$manifest_sha256" ]]; then
+              echo "::error::The $archive digest does not match SHA256SUMS.txt."
+              exit 1
+            fi
+            if [[ "$UMLGEN_VERSION" == "$PINNED_UMLGEN_VERSION" && "$actual_sha256" != "$PINNED_UMLGEN_SHA256" ]]; then
+              echo "::error::The $archive digest does not match the workflow's recorded digest."
+              exit 1
+            fi
+            if [[ -n "$expected_sha256" && "$actual_sha256" != "$expected_sha256" ]]; then
+              echo "::error::The $archive digest does not match umlgen-sha256."
+              exit 1
+            fi
+            if [[ "$UMLGEN_VERSION" != "$PINNED_UMLGEN_VERSION" && -z "$expected_sha256" ]]; then
+              echo "::notice::umlgen $UMLGEN_VERSION was checked against the SHA256SUMS.txt of its own release only. Pass umlgen-sha256 to pin the archive."
+            fi
+            tar -xzf "$archive"
           )
           chmod +x "$INSTALL_DIR/umlgen-linux-amd64"
+
+      - name: Install the CLI output guard
+        id: guard
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/umlgen"
+          # umlgen diagnostics can quote file names and source text of the pull
+          # request, and the runner reads log lines that start with "::" as
+          # workflow commands. Every CLI run therefore goes through this
+          # wrapper, which stops command processing for all CLI output under a
+          # token that no input can predict.
+          cat > "$RUNNER_TEMP/umlgen/umlgen-guarded" <<'GUARD'
+          #!/usr/bin/env bash
+          # Usage: umlgen-guarded <stdout> <stderr-file> <umlgen arguments>...
+          # <stdout> is a file for the CLI's standard output, or "-" to log it.
+          # Standard error is saved in <stderr-file> and then logged. Everything
+          # is logged on standard output, between the stop-commands markers.
+          set -uo pipefail
+          stdout="$1" diagnostics="$2"
+          shift 2
+          token="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
+          if [[ "${#token}" != 64 ]]; then
+            echo 'umlgen-guarded: cannot create a stop-commands token' >&2
+            exit 70
+          fi
+          echo "::stop-commands::$token"
+          status=0
+          if [[ "$stdout" == - ]]; then
+            "${0%/*}/umlgen-linux-amd64" "$@" 2> "$diagnostics" || status=$?
+          else
+            "${0%/*}/umlgen-linux-amd64" "$@" > "$stdout" 2> "$diagnostics" || status=$?
+          fi
+          cat -- "$diagnostics" || true
+          # Start a new line so that the closing marker is always recognised.
+          printf '\n::%s::\n' "$token"
+          exit "$status"
+          GUARD
+          chmod +x "$RUNNER_TEMP/umlgen/umlgen-guarded"
 
       - name: Install verified PlantUML
         shell: bash
@@ -299,11 +447,12 @@ jobs:
           LANGUAGE_NAME: ${{ steps.language.outputs.display-name }}
           NO_SOURCE_CHANGES: ${{ steps.sources.outputs.no-source-changes }}
           REVIEW_ARGS_FILE: ${{ runner.temp }}/umlgen-review-args
+          REVIEW_CONFIG: ${{ steps.config.outputs.path }}
         run: |
           set -euo pipefail
           OUTPUT_DIR="$RUNNER_TEMP/umlgen-pr-diff"
           language_name="$LANGUAGE_NAME"
-          UMLGEN_BIN="$RUNNER_TEMP/umlgen/umlgen-linux-amd64"
+          UMLGEN="$RUNNER_TEMP/umlgen/umlgen-guarded"
           mkdir -p "$OUTPUT_DIR"
           REVIEW_ARGS=()
           while IFS= read -r -d '' argument; do
@@ -325,16 +474,16 @@ jobs:
             if [[ ! -e "$SOURCE" ]]; then
               mkdir -p -- "$SOURCE"
             fi
-            if "$UMLGEN_BIN" diff "$BASE_SHA...$HEAD_SHA" \
+            umlgen_exit=0
+            "$UMLGEN" - "$OUTPUT_DIR/umlgen.stderr" diff "$BASE_SHA...$HEAD_SHA" \
               "${REVIEW_ARGS[@]}" \
+              --config "$REVIEW_CONFIG" \
               --language "$LANGUAGE" \
               --format svg \
               --renderer=jar \
               --output "$OUTPUT_DIR/change-diagram.puml" \
-              --quiet -- "$SOURCE" 2> "$OUTPUT_DIR/umlgen.stderr"; then
-              cat "$OUTPUT_DIR/umlgen.stderr" >&2
-            else
-              umlgen_exit=$?
+              --quiet -- "$SOURCE" || umlgen_exit=$?
+            if [[ "$umlgen_exit" != 0 ]]; then
               umlgen_stderr="$(cat "$OUTPUT_DIR/umlgen.stderr")"
               if [[ "$umlgen_exit" == 1 && "$umlgen_stderr" == *"no $language_name files found"* ]]; then
                 emit_placeholder_diagram "All $language_name files excluded in the selected path"
@@ -345,7 +494,6 @@ jobs:
                 emit_placeholder_diagram 'No displayable changed Java types in the selected path'
                 echo "::notice::No displayable changed Java types were found."
               else
-                cat "$OUTPUT_DIR/umlgen.stderr" >&2
                 exit "$umlgen_exit"
               fi
             fi
@@ -362,20 +510,21 @@ jobs:
           LANGUAGE: ${{ inputs.language }}
           LANGUAGE_NAME: ${{ steps.language.outputs.display-name }}
           HEAD_HAS_SOURCE: ${{ steps.sources.outputs.head-has-source }}
+          REVIEW_CONFIG: ${{ steps.config.outputs.path }}
         run: |
           set -euo pipefail
           OUTPUT_DIR="$RUNNER_TEMP/umlgen-pr-diff"
           language_name="$LANGUAGE_NAME"
           if [[ "$HEAD_HAS_SOURCE" == true ]]; then
-            if "$RUNNER_TEMP/umlgen/umlgen-linux-amd64" class \
+            umlgen_exit=0
+            "$RUNNER_TEMP/umlgen/umlgen-guarded" - "$OUTPUT_DIR/umlgen-full.stderr" class \
+              --config "$REVIEW_CONFIG" \
               --language "$LANGUAGE" \
               --format svg \
               --renderer=jar \
               --output "$OUTPUT_DIR/full-diagram.puml" \
-              --quiet -- "$SOURCE" 2> "$OUTPUT_DIR/umlgen-full.stderr"; then
-              cat "$OUTPUT_DIR/umlgen-full.stderr" >&2
-            else
-              umlgen_exit=$?
+              --quiet -- "$SOURCE" || umlgen_exit=$?
+            if [[ "$umlgen_exit" != 0 ]]; then
               umlgen_stderr="$(cat "$OUTPUT_DIR/umlgen-full.stderr")"
               if [[ "$umlgen_exit" == 1 && "$umlgen_stderr" == *"no $language_name files found"* ]]; then
                 placeholder_msg="All $language_name files excluded in the selected path at PR head"
@@ -384,7 +533,6 @@ jobs:
                 placeholder_msg="No displayable $language_name types in the selected path at PR head"
               else
                 # Unrecoverable error - propagate it
-                cat "$OUTPUT_DIR/umlgen-full.stderr" >&2
                 exit "$umlgen_exit"
               fi
               printf '%s\n' \
@@ -417,10 +565,11 @@ jobs:
           SOURCE: ${{ inputs.source }}
           LANGUAGE: ${{ inputs.language }}
           REVIEW_ARGS_FILE: ${{ runner.temp }}/umlgen-review-args
+          REVIEW_CONFIG: ${{ steps.config.outputs.path }}
         run: |
           set -euo pipefail
           report="$RUNNER_TEMP/umlgen-relationship-report"
-          args=(--report relationships --language "$LANGUAGE" --quiet)
+          args=(--report relationships --config "$REVIEW_CONFIG" --language "$LANGUAGE" --quiet)
           # The validated review arguments are flag/value pairs. Only these two
           # filters apply to the snapshot report, not class-diagram traversal.
           while IFS= read -r -d '' flag && IFS= read -r -d '' value; do
@@ -429,8 +578,8 @@ jobs:
             esac
           done < "$REVIEW_ARGS_FILE"
           umlgen_exit=0
-          "$RUNNER_TEMP/umlgen/umlgen-linux-amd64" diff "$COMPARISON_BASE_SHA..$HEAD_SHA" \
-            "${args[@]}" -- "$SOURCE" > "$report" || umlgen_exit=$?
+          "$RUNNER_TEMP/umlgen/umlgen-guarded" "$report" "$RUNNER_TEMP/umlgen-relationship.stderr" \
+            diff "$COMPARISON_BASE_SHA..$HEAD_SHA" "${args[@]}" -- "$SOURCE" || umlgen_exit=$?
           case "$umlgen_exit" in
             0|3) ;;
             2)
@@ -510,6 +659,7 @@ jobs:
               ['Base commit', receipt.base_sha],
               ['Comparison merge-base', receipt.comparison_base_sha],
               ['Head commit', receipt.head_sha],
+              ['.umlgen.yaml changed in PR', receipt.config_changed_in_pr],
               ['Selected source path', receipt.source_path],
               ['Released CLI', receipt.umlgen_version],
               ['PR body SHA-256', receipt.body_sha256],
@@ -526,6 +676,7 @@ jobs:
               receipt.relationship_report_status ?
                 'The change diagram uses all listed arguments; the relationship report uses only include/relations. Unset include/relations preserve the released CLI and repository-config defaults.' :
                 'Arguments apply only to the change diagram. Unset include/relations preserve the released CLI and repository-config defaults.',
+              'Repository configuration is read from the comparison merge-base, so a change to .umlgen.yaml in this pull request does not affect its own diagrams.',
               '<pre>' + escape(JSON.stringify(receipt.arguments, null, 2)) + '</pre>', '',
               'The full diagram is unfiltered PR-head context, not the filtered review result.',
               'Artifacts belong to this run and body digest; older runs are historical results, not a mutable latest diagram.', ''

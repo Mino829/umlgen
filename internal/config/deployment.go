@@ -3,7 +3,6 @@ package config
 import (
 	"fmt"
 	"gopkg.in/yaml.v3"
-	"path/filepath"
 )
 
 // DeploymentDiagramConfig selects explicitly declared topology inputs.
@@ -41,12 +40,4 @@ func validateDeploymentDiagram(node *yaml.Node) error {
 		}
 	}
 	return nil
-}
-
-func resolveDeploymentPaths(c *DeploymentDiagramConfig, base string) {
-	for _, path := range []*string{&c.Manifest, &c.BoundaryConfig, &c.MappingConfig} {
-		if *path != "" && !filepath.IsAbs(*path) {
-			*path = filepath.Join(base, *path)
-		}
-	}
 }

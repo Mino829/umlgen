@@ -29,7 +29,13 @@ We aim to acknowledge reports within 72 hours and will provide updates on our in
 
 `umlgen` is designed to run locally and does not send source code to external services by default. Source files are parsed locally, and generated PlantUML/SVG outputs are written to the local file system.
 
-The GitHub Actions reusable workflow (`.github/workflows/umlgen-pr-diff.yml`) downloads a pre-built `umlgen` binary from this repository's releases and verifies its SHA-256 checksum before execution.
+The [GitHub Actions reusable workflow](docs/github-actions.md) uses the comparison merge-base's `.umlgen.yaml` for both diagrams and the optional relationship report. If that commit has no config, it uses CLI defaults. The receipt and run summary say whether the PR changes that file. Only the documented PR-body filters are allowed; fences in HTML comments are ignored, and callers can disable body filters entirely. PlantUML runs locally under its `SANDBOX` profile using a SHA-256-pinned JAR.
+
+Before extracting the Linux amd64 `umlgen` archive, the workflow checks its SHA-256 against `SHA256SUMS.txt` from the same GitHub Release. The default CLI version must also match the digest recorded in the workflow. If the caller supplies `umlgen-sha256`, that digest must match too. Other versions without a caller-supplied digest are checked only against their release's checksum file. A matching checksum from the same release does not independently establish provenance.
+
+The [release workflow](.github/workflows/release.yml) requires the tagged commit to be on `origin/main`, disables shared Go caches for the release build, and creates a GitHub build provenance attestation for each release archive before publishing. For an attested release, users can verify a downloaded archive with `gh attestation verify <archive> --repo Mino829/umlgen`. The reusable workflow's checksum checks do not verify attestations.
+
+The online Windows installer checks the `umlgen` archive against the Release API's asset digest. Its optional native PlantUML download is pinned to a version and digest in the script; selecting a different version requires its SHA-256. The macOS installer checks the archive against the release's checksum file and follows only HTTPS download redirects.
 
 ## Disclosure Policy
 

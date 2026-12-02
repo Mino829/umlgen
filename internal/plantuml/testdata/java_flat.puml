@@ -3,20 +3,20 @@ title Release <U+0023>13
 
 class "Bootstrap" as T_Bootstrap {
 }
-package "com.acme.api" as P_1 {
+package "com<U+002E>acme<U+002E>api" as P_1 {
   class "Service" as T_com_acme_api_Service #palegreen {
-    -repository: com.acme.store.Repository
+    -repository: com<U+002E>acme<U+002E>store<U+002E>Repository
   }
   interface "UseCase" as T_com_acme_api_UseCase {
   }
 }
 
-package "com.acme.store" as P_2 {
+package "com<U+002E>acme<U+002E>store" as P_2 {
   interface "Repository" as T_com_acme_store_Repository #lightcoral {
   }
 }
 
-package "org.example.api" as P_3 {
+package "org<U+002E>example<U+002E>api" as P_3 {
   class "Service" as T_org_example_api_Service #lightyellow {
   }
 }

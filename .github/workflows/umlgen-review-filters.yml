@@ -18,6 +18,11 @@ on:
         required: false
         default: java
         type: string
+      body-filters:
+        description: Honour the umlgen review-filter block in the PR body
+        required: false
+        default: true
+        type: boolean
     outputs:
       args-json:
         description: Validated change-diagram arguments as a JSON string array
@@ -47,6 +52,7 @@ jobs:
           INPUT_DEPTH: ${{ inputs.depth }}
           INPUT_DIRECTION: ${{ inputs.direction }}
           INPUT_LANGUAGE: ${{ inputs.language }}
+          INPUT_BODY_FILTERS: ${{ inputs.body-filters }}
         with:
           script: |
             const fs = require('node:fs');
@@ -61,7 +67,22 @@ jobs:
               if (Buffer.byteLength(body, 'utf8') > 256 * 1024) {
                 fail('PR body exceeds the 256 KiB limit.');
               }
+              // GitHub renders a fence inside a raw HTML block (a comment, a
+              // declaration, or tags up to the next blank line) as hidden or
+              // literal text, never as a code block, so it must not carry
+              // review filters. Each row is a CommonMark start condition and
+              // the pattern of the line that ends the block; null ends it at
+              // the next blank line.
+              const htmlBlocks = [
+                [/^<(?:script|pre|style|textarea)(?:[ \t>]|$)/i, /<\/(?:script|pre|style|textarea)>/i],
+                [/^<!--/, /-->/],
+                [/^<\?/, /\?>/],
+                [/^<!\[CDATA\[/, /\]\]>/],
+                [/^<![A-Za-z]/, />/],
+                [/^<\/?[A-Za-z][A-Za-z0-9-]*(?:[ \t]|\/?>|$)/, null],
+              ];
               let fence = null;
+              let html = null;
               let block = null;
               let blockBytes = 0;
               let count = 0;
@@ -79,6 +100,22 @@ jobs:
                       fail('Review-filter block exceeds the 8 KiB limit.');
                     }
                     block.push(rawLine);
+                  }
+                  continue;
+                }
+                if (html !== null) {
+                  if (html.end === null ? /^[ \t]*$/.test(line) : html.end.test(line)) {
+                    html = null;
+                  }
+                  continue;
+                }
+                // A list item can hold an HTML block, so skip its markers.
+                const content = line.replace(/^[ \t]*(?:(?:[-+*]|[0-9]{1,9}[.)])[ \t]+)*/, '');
+                const start = htmlBlocks.find(([pattern]) => pattern.test(content));
+                if (start) {
+                  // A comment or declaration can end on its opening line.
+                  if (start[1] === null || !start[1].test(content)) {
+                    html = { end: start[1] };
                   }
                   continue;
                 }
@@ -238,12 +275,16 @@ jobs:
               if (!directions.has(defaultDirection)) {
                 fail('Workflow direction must be in, out, or both.');
               }
+              const bodyFilters = process.env.INPUT_BODY_FILTERS;
+              if (bodyFilters !== 'true' && bodyFilters !== 'false') {
+                fail('Workflow body-filters must be true or false.');
+              }
               const event = JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
               const body = event.pull_request?.body ?? '';
               if (typeof body !== 'string') {
                 fail('PR body must be text.');
               }
-              const block = reviewBlock(body);
+              const block = bodyFilters === 'true' ? reviewBlock(body) : null;
               const values = block === null ? new Map() : overrides(tokenize(block));
               const filters = { depth: defaultDepth, direction: defaultDirection, include: null, relations: null };
 

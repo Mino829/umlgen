@@ -7,6 +7,7 @@ import (
 
 	"github.com/Mino829/umlgen/internal/model"
 	"github.com/Mino829/umlgen/internal/relations"
+	"github.com/Mino829/umlgen/internal/textsafe"
 )
 
 // Source is the exact input captured for this analysis, not a path to reread.
@@ -44,11 +45,11 @@ func Format(report Report) string {
 	var out strings.Builder
 	fmt.Fprintln(&out, "Relationship explanations:")
 	fmt.Fprintln(&out, "\nAnalysis scope:")
-	fmt.Fprintf(&out, "  Targets: %s\n", listed(report.Scope.Targets, "(none supplied)"))
-	fmt.Fprintf(&out, "  Selected files: %d\n", report.Scope.Files)
-	fmt.Fprintf(&out, "  Language: %s\n", specified(report.Scope.Language, "(not specified)"))
-	fmt.Fprintf(&out, "  Include: %s\n", specified(report.Scope.Include, "(no filter)"))
-	fmt.Fprintf(&out, "  Exclude: %s\n", listed(report.Scope.Excludes, "(none)"))
+	textsafe.Fprintf(&out, "  Targets: %s\n", listed(report.Scope.Targets, "(none supplied)"))
+	textsafe.Fprintf(&out, "  Selected files: %d\n", report.Scope.Files)
+	textsafe.Fprintf(&out, "  Language: %s\n", specified(report.Scope.Language, "(not specified)"))
+	textsafe.Fprintf(&out, "  Include: %s\n", specified(report.Scope.Include, "(no filter)"))
+	textsafe.Fprintf(&out, "  Exclude: %s\n", listed(report.Scope.Excludes, "(none)"))
 	fmt.Fprintln(&out, "  Only selected files are parsed; sources outside file selection and external dependency sources are not loaded.")
 	fmt.Fprintln(&out, "  Package/include and display filters can hide declarations that were parsed.")
 	fmt.Fprintln(&out, "  No displayed edge does not imply no dependencies; this report is limited to the selected analysis and display filters.")
@@ -56,26 +57,26 @@ func Format(report Report) string {
 	if len(report.Failures) > 0 {
 		fmt.Fprintln(&out, "\nAnalysis failures:")
 		for _, failure := range report.Failures {
-			fmt.Fprintf(&out, "  %s (%s): %s\n", specified(failure.Source, "(source unknown)"), origin(failure.Origin), failure.Message)
+			textsafe.Fprintf(&out, "  %s (%s): %s\n", specified(failure.Source, "(source unknown)"), origin(failure.Origin), failure.Message)
 		}
 		fmt.Fprintln(&out, "  Analysis is incomplete. Failed inputs cannot establish the absence of dependencies.")
 	}
 
 	renderer := sourceRenderer{sources: report.Sources, lines: make(map[string][]string)}
 	for _, relation := range report.Analysis.Relations {
-		fmt.Fprintf(&out, "\n%s -> %s [%s", relation.From, relation.To, relation.Kind)
+		textsafe.Fprintf(&out, "\n%s -> %s [%s", relation.From, relation.To, relation.Kind)
 		if relation.Label != "" {
-			fmt.Fprintf(&out, ", label=%q", relation.Label)
+			textsafe.Fprintf(&out, ", label=%q", relation.Label)
 		}
 		if relation.Multiplicity != "" {
-			fmt.Fprintf(&out, ", multiplicity=%s", relation.Multiplicity)
+			textsafe.Fprintf(&out, ", multiplicity=%s", relation.Multiplicity)
 		}
 		fmt.Fprintln(&out, "]")
 		if len(relation.Evidence) == 0 {
 			fmt.Fprintln(&out, "  Declaration evidence was not supplied.")
 		}
 		for _, evidence := range relation.Evidence {
-			fmt.Fprintf(&out, "  %s:%d: %s\n", specified(evidence.Source, "(source unknown)"), evidence.Line, reason(relation, evidence))
+			textsafe.Fprintf(&out, "  %s:%d: %s\n", specified(evidence.Source, "(source unknown)"), evidence.Line, reason(relation, evidence))
 			renderer.snippet(&out, evidence)
 		}
 	}
@@ -94,17 +95,17 @@ func Format(report Report) string {
 				continue
 			}
 			if !shown {
-				fmt.Fprintf(&out, "\n%s:\n  %s\n", category.heading, category.note)
+				textsafe.Fprintf(&out, "\n%s:\n  %s\n", category.heading, category.note)
 				shown = true
 			}
-			fmt.Fprintf(&out, "  %s [%s, %s]: reference=%q", diagnostic.From, diagnostic.Kind, diagnostic.Status, diagnostic.Reference)
+			textsafe.Fprintf(&out, "  %s [%s, %s]: reference=%q", diagnostic.From, diagnostic.Kind, diagnostic.Status, diagnostic.Reference)
 			if diagnostic.Target != "" {
-				fmt.Fprintf(&out, ", target=%s", diagnostic.Target)
+				textsafe.Fprintf(&out, ", target=%s", diagnostic.Target)
 			}
 			if diagnostic.Evidence.Member != "" {
-				fmt.Fprintf(&out, ", member=%q", diagnostic.Evidence.Member)
+				textsafe.Fprintf(&out, ", member=%q", diagnostic.Evidence.Member)
 			}
-			fmt.Fprintf(&out, " at %s:%d\n", specified(diagnostic.Evidence.Source, "(source unknown)"), diagnostic.Evidence.Line)
+			textsafe.Fprintf(&out, " at %s:%d\n", specified(diagnostic.Evidence.Source, "(source unknown)"), diagnostic.Evidence.Line)
 			renderer.snippet(&out, diagnostic.Evidence)
 		}
 	}
@@ -187,12 +188,12 @@ func (r *sourceRenderer) snippet(out *strings.Builder, evidence relations.Eviden
 		r.lines[evidence.Source] = lines
 	}
 	if evidence.Line < 1 || evidence.Line > len(lines) {
-		fmt.Fprintf(out, "    Source snippet unavailable (%s): line %d is outside the captured snapshot (%d lines).\n", origin(source.Origin), evidence.Line, len(lines))
+		textsafe.Fprintf(out, "    Source snippet unavailable (%s): line %d is outside the captured snapshot (%d lines).\n", origin(source.Origin), evidence.Line, len(lines))
 		return
 	}
-	fmt.Fprintf(out, "    Source snippet (%s; up to 3 lines from the declaration, not necessarily the whole declaration):\n", origin(source.Origin))
+	textsafe.Fprintf(out, "    Source snippet (%s; up to 3 lines from the declaration, not necessarily the whole declaration):\n", origin(source.Origin))
 	for index := evidence.Line - 1; index < len(lines) && index-evidence.Line+1 < 3; index++ {
-		fmt.Fprintf(out, "      %d | %s\n", index+1, strings.TrimSuffix(lines[index], "\r"))
+		textsafe.Fprintf(out, "      %d | %s\n", index+1, strings.TrimSuffix(lines[index], "\r"))
 	}
 }
 

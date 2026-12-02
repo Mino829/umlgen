@@ -7,7 +7,6 @@ package typescript
 
 import (
 	"fmt"
-	"os"
 	"sort"
 	"strings"
 
@@ -16,6 +15,7 @@ import (
 
 	"github.com/Mino829/umlgen/internal/language/langspec"
 	"github.com/Mino829/umlgen/internal/model"
+	"github.com/Mino829/umlgen/internal/scanner"
 )
 
 // SchemaVersion identifies the persisted TypeScript source-unit syntax model.
@@ -23,7 +23,7 @@ const SchemaVersion = "typescript-tree-sitter-v1"
 
 // ParseFile parses a TypeScript or TSX file.
 func ParseFile(path string) (*model.SourceUnit, error) {
-	source, err := os.ReadFile(path)
+	source, err := scanner.ReadSource(path)
 	if err != nil {
 		return nil, err
 	}
@@ -331,9 +331,14 @@ func (p *fileParser) typeDeclaration(node *sitter.Node, enclosing []string, expo
 		t.Kind = model.Enum
 		if body := node.ChildByFieldName("body"); body != nil {
 			for i := uint(0); i < body.NamedChildCount(); i++ {
+				// Only members are values; comments are named children too.
 				member := body.NamedChild(i)
-				if member.Kind() == "enum_assignment" {
+				switch member.Kind() {
+				case "enum_assignment":
 					member = member.ChildByFieldName("name")
+				case "property_identifier", "private_property_identifier", "string", "number", "computed_property_name":
+				default:
+					continue
 				}
 				if member != nil {
 					t.EnumValues = append(t.EnumValues, stringOrIdentifier(member, p.source))

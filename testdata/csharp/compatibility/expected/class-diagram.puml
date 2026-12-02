@@ -1,49 +1,49 @@
 @startuml
 
-package "Shop.Application" as P_1 {
+package "Shop<U+002E>Application" as P_1 {
   interface "IOrderService" as T_Shop_Application_IOrderService {
     +PlaceAsync(order: Order): Task
   }
   class "OrderService" as T_Shop_Application_OrderService <<sealed>> {
-    -_published: List<OrderPlaced>
+    -<U+005F>published: List<U+003C>OrderPlaced<U+003E>
     +OrderService(repository: Repository)
     +PlaceAsync(order: Order): Task
-    +FindAsync(id: Guid): Task<Order?>
+    +FindAsync(id: Guid): Task<U+003C>Order<U+003F><U+003E>
   }
 }
 
-package "Shop.Application.Ports" as P_2 {
+package "Shop<U+002E>Application<U+002E>Ports" as P_2 {
   class "Events" as T_Shop_Application_Ports_Events <<static>> {
   }
-  class "Events.OrderPlaced" as T_Shop_Application_Ports_Events_OrderPlaced <<record,sealed>> {
+  class "Events<U+002E>OrderPlaced" as T_Shop_Application_Ports_Events_OrderPlaced <<record,sealed>> {
     +Order: Order
     +At: DateTimeOffset
   }
   interface "IOrderRepository" as T_Shop_Application_Ports_IOrderRepository {
   }
   interface "IRepository<T>" as T_Shop_Application_Ports_IRepository {
-    +FindAsync(id: Guid, cancellationToken: CancellationToken): Task<T?>
-    +ListAsync(): IAsyncEnumerable<T>
+    +FindAsync(id: Guid, cancellationToken: CancellationToken): Task<U+003C>T<U+003F><U+003E>
+    +ListAsync(): IAsyncEnumerable<U+003C>T<U+003E>
   }
 }
 
-package "Shop.Catalog" as P_3 {
+package "Shop<U+002E>Catalog" as P_3 {
   class "Product" as T_Shop_Catalog_Product {
     +Sku: string
     +Price: Money
-    +Variants: Dictionary<string, Product>
+    +Variants: Dictionary<U+003C>string<U+002C> Product<U+003E>
   }
 }
 
-package "Shop.Domain" as P_4 {
+package "Shop<U+002E>Domain" as P_4 {
   class "Address" as T_Shop_Domain_Address <<struct>> {
     +Street: string
     +City: string
   }
   class "Customer" as T_Shop_Domain_Customer {
     +Name: string
-    +Addresses: Address[]
-    +Billing: Nullable<Address>
+    +Addresses: Address<U+005B><U+005D>
+    +Billing: Nullable<U+003C>Address<U+003E>
   }
   abstract class "Entity" as T_Shop_Domain_Entity {
     +Id: Guid
@@ -58,19 +58,19 @@ package "Shop.Domain" as P_4 {
   }
   class "Order" as T_Shop_Domain_Order {
     +Total: Money
-    -_notes: IReadOnlyList<Note>
-    -_lines: List<OrderLine>
-    +Customer: Customer?
+    -<U+005F>notes: IReadOnlyList<U+003C>Note<U+003E>
+    -<U+005F>lines: List<U+003C>OrderLine<U+003E>
+    +Customer: Customer<U+003F>
     +Status: OrderStatus
     +Version: int
-    +CompareTo(other: Order?): int
+    +CompareTo(other: Order<U+003F>): int
     +Add(line: OrderLine): void
     #Validate(): bool
   }
-  class "Order.Note" as T_Shop_Domain_Order_Note <<sealed>> {
+  class "Order<U+002E>Note" as T_Shop_Domain_Order_Note <<sealed>> {
     +Text: string
   }
-  class "Order.StatusChanged" as T_Shop_Domain_Order_StatusChanged <<delegate>> {
+  class "Order<U+002E>StatusChanged" as T_Shop_Domain_Order_StatusChanged <<delegate>> {
     +Invoke(order: Order, previous: OrderStatus): void
   }
   class "OrderLine" as T_Shop_Domain_OrderLine <<record>> {
@@ -85,20 +85,20 @@ package "Shop.Domain" as P_4 {
   }
 }
 
-package "Shop.Infrastructure" as P_5 {
+package "Shop<U+002E>Infrastructure" as P_5 {
   class "SqlOrderRepository" as T_Shop_Infrastructure_SqlOrderRepository <<sealed>> {
-    -_logger: ILogger<SqlOrderRepository>
-    +SqlOrderRepository(logger: ILogger<SqlOrderRepository>)
-    +FindAsync(id: Guid, cancellationToken: CancellationToken): Task<Order?>
-    +ListAsync(): IAsyncEnumerable<Order>
+    -<U+005F>logger: ILogger<U+003C>SqlOrderRepository<U+003E>
+    +SqlOrderRepository(logger: ILogger<U+003C>SqlOrderRepository<U+003E>)
+    +FindAsync(id: Guid, cancellationToken: CancellationToken): Task<U+003C>Order<U+003F><U+003E>
+    +ListAsync(): IAsyncEnumerable<U+003C>Order<U+003E>
   }
 }
 
-  T_Shop_Application_IOrderService ..> "1" T_Shop_Domain_Order : parameter PlaceAsync(order)
+  T_Shop_Application_IOrderService ..> "1" T_Shop_Domain_Order : parameter PlaceAsync<U+0028>order<U+0029>
   T_Shop_Application_IOrderService <|.. T_Shop_Application_OrderService
-  T_Shop_Application_OrderService --> "*" T_Shop_Application_Ports_Events_OrderPlaced : field _published
-  T_Shop_Application_OrderService ..> "1" T_Shop_Application_Ports_IOrderRepository : parameter OrderService(repository)
-  T_Shop_Application_OrderService ..> "1" T_Shop_Domain_Order : parameter PlaceAsync(order)
+  T_Shop_Application_OrderService --> "*" T_Shop_Application_Ports_Events_OrderPlaced : field <U+005F>published
+  T_Shop_Application_OrderService ..> "1" T_Shop_Application_Ports_IOrderRepository : parameter OrderService<U+0028>repository<U+0029>
+  T_Shop_Application_OrderService ..> "1" T_Shop_Domain_Order : parameter PlaceAsync<U+0028>order<U+0029>
   T_Shop_Application_OrderService ..> "1" T_Shop_Domain_Order : returns FindAsync
   T_Shop_Application_Ports_Events_OrderPlaced --> "1" T_Shop_Domain_Order : field Order
   T_Shop_Application_Ports_IOrderRepository <|.. T_Shop_Infrastructure_SqlOrderRepository
@@ -108,15 +108,15 @@ package "Shop.Infrastructure" as P_5 {
   T_Shop_Domain_Customer --> "0..1" T_Shop_Domain_Address : field Billing
   T_Shop_Domain_Entity <|-- T_Shop_Domain_Order
   T_Shop_Domain_IAggregateRoot <|.. T_Shop_Domain_Order
-  T_Shop_Domain_Order --> "*" T_Shop_Domain_OrderLine : field _lines
-  T_Shop_Domain_Order --> "*" T_Shop_Domain_Order_Note : field _notes
+  T_Shop_Domain_Order --> "*" T_Shop_Domain_OrderLine : field <U+005F>lines
+  T_Shop_Domain_Order --> "*" T_Shop_Domain_Order_Note : field <U+005F>notes
   T_Shop_Domain_Order --> "0..1" T_Shop_Domain_Customer : field Customer
   T_Shop_Domain_Order --> "1" T_Shop_Domain_Money : field Total
   T_Shop_Domain_Order --> "1" T_Shop_Domain_OrderStatus : field Status
-  T_Shop_Domain_Order ..> "1" T_Shop_Domain_OrderLine : parameter Add(line)
+  T_Shop_Domain_Order ..> "1" T_Shop_Domain_OrderLine : parameter Add<U+0028>line<U+0029>
   T_Shop_Domain_OrderLine --> "1" T_Shop_Catalog_Product : field Product
   T_Shop_Domain_OrderLine --> "1" T_Shop_Domain_Money : field Subtotal
-  T_Shop_Domain_Order_StatusChanged ..> "1" T_Shop_Domain_Order : parameter Invoke(order)
-  T_Shop_Domain_Order_StatusChanged ..> "1" T_Shop_Domain_OrderStatus : parameter Invoke(previous)
+  T_Shop_Domain_Order_StatusChanged ..> "1" T_Shop_Domain_Order : parameter Invoke<U+0028>order<U+0029>
+  T_Shop_Domain_Order_StatusChanged ..> "1" T_Shop_Domain_OrderStatus : parameter Invoke<U+0028>previous<U+0029>
 
 @enduml

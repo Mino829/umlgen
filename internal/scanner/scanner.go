@@ -165,7 +165,7 @@ func NewScope(root string, excludes []string) Scope {
 				}
 			}
 		}
-		if repository, ok := gitRoot(abs); ok {
+		if repository, ok := GitRoot(abs); ok {
 			ancestry, _ = below(repository, abs)
 		}
 		scope.SourceAncestry(ancestry)
@@ -293,9 +293,9 @@ func below(parent, child string) (string, bool) {
 	return rel, err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-// gitRoot finds the nearest enclosing worktree, including linked worktrees
-// whose .git is a file.
-func gitRoot(abs string) (string, bool) {
+// GitRoot finds the nearest enclosing worktree of the absolute directory,
+// including linked worktrees whose .git is a file.
+func GitRoot(abs string) (string, bool) {
 	for directory := abs; ; directory = filepath.Dir(directory) {
 		if _, err := os.Lstat(filepath.Join(directory, ".git")); err == nil {
 			return directory, true

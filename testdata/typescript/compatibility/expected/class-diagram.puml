@@ -1,6 +1,6 @@
 @startuml
 
-package "shop/src/domain" as P_1 {
+package "shop<U+002F>src<U+002F>domain" as P_1 {
   interface "Address" as T_shop_src_domain_address_Address {
   }
   class "Customer" as T_shop_src_domain_customer_Customer {
@@ -15,23 +15,23 @@ package "shop/src/domain" as P_1 {
   }
 }
 
-package "shop/src/services" as P_2 {
+package "shop<U+002F>src<U+002F>services" as P_2 {
   class "OrderService" as T_shop_src_services_order_service_OrderService {
   }
   interface "Repository<T extends Entity>" as T_shop_src_services_repository_Repository {
   }
 }
 
-package "shop/src/shared" as P_3 {
+package "shop<U+002F>src<U+002F>shared" as P_3 {
   class "SystemClock" as T_shop_src_shared_clock_SystemClock {
   }
   interface "Auditable" as T_shop_src_shared_entity_Auditable {
   }
-  abstract class "Entity<ID = string>" as T_shop_src_shared_entity_Entity {
+  abstract class "Entity<ID <U+003D> string>" as T_shop_src_shared_entity_Entity {
   }
 }
 
-package "shop/src/ui" as P_4 {
+package "shop<U+002F>src<U+002F>ui" as P_4 {
   class "OrderView" as T_shop_src_ui_OrderView_OrderView {
   }
   interface "Props" as T_shop_src_ui_OrderView_Props {
@@ -40,20 +40,20 @@ package "shop/src/ui" as P_4 {
 
   T_shop_src_domain_customer_Customer --> "*" T_shop_src_domain_address_Address : field addresses
   T_shop_src_domain_customer_Customer --> "1" T_shop_src_domain_customer_Tier : field tier
-  T_shop_src_domain_customer_Customer ..> "1" T_shop_src_domain_customer_Tier : parameter Customer(tier)
+  T_shop_src_domain_customer_Customer ..> "1" T_shop_src_domain_customer_Tier : parameter Customer<U+0028>tier<U+0029>
   T_shop_src_domain_order_Order --> "*" T_shop_src_domain_order_OrderLine : field lines
   T_shop_src_domain_order_Order --> "1" T_shop_src_domain_customer_Customer : field customer
-  T_shop_src_domain_order_Order ..> "1" T_shop_src_domain_customer_Customer : parameter Order(customer)
-  T_shop_src_domain_order_Order ..> "1" T_shop_src_domain_order_OrderLine : parameter addLine(line)
+  T_shop_src_domain_order_Order ..> "1" T_shop_src_domain_customer_Customer : parameter Order<U+0028>customer<U+0029>
+  T_shop_src_domain_order_Order ..> "1" T_shop_src_domain_order_OrderLine : parameter addLine<U+0028>line<U+0029>
   T_shop_src_services_order_service_OrderService --> "1" T_shop_src_services_repository_Repository : field orders
   T_shop_src_services_order_service_OrderService --> "1" T_shop_src_shared_clock_SystemClock : field clock
-  T_shop_src_services_order_service_OrderService ..> "*" T_shop_src_domain_order_OrderLine : parameter place(lines)
-  T_shop_src_services_order_service_OrderService ..> "1" T_shop_src_domain_customer_Customer : parameter place(customer)
-  T_shop_src_services_order_service_OrderService ..> "1" T_shop_src_domain_order_Order : parameter status(order)
+  T_shop_src_services_order_service_OrderService ..> "*" T_shop_src_domain_order_OrderLine : parameter place<U+0028>lines<U+0029>
+  T_shop_src_services_order_service_OrderService ..> "1" T_shop_src_domain_customer_Customer : parameter place<U+0028>customer<U+0029>
+  T_shop_src_services_order_service_OrderService ..> "1" T_shop_src_domain_order_Order : parameter status<U+0028>order<U+0029>
   T_shop_src_services_order_service_OrderService ..> "1" T_shop_src_domain_order_Order : returns place
   T_shop_src_services_order_service_OrderService ..> "1" T_shop_src_domain_order_OrderStatus : returns status
-  T_shop_src_services_order_service_OrderService ..> "1" T_shop_src_services_repository_Repository : parameter OrderService(orders)
-  T_shop_src_services_order_service_OrderService ..> "1" T_shop_src_shared_clock_SystemClock : parameter OrderService(clock)
+  T_shop_src_services_order_service_OrderService ..> "1" T_shop_src_services_repository_Repository : parameter OrderService<U+0028>orders<U+0029>
+  T_shop_src_services_order_service_OrderService ..> "1" T_shop_src_shared_clock_SystemClock : parameter OrderService<U+0028>clock<U+0029>
   T_shop_src_shared_entity_Auditable <|.. T_shop_src_domain_customer_Customer
   T_shop_src_shared_entity_Entity <|-- T_shop_src_domain_customer_Customer
   T_shop_src_shared_entity_Entity <|-- T_shop_src_domain_order_Order

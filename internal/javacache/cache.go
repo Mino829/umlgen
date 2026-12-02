@@ -16,6 +16,7 @@ import (
 	"github.com/Mino829/umlgen/internal/java"
 	"github.com/Mino829/umlgen/internal/language/langspec"
 	"github.com/Mino829/umlgen/internal/model"
+	"github.com/Mino829/umlgen/internal/scanner"
 )
 
 const (
@@ -54,8 +55,8 @@ func Open(version string) (*Cache, error) {
 }
 
 // OpenFor caches content-dependent syntax only, keyed by the umlgen version,
-// the parser schema and the source bytes. parse must not depend on any other
-// input: scan scope, output and display settings never affect an entry, so every
+// the parser schema, the file extension (which selects a grammar variant such
+// as TSX) and the source bytes. parse must not depend on any other input: scan scope, output and display settings never affect an entry, so every
 // command shares it. The caller must apply filesystem context after ParseFile or
 // ParseSource returns, never inside parse.
 func OpenFor(
@@ -228,7 +229,7 @@ func removeEmptyDir(dir string) error {
 }
 
 func (c *Cache) ParseFile(path string) (Result, error) {
-	source, err := os.ReadFile(path)
+	source, err := scanner.ReadSource(path)
 	if err != nil {
 		return Result{}, err
 	}
@@ -237,7 +238,7 @@ func (c *Cache) ParseFile(path string) (Result, error) {
 
 // ParseSource uses the caller's captured bytes for both parsing and caching.
 func (c *Cache) ParseSource(path string, source []byte) (Result, error) {
-	cachePath := filepath.Join(c.dir, c.key(source)+entrySuffix)
+	cachePath := filepath.Join(c.dir, c.key(path, source)+entrySuffix)
 	cached, cacheErr := c.load(cachePath, path)
 	if cacheErr == nil && cached != nil {
 		return Result{Unit: cached, Hit: true}, nil
@@ -254,9 +255,11 @@ func (c *Cache) ParseSource(path string, source []byte) (Result, error) {
 	}, nil
 }
 
-func (c *Cache) key(source []byte) string {
+func (c *Cache) key(path string, source []byte) string {
 	hash := sha256.New()
 	hash.Write(c.signature)
+	hash.Write([]byte{0})
+	hash.Write([]byte(strings.ToLower(filepath.Ext(path))))
 	hash.Write([]byte{0})
 	hash.Write(source)
 	return hex.EncodeToString(hash.Sum(nil))

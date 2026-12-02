@@ -304,17 +304,31 @@ umlgen class ./src --exclude test --exclude generated
 
 `-o`／`output.file`には生成するファイルを指定します。空文字列、末尾が区切り文字のパス、既存ディレクトリは全コマンドで終了コード2として解析前に拒否します。`.puml`は書き込み先と同じディレクトリ内の一時ファイルへ書いてから置き換えるため、書き込みに失敗しても以前の図を保持し、失敗理由（権限不足など）を表示します。出力パスがシンボリックリンクならリンクを残してリンク先へ書き込み（リンク先が無ければ作成）、`link/../out.puml`のようなパスもOSと同じく物理的な場所へ書きます。書き込み権限の無い既存の図（読み取り専用など）は置き換えず、終了コード4にします。
 
+コマンドラインの`-o`／`--output`、または`--config`で指定した設定ファイルの`output.file`で出力先を明示した場合は、上記のとおりリンク先がどこであっても書き込みます。出力先を明示していない場合（`class-diagram.puml`などコマンド既定の出力名、および自動で読み込まれた`.umlgen.yaml`の`output.file`）は、`.puml`と、その隣に生成するSVG／PNGの書き込み先が、シンボリックリンクをたどった結果としてGitリポジトリ（Git管理外では設定ファイルまたは作業ディレクトリ）の外へ出る場合、解析前に終了コード2で拒否し、何も書き込みません。リポジトリ内を指すリンクは従来どおりたどります。リポジトリ外へ書き込むには`--output`で出力先を明示してください。
+
 登録済みの短縮フラグは`-voout.puml`（`-v -o out.puml`）や`-fsvg`のように結合できます。値を取る短縮フラグは残り全体を値として消費し、`-output`など登録済みの単一dash長名は優先します。`-vq`はverbose／quietの競合としてエラーです。`--`以降と、`--title --interval`など値として渡された文字列はフラグへ分解しません。
 
 `--exclude User.java`や`--exclude .generated`はドットを含む名前もリテラルなパス成分として照合し、`SuperUser.java`や`.generated-copy`まで除外しません。globではありません。package名の除外は従来の別フィルターとして適用し、ドットだけでパス照合を省略しません。明示したソースファイルの対象指定は従来どおり優先します。
 
 `--exclude`のパスは対象パスからの相対で照合し、どの深さのパス成分の並びにも一致します。`./gen`・`gen/`・Windowsの`\`区切りは`gen`と同じに正規化します。現在のディレクトリから見た対象の表記で始めることもでき（`umlgen class src --exclude src/generated`）、この場合も対象より下の成分まで一致したときだけ除外します。対象自身・その親ディレクトリ名・現在のディレクトリより上には照合しません。絶対パスはその場所と配下だけを除外します。対象ディレクトリ自体がsymlinkならリンク先を走査し、出力パスと除外は指定した対象の表記（例: `srclink`）を基準にします。対象より下のsymlinkはたどりません。
 
+ソースとして読むのは**通常ファイルだけ**です。ソースファイル自体がsymlink・デバイス・FIFOなどの場合（単一ファイルを対象に指定した場合を含む）と、1ファイルが16 MiBを超える場合は読まずに`Warning: failed to parse <path>: skipped: ...`を表示して除外し、残りのファイルで図を生成します（`watch`ではその回の生成を失敗として前回の図を保持し、component図では未完了として扱います）。symlinkのソースを解析したい場合は、リンク先のディレクトリまたは実体のファイルを対象に指定してください。`package.json`・`tsconfig.json`（`extends`先を含む）・`go.mod`も通常ファイルで1 MiB以下のものだけを読み、Pythonの`__init__.py`・`pyproject.toml`などのマーカーも通常ファイルだけをマーカーとして扱います。
+
+`watch`の変更検出と、Gitコミットを固定した差分の読み取りも、ファイル単位で16 MiBを上限とします。固定コミットからの読み取りが上限を超えた場合は、欠けた入力から誤った差分を生成せず、エラーで停止します。
+
 既定で`.git`・`.idea`・`.vscode`・`node_modules`・`vendor`をどの深さでも除外します。ビルド出力の`build`・`out`・`target`もどの深さでも除外しますが、上位に`src`ディレクトリがあれば（`src/main/java/com/acme/adapter/out`など）残します。`src`の有無はGitリポジトリ内ならリポジトリのroot、外なら現在のディレクトリ（その外では絶対パス）から下で判定します。`src`の外にあるGoの`internal/out`などは既定で除外されるため、必要ならそのディレクトリを対象に指定します。Goのソースは、Goのツールチェーンと同じく`testdata`ディレクトリの配下と、対象より下で`_`または`.`で始まるディレクトリ・ファイルも除外します（このリポジトリの`testdata/state/go`など）。Pythonのソースは、どの深さでも`__pycache__`・`.venv`・`venv`・`site-packages`の配下を除外します。この除外はPythonのファイルだけに適用し、同じ名前のディレクトリにあるJava／Goのソースは残します。
 
 `--title`は表示用のリテラルです。改行・制御文字は空白にし、PlantUMLの指令・Creole／HTML・プリプロセッサー関数として解釈される文字はエスケープします。生成PlantUMLの表記が変わっても、画像には入力した記号を表示します。
 
-Goの匿名struct／interfaceを含むフィールド・引数・戻り値は、型表記を1行のリテラルとして描画します。波括弧やstruct tagなどはPlantUMLの文字エスケープに変換するため、後続のフィールドを隠さず表示できます。解析モデルとキャッシュには元の型表記を保持します。
+クラス図のソース由来の文字列（package名、型名、型パラメーター、enum値、フィールド・メソッド・引数の名前と型表記、関係ラベル）は、すべて表示用のリテラルとして描画します。英数字と空白以外の文字は`.puml`内でPlantUMLの文字エスケープ（`<`は`<U+003C>`、`.`は`<U+002E>`など）へ変換し、改行・タブ・制御文字は空白にします。そのため、識別子・文字列リテラル型・注釈の引数などに含まれる`%getenv(...)`のようなプリプロセッサー関数、`!include`や`@enduml`などの指令、`[[...]]`・`<img:...>`・`<size:...>`・`<b>`などのCreole／HTMLをPlantUMLは解釈せず、書かれたとおりの文字として表示します。package図など他の図と同じ扱いです。
+
+- 画像（SVG／PNG）に表示される文字は変わりません。`Map<String, List<U>>`のように`<U>`・`<b>`などと同じ綴りを含む型表記も、下線や太字にならず文字どおり表示します。
+- `.puml`のテキストは変わります。`.puml`を文字列検索・加工している場合は、エスケープ後の表記（例: `List<U+003C>User<U+003E>`、`package "com<U+002E>acme"`）に合わせてください。`T_`／`P_`で始まるalias、関係線、多重度（`"1"`・`"0..1"`・`"*"`）の表記は変わりません。
+- `<...>`形式の型パラメーターは、従来どおりPlantUMLのジェネリクス枠に表示します。Pythonの`[...]`形式は従来どおり型名の一部として表示します。
+- Goの関数型フィールドなど`(`を含むフィールドに付けていた`{field}`は出力しません。エスケープ後は`(`を含まないため、PlantUMLは従来どおりフィールド欄へ表示します。Goの匿名struct／interfaceを含む型表記も1行のリテラルとして描画し、後続のフィールドを隠しません。
+- 解析モデルとキャッシュには元の表記を保持します。
+
+標準出力・標準エラー出力・`--explain`や`--report relationships`のレポートに表示するファイルパス、型名・メンバー名、ソース行、解析エラーの文言も、制御文字（ESC、改行、復帰など）と双方向制御文字を`\n`・`\x1b`・`\u202e`のような可視の表記へ置き換えて出力します。ファイル名や識別子に改行や端末のエスケープシーケンスが含まれていても、ログの行を増やしたり端末やCIのログ処理に解釈されたりしません。タブと、日本語を含む通常のUnicode文字はそのまま表示します。
 
 ```bash
 umlgen class --help
@@ -716,7 +730,7 @@ umlgen watch class ./src --interval 1s --debounce 300ms --verbose
 
 class／package／componentのJava／Go／C#／TypeScript／Kotlin／Python構文解析結果はOSのユーザーキャッシュ領域へ保存され、変更のない2回目以降の実行で再利用されます。キャッシュキーはファイル内容、umlgenバージョン、言語別解析スキーマだけで決まります。解析対象・exclude・出力先・表示設定は構文解析の結果に影響しないためキーに含めず、それらを変えた場合や`watch`でも同じエントリーを再利用します。componentの境界・module情報は実行ごとに現在の入力へ適用します。sequence／activity／stateはこのキャッシュを使用せず、取得した現在の入力から毎回意味解析します。
 
-Goではpackage節などの構文情報だけを再利用し、packageパスは各実行で現在の`go.mod`とソースの配置から決定します。同じソースを別moduleへ置いた場合や、`go.mod`のmodule名・配置ディレクトリを変更した場合も、以前のpackageパスを引き継ぎません。祖先に`go.mod`がなければpackage節の名前を使います。TypeScriptも同様に、packageとimport先のファイルは各実行で現在の`package.json`・`tsconfig.json`とファイル配置から決定します。解析スキーマが変わった場合、旧エントリーは自動的にmissになります。
+Goではpackage節などの構文情報だけを再利用し、packageパスは各実行で現在の`go.mod`とソースの配置から決定します。同じソースを別moduleへ置いた場合や、`go.mod`のmodule名・配置ディレクトリを変更した場合も、以前のpackageパスを引き継ぎません。祖先に`go.mod`がなければpackage節の名前を使います。TypeScriptも同様に、packageとimport先のファイルは各実行で現在の`package.json`・`tsconfig.json`とファイル配置から決定します。解析スキーマが変わった場合、旧エントリーは自動的にmissになります。キャッシュのキーには拡張子も含めるため、同じ内容の`.ts`と`.tsx`は別々に解析します。
 
 詳細ログではヒット数を確認できます。
 
@@ -842,6 +856,8 @@ umlgen diff main...HEAD --report relationships --language go --explain
 
 `package-info.java`のみの変更など、解析できた変更ファイルに表示可能な型がない場合は、プレースホルダ図を生成して終了コード0で成功します。変更ファイルを解析できず、表示可能な変更型がない場合は終了コード3です。
 
+Gitの呼び出しでは、解析対象リポジトリの設定が指定するプログラムを実行しません。filesystem monitor（`core.fsmonitor`）とhookを無効にし、差分の取得では外部diff・textconvを使わず、不足オブジェクトの遅延取得（partial cloneのlazy fetch）と認証プロンプトも行いません。作業ツリーとの比較ではclean filter（`filter.<name>.clean`／`process`）を実行せず、ファイルの内容をそのまま比較します。そのため、Git LFSやgit-cryptなどのfilterを適用しているソースファイルは、内容が同じでも変更として扱われる場合があります。partial clone（`--filter=blob:none`など）では、比較に必要なオブジェクトを事前に取得してください（例: `git fetch --refetch --no-filter`、または通常のcloneを使用）。
+
 差分図の詳しい使い方、精度、検出ルールについては[`docs/pr-diff.md`](docs/pr-diff.md)を参照してください。
 
 ### Pull Requestで自動生成
@@ -858,9 +874,11 @@ jobs:
       source: src/main/java
 ```
 
+`language`には`java`（既定）、`go`、`csharp`、`typescript`、`kotlin`、`python`を指定できます。既定のCLI v0.7.2はJavaとGoに対応します。ほかの言語は、対応するより新しい公開版を`umlgen-version`で指定してください。既定以外のCLIを使うときは`umlgen-sha256`でLinuxアーカイブのSHA-256も固定できます。本運用ではワークフローの`@main`を完全なcommit SHAなどに固定してください。
+
 導入方法、入力、Fork Pull Requestのセキュリティ上の注意は[`docs/github-actions.md`](docs/github-actions.md)を参照してください。
 
-対応workflowでは、PR本文の`umlgen` blockから差分図の`--include`／`--relations`／`--depth`／`--direction`だけを安全に指定できます。本文編集で再生成するには、callerの`pull_request.types`に`edited`も含めます。全体図には本文フィルタを適用せず、適用引数・比較commit・本文hashをSummaryと`review-scope.json`へ残します。[構文・上限・失敗時の扱い](docs/github-actions.md#pr本文でレビュー範囲を指定する)を確認してください。既存の参照先を対応workflowのcommitへ更新するまでは利用できません。
+対応workflowでは、PR本文の`umlgen` blockから差分図の`--include`／`--relations`／`--depth`／`--direction`を指定できます。HTMLコメント内のblockは無視され、`body-filters: false`で本文フィルタを無効にできます。本文編集で再生成するには、callerの`pull_request.types`に`edited`も含めます。全体図には本文フィルタを適用しません。どちらの図も比較merge-baseの`.umlgen.yaml`を使い、設定ファイルの変更有無・適用引数・比較commit・本文hashをSummaryと`review-scope.json`に記録します。[構文・上限・失敗時の扱い](docs/github-actions.md#pr本文でレビュー範囲を指定する)を確認してください。
 
 ## 設定ファイル
 
@@ -955,9 +973,21 @@ diagrams:
 
 優先順位は、コマンドライン、設定ファイル、デフォルト値の順です。設定ファイルはカレントディレクトリの`.umlgen.yaml`で、`--config`を指定した場合はそのファイルだけを読みます（`.umlgen.yaml`とは併用しません）。`--config`で指定したファイルが存在しない場合はエラーです。コマンドラインで明示した値は空文字でも設定より優先します（例: `--language ""`は`auto`）。`--format`、`--language`、`--renderer`は前後の空白と大文字・小文字を区別しません。全コマンドとwatchで同じ規則と同じエラー文を使います。
 
+### 自動で読み込まれた設定ファイルの扱い
+
+カレントディレクトリの`.umlgen.yaml`は、`--config`を指定しなくても自動で読み込まれます。cloneしただけのリポジトリなど、内容を確認していない設定ファイルがそのまま使われる可能性があるため、自動で読み込まれた設定には次の制限があります。`--config`で指定した設定ファイル（`--config .umlgen.yaml`を含む）はユーザーが選んだものとして扱い、制限しません。
+
+自動で読み込む設定ファイルは16 MiB以下の通常ファイルに限ります。シンボリックリンクの場合は、同じGitリポジトリ内（Git管理外ではカレントディレクトリ内）のファイルを指している必要があります。
+
+- **パスはリポジトリ内に限定します。** `source`、`output.file`、`diagrams.state.state_config`、`diagrams.component.boundary_config`、`diagrams.deployment.manifest`／`boundary_config`／`mapping_config`は、既存のシンボリックリンクを解決した結果が、設定ファイルを含むGitリポジトリのroot（`.git`のある最も近い親ディレクトリ。Git管理外では設定ファイルのディレクトリ）の配下でなければなりません。外を指す場合は、キー名を示して終了コード2で終了し、何も読み書きしません。リポジトリ内のサブディレクトリに置いた`.umlgen.yaml`から`../docs/x.puml`のようにリポジトリ内の別の場所を指すことはできます。
+- この検査は実行するコマンドが使わないキーにも適用します。コマンドラインで指定した値（対象パス、`-o`、`--state-config`、`--boundary-config`、`--manifest`、`--mapping-config`）は制限せず、その指定が置き換える設定値は検査しません。リポジトリ外のパスを使うには、コマンドラインで指定するか、`--config .umlgen.yaml`で設定ファイルを明示します。
+- **`renderer.type: server`は自動では使いません。** 自動で読み込まれた設定で`server`を選ぶには、`--renderer server`（設定の`server_url`を使用可能）を指定するか、`--config`で設定ファイルを明示します。`--server-url`だけではserverレンダラーを使う許可にはなりません。明示しない場合は終了コード2で終了し、図を送信しません。
+
 ## SVG／PNG出力
 
-SVG・PNG出力にはPlantUMLレンダラーが必要です。デフォルトでは`plantuml`コマンドを探し、見つからなければ`PLANTUML_JAR`を使います。`renderer`を`server`に設定した場合のみ、生成済みPlantUMLをPlantUML Serverへ送信します。機密な型名・package名等を含み得ます。
+SVG・PNG出力にはPlantUMLレンダラーが必要です。デフォルトでは`plantuml`コマンドを探し、見つからなければ`PLANTUML_JAR`を使います。`renderer`を`server`に設定した場合のみ、生成済みPlantUMLをPlantUML Serverへ送信します。機密な型名・package名等を含み得ます。送信時は送信先のscheme・ホストを表示します（`--quiet`を除く）。
+
+ローカルの`plantuml`コマンドと`PLANTUML_JAR`は、PlantUMLのセキュリティプロファイルを`SANDBOX`にして実行します（環境変数`PLANTUML_SECURITY_PROFILE=SANDBOX`）。umlgenが生成する図はファイルのincludeやURLの取得を使わないため、class／package／sequence／activity／state／component／deploymentの各図は従来どおりSVG／PNGへ描画できます。`PLANTUML_SECURITY_PROFILE`を自分で設定している場合は、その値をそのまま使います。`.puml`は絶対パスでPlantUMLへ渡すため、`-`で始まる出力ファイル名がPlantUMLのオプションとして解釈されることはありません。
 
 macOS：
 
@@ -980,11 +1010,13 @@ renderer:
   timeout: 30s
 ```
 
-`--renderer`、`--server-url`、`--render-timeout`フラグでも上書きできます。不明なrendererや`server_url`の無い`server`は、`.puml`を書く前に全コマンドで終了コード2として拒否します。
+`--renderer`、`--server-url`、`--render-timeout`フラグでも上書きできます。不明なrenderer、`server_url`の無い`server`、`http`／`https`以外のschemeやホスト名の無い`server_url`は、`.puml`を書く前に全コマンドで終了コード2として拒否します。カレントディレクトリから自動で読み込まれた`.umlgen.yaml`の`type: server`は、[コマンドラインで明示しない限り使いません](#自動で読み込まれた設定ファイルの扱い)。
 
 既定は30秒です。`--render-timeout=0`またはYAMLの`timeout: 0s`を明示すると描画の期限を無効にしますが、watchのCtrl+Cなど呼び出し元からのキャンセルは有効です。負の値は引数・設定エラーとして拒否します。`0s`は無期限なので、応答しないレンダラーに対しては外部キャンセルが必要です。
 
 Server方式の画像本文は最大32MiBです。宣言されたContent-Lengthと、長さ不明／chunkedな応答の実読取の両方を検査し、上限超過は終了コード5にします。エラー応答の本文は最大8KiBを診断へ含め、切り詰めたことを表示します。画像は同じ出力directory内でstage後に置換するため、超過・中断・空応答では前回成功した画像と元の`.puml`を保持し、失敗したstageを残しません。新規画像は一時ファイルの制限された権限を使い、既存画像の置換では現在の権限を維持します。
+
+Serverへのリクエストはリダイレクトをたどりません。3xx応答は終了コード5のレンダリング失敗になるため、`server_url`には`http`から`https`への転送後など最終的なURLを設定してください。応答は内容を検査し、PNGはPNGシグネチャ、SVGは（XML宣言・コメントに続く）`svg`ルート要素で始まる場合だけ保存します。HTMLのエラーページなど画像でない応答は保存せず、終了コード5にします。接続エラーやサーバーの診断には、図をエンコードしたリクエストURLを表示しません。
 
 タイムアウト時や空（0バイト）の画像が返された場合は、レンダリング失敗（終了コード5）として扱い、元の`.puml`を保持します。ローカル／JARレンダラーでは、コマンド終了後も子プロセスが標準出力・標準エラーを開いたままの場合、パイプの待機を最大100msで打ち切ります。子孫プロセス全体の終了は保証しません。
 
@@ -1113,13 +1145,13 @@ C#の宣言構文は公式Tree-sitter C#文法の構文木から取得します�
 TypeScriptの宣言構文はTree-sitterのTypeScript／TSX文法（`.ts`／`.tsx`）から取得します。TypeScriptのコンパイラー・Node.js・`node_modules`は使わず、プロジェクトのbuildやscriptも実行しません。
 
 - `.d.ts`（宣言ファイル）と`.test.ts`／`.spec.ts`／`.test.tsx`／`.spec.tsx`はGoの`_test.go`と同じくデフォルトの解析対象から除外する。明示したファイルも解析しない
-- packageは**ディレクトリ**。最も近い祖先の`package.json`または`tsconfig.json`があるディレクトリをrootとし、`package.json`の`name`（なければrootのディレクトリ名）に相対ディレクトリを続けた名前にする（例: `shop/src/domain`）。どちらもなければファイルのディレクトリをrootとする。`--include`／`--exclude`、package図の`--focus`、componentの`package_prefix`はこのpackage名を使う
+- packageは**ディレクトリ**。最も近い祖先の`package.json`または`tsconfig.json`があるディレクトリをrootとし、`package.json`の`name`（なければrootのディレクトリ名）に相対ディレクトリを続けた名前にする（例: `shop/src/domain`）。どちらもなければファイルのディレクトリをrootとする。祖先の探索は対象を含むGitリポジトリのroot（リポジトリ外では指定した対象ディレクトリ）で止まり、それより上の`package.json`・`tsconfig.json`やディレクトリ名は使わない（Git差分と同じ規則。モノレポでサブディレクトリを対象にしても、リポジトリrootまでのマーカーは使う）。Gitリポジトリ外でプロジェクトの一部だけを対象にするとpackage名が変わるため、その場合はマーカーのあるディレクトリを対象にして`--include`で絞り込む。`--include`／`--exclude`、package図の`--focus`、componentの`package_prefix`はこのpackage名を使う
 - TypeScriptではファイルがmoduleなので、型の完全修飾名はファイルを含む（`shop/src/domain/order.Order`）。同じディレクトリの別ファイルにある同名の型（各コンポーネントの`Props`など）も区別する
 - class、abstract class、interface、enum（`const enum`を含む）、namespace内の宣言（`Outer.Inner.Type`と表示）、`declare class`を図にする
 - フィールド（constructorの`private`／`public`／`protected`／`readonly`付き引数プロパティを含む）、メソッド、getter／setter、constructor、static、abstract、可視性（`#private`は`-`）、generic型パラメーターを反映する。overloadは宣言したシグネチャを表示し、実装シグネチャは省略する
 - `extends`は継承、`implements`は実装、interfaceの`extends`は継承として表示する。**構造的に互換なだけのclassから実装関係は推定しない**（明示した`implements`のみ）
 - `T[]`・`Array<T>`・`ReadonlyArray<T>`・`Set`・`Map`・`Record`などは多重度`*`、`T | undefined`・`T | null`と省略可能なプロパティ・引数（`name?: T`は`T | undefined`と表示）は`0..1`
-- importは相対パス（`./x`、`../y`、`.ts`／`.tsx`／`index.ts`の補完、`./x.js`のような`.js`表記）と、`tsconfig.json`の`baseUrl`／`paths`（`extends`はリポジトリ内のパス指定だけをたどる）で解決する。それ以外のpackage名（`react`、`@scope/pkg`）は外部とし、`package.json`の`exports`や`node_modules`は読まない
+- importは相対パス（`./x`、`../y`、`.ts`／`.tsx`／`index.ts`の補完、`./x.js`のような`.js`表記）と、`tsconfig.json`の`baseUrl`／`paths`（`extends`はリポジトリ内のパス指定だけをたどる。リポジトリ外では指定した対象ディレクトリ内だけ。symlinkの設定ファイルや、symlinkのディレクトリを経由して対象・リポジトリの外に出る設定ファイルは読まない）で解決する。相互に`export *`し合う循環したmoduleは、循環内の名前を互いにexportするものとして解決する。それ以外のpackage名（`react`、`@scope/pkg`）は外部とし、`package.json`の`exports`や`node_modules`は読まない
 - default／named／namespace import、`import x = require()`、`export { X } from`・`export * from`・`export * as ns from`による再export（barrel）、`export default`、`export { A as B }`をたどって参照先の宣言を特定する。複数の`export *`が同名を公開する曖昧な場合は解決しない
 - `type X = Y`（`Y`が型名だけの単純なalias）は`Y`へ解決する。aliasそのものとobject型・union型などのaliasは図に出さない
 - 型注釈のないプロパティは型なしで表示し、初期値から型を推論しない
@@ -1174,7 +1206,7 @@ umlgen package . --language python --dependency-source both --external show
 umlgen class . --language python --focus shop.service.orders.OrderService --explain
 ```
 
-- module名はファイルの場所から決めます。`__init__.py`のあるディレクトリ（通常のpackage）にあるファイルは、最も外側のpackageの親を基準にします（pylint・mypyと同じ）。`__init__.py`の無いディレクトリ（namespace package）にあるファイルは、最も近い`pyproject.toml`・`setup.py`・`setup.cfg`のディレクトリ（ファイルがその`src`配下にあれば`src`）を基準にします。どちらにも当たらないファイルはファイル名だけのtop-level moduleです。Git差分ではcommit内の`__init__.py`とマーカーだけで判定します。
+- module名はファイルの場所から決めます。`__init__.py`のあるディレクトリ（通常のpackage）にあるファイルは、最も外側のpackageの親を基準にします（pylint・mypyと同じ）。`__init__.py`の無いディレクトリ（namespace package）にあるファイルは、最も近い`pyproject.toml`・`setup.py`・`setup.cfg`のディレクトリ（ファイルがその`src`配下にあれば`src`）を基準にします。どちらにも当たらないファイルはファイル名だけのtop-level moduleです。`__init__.py`とマーカーの探索は対象を含むGitリポジトリのroot（リポジトリ外では指定した対象ディレクトリ）で止まり、それより上のディレクトリ名はmodule名に含めません。Gitリポジトリ外でpackageの一部だけを対象にするとmodule名が短くなるため、その場合は最も外側のpackageの親ディレクトリを対象にしてください。Git差分ではcommit内の`__init__.py`とマーカーだけで判定します。
 - クラス図のpackageとpackage図のノードはmoduleです（`shop/domain/order.py`は`shop.domain.order`、`shop/domain/__init__.py`は`shop.domain`）。`--include shop.domain`はmodule名の接頭辞で絞り込みます。外部のimportは`os`・`requests`のようなtop-level名で表示します。
 - 相対import（`from . import x`、`from ..a import B`）はmodule名から絶対名に直します。top-level packageより上を指す相対importは未解決のまま残します。`import a.b as c`と`from m import A as B`の別名、`from m import *`、moduleの先頭にある`if TYPE_CHECKING:`・`try`ブロック内のimportも解決に使います。関数内のimportは使いません。
 - `class X(Protocol)`はinterface、`ABC`を継承するか`metaclass=ABCMeta`を指定したclassはabstract class、`Enum`・`IntEnum`・`StrEnum`・`Flag`などを継承するclassはenumとして表示します。`@final`はfinalです。`Generic[T]`・`Protocol[T]`・`class Box[T]`の型パラメーターは`Box[T]`と表示し、moduleの`TypeVar`・`ParamSpec`の名前を実型へ結び付けません。その他の基底classは継承関係です。
@@ -1264,3 +1296,11 @@ umlgen cache clean
 ## ライセンス
 
 umlgenは[MIT License](LICENSE)で公開しています。個人・法人を問わず、利用、改変、再配布、商用利用が可能です。再配布する場合は、MIT Licenseの著作権表示と許諾表示を含めてください。
+
+配布バイナリーには、Goのランタイム／標準ライブラリー（BSD-3-Clause）、Tree-sitterのランタイムと各言語の文法（MIT。ランタイムにはICU由来でUnicodeのライセンスに従う`src/unicode`を含む）、go-pointer（MIT）、yaml.v3（MIT／Apache-2.0、NOTICE付き）が静的リンクされています。配布アーカイブは実行ファイル1つだけなので、これらのライセンス文と著作権表示はバイナリーに埋め込んであり、次のコマンドで表示できます。
+
+```bash
+umlgen licenses
+```
+
+umlgen自身のMIT Licenseを先頭に、Go、続いてリンクされた各モジュール（モジュールパス順）のライセンス／NOTICEファイルを毎回同じ順序で標準出力へ書き出します。引数は受け付けません。umlgenを再配布・再パッケージする場合は、この出力（リポジトリーでは[`internal/licenses/LICENSES.txt`](internal/licenses/LICENSES.txt)）を配布物に添付できます。PlantUML・Graphviz・JDKはumlgenに含まれず、それぞれのライセンスに従います。

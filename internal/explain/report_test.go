@@ -97,3 +97,33 @@ func requireAbsent(t *testing.T, text string, fragments ...string) {
 		}
 	}
 }
+
+// Report lines are built from analysed names, paths and source lines; none of
+// them may start a new line or carry terminal control sequences.
+func TestReportEscapesControlCharactersInSourceText(t *testing.T) {
+	const evil = "x\n::marker::example\r\x1b[2J"
+	text := Format(Report{
+		Scope:    Scope{Targets: []string{"src/注文"}, Language: "java"},
+		Failures: []Failure{{Source: evil, Message: evil, Origin: evil}},
+		Analysis: relations.Analysis{
+			Relations: []relations.Relation{{
+				From: evil, To: evil, Kind: relations.Field, Label: evil, Multiplicity: evil,
+				Evidence: []relations.Evidence{{Member: evil, Type: evil, Source: evil, Line: 1}},
+			}},
+			Diagnostics: []relations.ReferenceDiagnostic{{
+				From: evil, Kind: relations.Field, Reference: evil, Target: evil, Status: relations.StatusUnresolved,
+				Evidence: relations.Evidence{Source: evil, Line: 1, Member: evil},
+			}},
+		},
+		Sources: map[string]Source{evil: {Content: []byte("\tclass 注文 {} // \x1b[2J\r\x00\n"), Origin: evil}},
+	})
+	if strings.ContainsAny(text, "\x1b\r\x00") {
+		t.Fatalf("report contains raw control characters:\n%q", text)
+	}
+	for _, line := range strings.Split(text, "\n") {
+		if strings.HasPrefix(line, "::") {
+			t.Fatalf("source text starts a report line: %q\n%s", line, text)
+		}
+	}
+	requireContains(t, text, "Targets: src/注文", `x\n::marker::example\r\x1b[2J (x\n::marker::example`, "      1 | \tclass 注文 {} // \\x1b[2J\\r\\x00\n")
+}

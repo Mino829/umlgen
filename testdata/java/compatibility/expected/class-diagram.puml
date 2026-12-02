@@ -1,6 +1,6 @@
 @startuml
 
-package "com.acme.app" as P_1 {
+package "com<U+002E>acme<U+002E>app" as P_1 {
   interface "Command" as T_com_acme_app_Command <<sealed>> {
   }
   class "CreateUserCommand" as T_com_acme_app_CreateUserCommand <<final>> {
@@ -9,23 +9,23 @@ package "com.acme.app" as P_1 {
   }
 }
 
-package "com.acme.sales" as P_2 {
+package "com<U+002E>acme<U+002E>sales" as P_2 {
   class "Order" as T_com_acme_sales_Order {
   }
-  class "Order.LineItem" as T_com_acme_sales_Order_LineItem <<record>> {
+  class "Order<U+002E>LineItem" as T_com_acme_sales_Order_LineItem <<record>> {
   }
   class "User" as T_com_acme_sales_User <<final>> {
   }
 }
 
-package "com.acme.shared" as P_3 {
+package "com<U+002E>acme<U+002E>shared" as P_3 {
   annotation "DomainType" as T_com_acme_shared_DomainType {
   }
-  interface "Identifiable<T extends Comparable<T>>" as T_com_acme_shared_Identifiable {
+  interface "Identifiable<T extends Comparable<U+003C>T<U+003E>>" as T_com_acme_shared_Identifiable {
   }
 }
 
-package "com.acme.support" as P_4 {
+package "com<U+002E>acme<U+002E>support" as P_4 {
   class "User" as T_com_acme_support_User {
   }
 }
@@ -34,11 +34,11 @@ package "com.acme.support" as P_4 {
   T_com_acme_app_UserService --> "*" T_com_acme_sales_Order_LineItem : field lineItems
   T_com_acme_app_UserService --> "1" T_com_acme_sales_User : field salesUser
   T_com_acme_app_UserService --> "1" T_com_acme_support_User : field owner
-  T_com_acme_app_UserService ..> "*" T_com_acme_sales_Order_LineItem : parameter UserService(lineItems)
+  T_com_acme_app_UserService ..> "*" T_com_acme_sales_Order_LineItem : parameter UserService<U+0028>lineItems<U+0029>
   T_com_acme_app_UserService ..> "*" T_com_acme_sales_User : returns findAll
   T_com_acme_app_UserService ..> "0..1" T_com_acme_sales_User : returns findSalesUser
-  T_com_acme_app_UserService ..> "1" T_com_acme_sales_User : parameter UserService(salesUser)
-  T_com_acme_app_UserService ..> "1" T_com_acme_support_User : parameter UserService(owner)
+  T_com_acme_app_UserService ..> "1" T_com_acme_sales_User : parameter UserService<U+0028>salesUser<U+0029>
+  T_com_acme_app_UserService ..> "1" T_com_acme_support_User : parameter UserService<U+0028>owner<U+0029>
   T_com_acme_sales_Order_LineItem --> "1" T_com_acme_sales_User : field product
   T_com_acme_shared_Identifiable <|.. T_com_acme_sales_User
 

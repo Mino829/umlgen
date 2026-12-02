@@ -15,6 +15,7 @@ import (
 	"github.com/Mino829/umlgen/internal/java"
 	"github.com/Mino829/umlgen/internal/model"
 	"github.com/Mino829/umlgen/internal/relations"
+	"github.com/Mino829/umlgen/internal/typescript"
 )
 
 func TestParseFileCachesAndInvalidatesContent(t *testing.T) {
@@ -644,5 +645,29 @@ func TestOpenCreatesPrivateLanguageDirectory(t *testing.T) {
 	}
 	if !info.IsDir() || info.Mode().Perm()&0o077 != 0 {
 		t.Fatalf("new cache directory is not private: %s", info.Mode())
+	}
+}
+
+func TestCacheKeyIncludesGrammarVariantOfExtension(t *testing.T) {
+	t.Setenv(cacheDirectoryEnv, filepath.Join(t.TempDir(), "cache"))
+	cache, err := OpenFor("1.0.0", "typescript", typescript.SchemaVersion, typescript.ParseSource)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A type assertion in TypeScript is an unclosed element in TSX.
+	const source = "export class A { value = <Shape>input; }\n"
+	directory := t.TempDir()
+	plain, variant, same := filepath.Join(directory, "a.ts"), filepath.Join(directory, "a.tsx"), filepath.Join(directory, "b.TS")
+	for _, path := range []string{plain, variant, same} {
+		writeSource(t, path, source)
+	}
+	if first, err := cache.ParseFile(plain); err != nil || first.Hit || len(first.Unit.Types) != 1 {
+		t.Fatalf(".ts: %#v, err = %v", first, err)
+	}
+	if other, err := cache.ParseFile(variant); err == nil || other.Hit {
+		t.Fatalf(".tsx reused the .ts entry: hit = %v, err = %v", other.Hit, err)
+	}
+	if again, err := cache.ParseFile(same); err != nil || !again.Hit {
+		t.Fatalf("identical content with the same grammar must share an entry: %#v, err = %v", again, err)
 	}
 }

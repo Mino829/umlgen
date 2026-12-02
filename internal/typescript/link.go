@@ -1,6 +1,7 @@
 package typescript
 
 import (
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -11,6 +12,12 @@ import (
 
 // maxAliasDepth bounds resolution through chains of plain type aliases.
 const maxAliasDepth = 16
+
+// maxCycleRounds bounds the passes over modules that import each other in a
+// cycle. A name needs one more pass for every import, on its way to a module,
+// that points back at an earlier module of the cycle; names that would need
+// more stay unbound.
+const maxCycleRounds = 32
 
 // binding is what one name denotes: a declaration (qualified name and its
 // file), a module namespace, or a symbol of a module outside the project.
@@ -26,9 +33,8 @@ func (b binding) found() bool {
 }
 
 type linker struct {
-	files     map[string]*model.SourceUnit
-	exports   map[*model.SourceUnit]map[string]binding
-	resolving map[*model.SourceUnit]bool
+	files   map[string]*model.SourceUnit
+	exports map[*model.SourceUnit]map[string]binding
 }
 
 // Link binds the names each bound TypeScript unit imports across units, which
@@ -38,17 +44,18 @@ type linker struct {
 // (type X = Y). Units' own Imports are kept for package dependencies. Names a
 // unit cannot bind, ambiguous export * names and modules outside the units
 // get no binding; nothing is guessed from same-directory declarations.
+// Modules that re-export each other in a cycle export the names of the cycle.
 func Link(units []*model.SourceUnit) {
 	l := &linker{
-		files:     make(map[string]*model.SourceUnit, len(units)),
-		exports:   make(map[*model.SourceUnit]map[string]binding),
-		resolving: make(map[*model.SourceUnit]bool),
+		files:   make(map[string]*model.SourceUnit, len(units)),
+		exports: make(map[*model.SourceUnit]map[string]binding, len(units)),
 	}
 	for _, unit := range units {
 		if unit != nil && unit.Language == langspec.TypeScript.Name {
 			l.files[unit.Path] = unit
 		}
 	}
+	l.resolveExports(units)
 	for _, unit := range units {
 		if unit == nil || unit.Language != langspec.TypeScript.Name {
 			continue
@@ -200,18 +207,84 @@ func (l *linker) follow(b binding, depth int) binding {
 	return b
 }
 
-// exportsOf returns unit's module exports. Explicit exports win over export *;
-// a name two export * declarations bind differently is ambiguous and omitted,
-// as in TypeScript. Cyclic export * contributes nothing.
+// exportsOf returns unit's module exports, which resolveExports computed.
 func (l *linker) exportsOf(unit *model.SourceUnit) map[string]binding {
-	if exports, ok := l.exports[unit]; ok {
-		return exports
+	return l.exports[unit]
+}
+
+// resolveExports computes the module exports of every unit once. Units are
+// grouped into the strongly connected components of the import graph and
+// handled dependencies first, so the cost stays proportional to the imports
+// however many paths lead to a module. Modules that import each other in a
+// cycle start without exports and are recomputed until none changes.
+func (l *linker) resolveExports(units []*model.SourceUnit) {
+	type state struct {
+		index, low int
+		stacked    bool
 	}
-	if l.resolving[unit] {
-		return nil
+	states := make(map[*model.SourceUnit]*state, len(l.files))
+	var stack []*model.SourceUnit
+	var visit func(unit *model.SourceUnit) *state
+	visit = func(unit *model.SourceUnit) *state {
+		current := &state{index: len(states), low: len(states), stacked: true}
+		states[unit] = current
+		stack = append(stack, unit)
+		cyclic := false
+		for _, imported := range unit.Imports {
+			target := Lookup(l.files, imported.Path)
+			if target == nil {
+				continue
+			}
+			cyclic = cyclic || target == unit
+			if next, seen := states[target]; !seen {
+				current.low = min(current.low, visit(target).low)
+			} else if next.stacked {
+				current.low = min(current.low, next.index)
+			}
+		}
+		if current.low != current.index {
+			return current
+		}
+		first := len(stack) - 1
+		for stack[first] != unit {
+			first--
+		}
+		// Members were pushed importers first; reversing them computes most
+		// imports before their importers.
+		members := slices.Clone(stack[first:])
+		slices.Reverse(members)
+		stack = stack[:first]
+		for _, member := range members {
+			states[member].stacked = false
+		}
+		if len(members) == 1 && !cyclic {
+			l.exports[unit] = l.moduleExports(unit)
+			return current
+		}
+		for _, member := range members {
+			l.exports[member] = map[string]binding{}
+		}
+		for changed, round := true, 0; changed && round < maxCycleRounds; round++ {
+			changed = false
+			for _, member := range members {
+				if exports := l.moduleExports(member); !maps.Equal(exports, l.exports[member]) {
+					l.exports[member], changed = exports, true
+				}
+			}
+		}
+		return current
 	}
-	l.resolving[unit] = true
-	defer delete(l.resolving, unit)
+	for _, unit := range units {
+		if unit != nil && l.files[unit.Path] == unit && states[unit] == nil {
+			visit(unit)
+		}
+	}
+}
+
+// moduleExports returns unit's exports from the exports known for the modules
+// it imports. Explicit exports win over export *; a name two export *
+// declarations bind differently is ambiguous and omitted, as in TypeScript.
+func (l *linker) moduleExports(unit *model.SourceUnit) map[string]binding {
 	exports := make(map[string]binding)
 	for _, typ := range unit.Types {
 		if len(typ.Enclosing) == 0 && typ.Visibility == model.Public {
@@ -261,19 +334,5 @@ func (l *linker) exportsOf(unit *model.SourceUnit) map[string]binding {
 			exports[name] = b
 		}
 	}
-	if !cyclic(l.resolving, unit) {
-		l.exports[unit] = exports
-	}
 	return exports
-}
-
-// cyclic reports whether another unit is still being resolved, in which case
-// unit's exports may lack names from the cycle and are not memoized.
-func cyclic(resolving map[*model.SourceUnit]bool, unit *model.SourceUnit) bool {
-	for other := range resolving {
-		if other != unit {
-			return true
-		}
-	}
-	return false
 }

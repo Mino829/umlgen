@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Mino829/umlgen/internal/model"
 	"github.com/Mino829/umlgen/internal/relations"
@@ -492,5 +493,31 @@ namespace Shop.Third { class Mixed { Shared shared; } }`),
 	}
 	if !unresolved["Shared"] || !unresolved["Missing"] || !unresolved["Order"] {
 		t.Fatalf("diagnostics = %+v", analysis.Diagnostics)
+	}
+}
+
+func TestDeclaratorsWithoutNameDeclareNoField(t *testing.T) {
+	for _, source := range []string{
+		"class C { int (a, b); int kept; }",
+		"class C { var (a, b) = (1, 2); int kept; }",
+		"var (a, b) = (1, 2);\nclass C { int kept; }",
+	} {
+		c := find(t, parse(t, "C.cs", source).Types, "C")
+		if len(c.Fields) != 1 || c.Fields[0].Name != "kept" || c.Fields[0].Type != "int" {
+			t.Errorf("%s: fields = %+v, want only kept", source, c.Fields)
+		}
+	}
+}
+
+func TestLongTypeIsSpelledInLinearTime(t *testing.T) {
+	const ranks = 20000
+	want := "int" + strings.Repeat("[]", ranks)
+	started := time.Now()
+	c := find(t, parse(t, "C.cs", "class C { "+want+" deep; }").Types, "C")
+	if len(c.Fields) != 1 || c.Fields[0].Type != want {
+		t.Fatalf("type with %d array ranks was not spelled as written (%d fields)", ranks, len(c.Fields))
+	}
+	if elapsed := time.Since(started); elapsed > 3*time.Second {
+		t.Fatalf("spelling a type with %d array ranks took %v", ranks, elapsed)
 	}
 }

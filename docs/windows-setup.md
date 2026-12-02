@@ -26,7 +26,9 @@ Invoke-WebRequest https://raw.githubusercontent.com/Mino829/umlgen/main/scripts/
 powershell -NoProfile -ExecutionPolicy Bypass -File $installer -InstallPlantUML
 ```
 
-従来のインストーラーは`%LOCALAPPDATA%\Programs\umlgen`へ`umlgen.exe`・SVG生成用PlantUMLを導入し、ユーザーPATHを設定します。GitHub Releasesから取得し、Release APIのSHA-256を確認してから展開します。同梱PlantUMLによるクラス図のSVG出力にJavaの事前導入は不要ですが、同梱の実行環境はJava意味解析用フルJDKの代わりにはなりません。インストーラーが配置していないPlantUMLのファイルが導入先に既にある場合は上書きせず、警告を表示してPlantUMLの導入を省略します。更新・削除は導入方法を混在させないでください。
+従来のインストーラーは`%LOCALAPPDATA%\Programs\umlgen`へ`umlgen.exe`・SVG生成用PlantUMLを導入し、ユーザーPATHを設定します。umlgenのアーカイブはGitHub Releasesから取得し、Release APIのSHA-256を確認してから展開します。同梱PlantUMLによるクラス図のSVG出力にJavaの事前導入は不要ですが、同梱の実行環境はJava意味解析用フルJDKの代わりにはなりません。インストーラーが配置していないPlantUMLのファイルが導入先に既にある場合は上書きせず、警告を表示してPlantUMLの導入を省略します。更新・削除は導入方法を混在させないでください。
+
+`-InstallPlantUML`は既定でPlantUML 1.2026.6のWindows amd64ネイティブZIPを取得し、スクリプト内に固定したSHA-256で検証します。別の版を選ぶ場合は`-PlantUMLVersion`と、その版の`native-plantuml-windows-amd64-<version>.zip`の`-PlantUMLSha256`（16進数64文字）を指定してください。`-Version`はumlgen本体の版を指定する、別のオプションです。
 
 ## 2. インストールを確認する
 

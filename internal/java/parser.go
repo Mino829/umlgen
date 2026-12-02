@@ -2,7 +2,6 @@ package java
 
 import (
 	"fmt"
-	"os"
 	"sort"
 	"strings"
 
@@ -10,6 +9,7 @@ import (
 	tree_sitter_java "github.com/tree-sitter/tree-sitter-java/bindings/go"
 
 	"github.com/Mino829/umlgen/internal/model"
+	"github.com/Mino829/umlgen/internal/scanner"
 )
 
 // SchemaVersion identifies the persisted Java source-unit syntax model.
@@ -18,7 +18,7 @@ const SchemaVersion = "java-tree-sitter-v4"
 // ParseFile parses Java source with the official Tree-sitter Java grammar and
 // converts declaration nodes into umlgen's language-neutral model.
 func ParseFile(path string) (*model.SourceUnit, error) {
-	source, err := os.ReadFile(path)
+	source, err := scanner.ReadSource(path)
 	if err != nil {
 		return nil, err
 	}

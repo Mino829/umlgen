@@ -1,6 +1,6 @@
 # GitHub ActionsでPull Request差分図と変更後の全体図を生成する
 
-再利用ワークフローは、Pull Requestのbase／headからJava・Go・Kotlinのいずれかの差分クラス図を生成し、headの全体クラス図とともにPlantUMLとSVGをActions artifactへ保存します。
+再利用ワークフローは、Pull Requestのbase／headからJava・Go・C#・TypeScript・Kotlin・Pythonのいずれかの差分クラス図を生成し、headの全体クラス図とともにPlantUMLとSVGをActions artifactへ保存します。
 
 差分図の読み方、精度、ローカルCLIの使い方については[`docs/pr-diff.md`](./pr-diff.md)を参照してください。
 
@@ -27,15 +27,11 @@ jobs:
       source: src/main/java
 ```
 
-導入直後の試用では`@main`を利用できる。本運用では、内容が変化しないumlgenのリリースタグまたは完全なcommit SHAへ固定する。
+導入直後の試用では`@main`を利用できます。本運用ではumlgenのリリースタグ、または変更されない完全なcommit SHAへ固定してください。
 
-Goプロジェクトでは、Goに対応したworkflowを参照し、呼び出し側の`with`に`language: go`を指定します。`source`はGoソースの場所に合わせます（リポジトリ全体なら`.`）。TypeScriptプロジェクトでは、TypeScriptに対応したworkflowを参照し、`language: typescript`を指定します。
+Goでは`language: go`を指定します。`source`は対象ソースの場所に合わせます（リポジトリ全体なら`.`）。既定のCLI v0.7.2はJavaとGoに対応します。C#、TypeScript、Kotlin、Pythonでは`umlgen-version`に対象言語に対応したv0.7.2より新しい公開版を指定します。選択した版が古い場合は、ダウンロード前に必要なバージョンをエラーに表示します。
 
-C#プロジェクトでは`language: csharp`を指定し、`umlgen-version`にC#対応のリリースタグを指定します（v0.7.2以前はC#に対応しません）。`*.g.cs`・`*.g.i.cs`・`*.Designer.cs`・`*.AssemblyInfo.cs`・`*.AssemblyAttributes.cs`だけの変更はソース変更として扱いません。
-
-Kotlinプロジェクトでは`language: kotlin`と`source: src/main/kotlin`などを指定し、`umlgen-version`にはKotlinに対応した公開リリースを指定します（v0.7.2はKotlin未対応）。変更判定は`.kt`だけで、`build.gradle.kts`などの`*.kts`の変更はソース変更として数えません。JavaとKotlinが混在するリポジトリでは、言語ごとにworkflowを呼び出してください。
-
-Pythonプロジェクトでは`language: python`を指定し、Python対応版のumlgenを`umlgen-version`で選びます。
+C#では`*.g.cs`・`*.g.i.cs`・`*.Designer.cs`・`*.AssemblyInfo.cs`・`*.AssemblyAttributes.cs`だけの変更はソース変更として扱いません。Kotlinでは`.kt`を対象とし、`build.gradle.kts`などの`*.kts`は対象外です。JavaとKotlinが混在するリポジトリでは、言語ごとにworkflowを呼び出してください。
 
 実行後、Actionsのrun summaryに適用条件・比較commit・本文hashを表示し、Artifactsから`umlgen-pr-diff`をダウンロードする。既定の内容は次の5ファイル。
 
@@ -47,7 +43,7 @@ full-diagram.svg
 review-scope.json
 ```
 
-`change-diagram`は変更型とその周辺の差分図、`full-diagram`はPR headの対象パス・選択言語の全体図です。全体図には`.umlgen.yaml`の除外設定が適用され、変更色や削除型は含まれません。
+`change-diagram`は変更型とその周辺の差分図、`full-diagram`はPR headの対象パス・選択言語の全体図です。全体図には変更色や削除型は含まれません。どちらの図も、PR headではなく**比較merge-base**の`.umlgen.yaml`を使用します。比較merge-baseに設定ファイルがなければCLI既定値を使います。設定内の相対パスの基準はリポジトリルートのままです。PRで設定ファイルを変更しても、そのPRの図には反映されません。
 
 ## 入力
 
@@ -58,6 +54,8 @@ review-scope.json
 | `depth` | `1` | 変更型から含める関係の深さ |
 | `direction` | `both` | 関係の探索方向：`in`、`out`、`both` |
 | `umlgen-version` | `v0.7.2` | ダウンロードするumlgenのリリースタグ（mainのworkflowの既定値。古いworkflow refでは明示指定） |
+| `umlgen-sha256` | 空 | `umlgen-linux-amd64.tar.gz`のSHA-256（16進数64文字）。指定時はこの値も照合する。既定CLIの固定値は上書きしない |
+| `body-filters` | `true` | PR本文からレビュー範囲を受け取る。`false`にすると本文フィルタを無視する |
 | `relationship-report` | `false` | クラス関係の差分テキストをartifactに追加する。対応する公開CLIが必要 |
 | `artifact-name` | `umlgen-pr-diff` | artifact名 |
 | `retention-days` | `14` | artifact保持日数 |
@@ -89,17 +87,18 @@ review-scope.json
 | `--direction` | `in`／`out`／`both` |
 
 - `--flag value`と`--flag=value`を使える。single／double quote、backslash escape、行継続を扱うが、変数・command substitution・シェル構文は実行しない。
-- 対象はinfo stringが正確に`umlgen`のfenced blockが1つ。backtick／tildeは3個以上、indentは3 spacesまで。長い外側fenceに入った記述例は設定にしない。別のinfo stringやinline codeも対象外。
+- 対象はinfo stringが正確に`umlgen`のfenced blockが1つ。backtick／tildeは3個以上、indentは3 spacesまで。HTMLコメントやraw HTML block内のfence、長い外側fenceに入った記述例、別のinfo string、inline codeは対象外。
 - blockなしは従来どおり、`with.depth`／`with.direction`を使い、include／relationsはCLIとrepository設定の既定を維持する。block内で指定した値だけが優先する。信頼済みの`with.depth`には本文用の最大10を適用しない。
+- `body-filters: false`では本文のblockを解析・検証せず、`with.depth`／`with.direction`を使います。実行の識別用に本文のSHA-256は引き続き記録します。
 - 空block・閉じ忘れ・複数block・同じ引数の重複・未対応の引数／値は、checkoutやdownloadの前に明示エラーにする。無指定の図へfallbackしない。
-- 本文は256 KiB、blockは8 KiB、tokenは32個まで。検証jobは5分、図生成は15分の期限を設ける。
+- 本文フィルタが有効な場合、本文は256 KiB、blockは8 KiB、tokenは32個まで。検証jobは5分、図生成は15分の期限を設ける。
 - `--config`／`--output`／`--source`／`--language`／`--renderer`／`--server-url`／`--focus`等は受け付けない。source、比較commit、CLI版、出力先、rendererはworkflow管理のまま。
 
 `--relations`は線の種類を選ぶ。配布版CLIの近傍選択により、選択しなかった関係の周辺型が文脈として残る場合がある。package prefixやdepthによる型の範囲とは区別する。
 
-全体図の`full-diagram`へ本文フィルタは適用しない。こちらは従来どおりheadの全体文脈で、repository設定は有効。差分図と全体図を同じレビュー条件の図として解釈しない。
+全体図の`full-diagram`へ本文フィルタは適用しない。全体図は比較merge-baseの設定を適用したPR headの図で、差分図とは範囲が異なります。
 
-`review-scope.json`には、引数、本文／workflow既定の別、base・比較merge-base・headの完全SHA、source path、`language`、CLI版、本文のSHA-256、run ID／attempt、生成status、`no_source_changes`を記録します。互換用の`no_java_changes`はJavaの場合だけ真偽値、ほかの言語では`null`です。本文そのものは保存せず、明示していないinclude／relationsの既定値までは解決しません。
+`review-scope.json`には、引数、本文／workflow既定の別、base・比較merge-base・headの完全SHA、source path、`language`、CLI版、本文のSHA-256、run ID／attempt、生成status、`no_source_changes`を記録します。互換用の`no_java_changes`はJavaの場合だけ真偽値、ほかの言語では`null`です。`config_changed_in_pr`は比較merge-baseとPR headの`.umlgen.yaml`が異なるときに`true`となり、追加・削除も含みます。Summaryにも表示します。本文そのものは保存せず、明示していないinclude／relationsの既定値までは解決しません。
 
 同じrepository・caller workflow・PR・artifact名の新しいrunが古いrunを取り消す。異なる図を同時生成する場合は`artifact-name`を分ける。caller側で同名のconcurrency groupを重ねて設定しない。artifactとSummaryはrun・commit・本文hashに結び付き、以前のrunのartifactは履歴であって「常に最新」のURLではない。
 
@@ -109,7 +108,7 @@ review-scope.json
 
 呼び出し側の`with`に`relationship-report: true`を指定すると、既存の図に加え`relationship-changes.txt`を同じartifactに保存します。workflowとCLIの両方が対応している必要があり、どちらもv0.7.2以降を使用してください。v0.7.2タグのworkflowを固定して使う場合は、`umlgen-version: v0.7.2`も明示してください。このタグに含まれるworkflowの既定CLIはv0.7.1です。使用するバイナリは図と同じ検証済みダウンロードです。
 
-比較は差分図と同じ比較merge-base／headの完全SHA、および同じ`source`と`language`を使います。PR本文からは`--include`と`--relations`だけを渡し、`--depth`／`--direction`は差分図にのみ適用します。include／relationsが未指定ならレポート側でもCLIとrepository設定の既定を維持します。
+比較は差分図と同じ比較merge-base／headの完全SHA、比較merge-baseの設定、および同じ`source`と`language`を使います。PR本文からは`--include`と`--relations`だけを渡し、`--depth`／`--direction`は差分図にのみ適用します。include／relationsが未指定ならレポート側でもCLIとrepository設定の既定を維持します。
 
 レポートは両側のGit snapshotを比較するため、`no-source-changes`が`true`でも生成します。たとえばGoの`go.mod`やTypeScriptの`tsconfig.json`・`package.json`だけの変更でも関係が変わることがあります。片側にだけ存在する対象は比較できますが、`source`が両側に存在しない場合はCLIエラーになり、「関係の変更なし」として扱いません。
 
@@ -137,8 +136,8 @@ smokeは自身または差分・フィルタ用の再利用ワークフローが
 - Fork Pull Requestではread-onlyの`GITHUB_TOKEN`で動作し、secretを要求しない
 - `pull_request_target`は使用しない
 - checkout時に認証情報を保持しない
-- umlgenのLinuxアーカイブは公開リリースの`SHA256SUMS.txt`で検証する
-- PlantUML 1.2026.6のJARをMaven Centralから取得し、固定したSHA-256で検証してからrunner内でSVGを生成する。Ubuntuの`plantuml`パッケージ（1.2020.2）はJava annotationの宣言を描画できないため使用しない
+- umlgenのLinuxアーカイブは公開リリースの`SHA256SUMS.txt`で検証する。既定CLI版はworkflowに記録したSHA-256でも検証し、`umlgen-sha256`を指定した場合はその値も必ず照合する。既定以外で`umlgen-sha256`を省略した場合は同じリリース内のchecksum照合だけで、provenance attestationの検証は行わない
+- PlantUML 1.2026.6のJARをMaven Centralから取得し、固定したSHA-256で検証してからrunner内で`SANDBOX`プロファイルを使ってSVGを生成する。Ubuntuの`plantuml`パッケージ（1.2020.2）はJava annotationの宣言を描画できないため使用しない
 - ソースコードを外部の図生成サービスへ送信しない
 - 本文の解析はcheckoutしない検証job内の固定・SHA pinされたgithub-scriptで行い、event JSONをデータとして読む。PR内のスクリプトを解析helperとして実行しない
 - 許可した値だけをJSONとしてjob間へ渡し、NUL区切りの引数配列からCLIを呼ぶ。本文や引数文字列をshellへ再評価しない
@@ -187,7 +186,9 @@ GitHubの設定によっては、初回Fork Pull Requestのworkflow実行にメ�
 - チェックアウトの開発用CLIではなく、**アーカイブから取り出し／候補installerで配置したCLI**を`scripts/smoke-release.py`で検証します。版、全図種、cache一致、Git snapshot差分、秘密値非表示、watchの更新・削除・OS固有の中断が対象です。
 - macOS／Windowsではローカルarchive modeと`scripts/smoke-installer.py`も使用し、破損・版違い・重複checksum・不正／重複memberの拒否、既存CLI／PATH保持、アンインストールを検証します。従来の公開版ダウンロードとWindows PlantUMLの画像生成も通常CIに残します。
 - artifact `release-assets`には4つの公開形式アーカイブと`SHA256SUMS.txt`だけを保存します。候補artifactはrun／commitに紐付き、GitHub Releaseやlatest版の代用ではありません。成功したrunからダウンロードしてchecksumを検証してください。
-- buildは`contents: read`のみ。`.github/workflows/release.yml`の検証済み`v*`タグpushだけが同じビルドを呼び、成功後のpublish jobに限って`contents: write`を使います。prereleaseタグはlatestにしません。通常PRや候補ビルドからの公開経路はありません。
+- アーカイブのmemberは実行ファイル1つのままです。umlgenと静的リンクした第三者コンポーネントのライセンス文はバイナリーに埋め込み、`umlgen licenses`で表示します。別形式で再パッケージする場合は、この出力（`internal/licenses/LICENSES.txt`と同一）を各packagingの慣例の場所へ添付できます。依存moduleを更新したら`python3 scripts/generate-licenses.py`で再生成してコミットします。CI（Linux）は`--check`で再生成結果との差分を検出します。
+- buildは`contents: read`のみ。`.github/workflows/release.yml`は`origin/main`上のcommitを指す`v*`タグを検証し、Goの共有cacheを無効にして同じビルドを呼びます。成功後のpublish jobだけが`contents: write`を使い、公開前にアーカイブのGitHub build provenance attestationを作成します。attestationが付いた公開版は`gh attestation verify <archive> --repo Mino829/umlgen`で検証できます。prereleaseタグはlatestにしません。通常PRや候補ビルドからの公開経路はありません。
+- 安定版の公開後、[配布定義の更新手順](macos-setup.md#配布定義の更新メンテナー向け)でHomebrew／Scoopの定義と再利用workflowの既定CLI版・SHA-256をまとめて更新します。
 
 ローカルでもネイティブ環境で今後の候補を生成できます（Python 3、Go／CGO／Cコンパイラーが必要）。下の`0.6.0-rc.1`は過去のリハーサル例です。公開済みv0.6.0とは区別し、次の候補では3箇所とも実際の候補版に置き換えてください。macOSの例:
 

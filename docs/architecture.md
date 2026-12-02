@@ -138,5 +138,16 @@ plugin基盤は作らず、次の登録箇所を明示的に追加する。Java�
 3. package図・component図には[packagegraph](../internal/packagegraph/resolve.go)の`resolvers`へimportと型参照の解決を追加する。未登録の言語は`unsupported source language`で失敗する。
 4. sequence／activity／stateには[cli](../internal/cli/languages.go)の`semanticBackends`へ解析を追加する。未登録の言語は終了コード2の引数エラーになり、他言語のbackendへは流れない。
 5. 言語固有の説明文（`internal/explain`、sequence凡例）は必要な場合だけ追加する。
-6. PR workflowでは[umlgen-pr-diff.yml](../.github/workflows/umlgen-pr-diff.yml)の「Resolve source language」に表示名・拡張子・除外接尾辞の行を、[umlgen-review-filters.yml](../.github/workflows/umlgen-review-filters.yml)の`includeSyntax`に`--include`の文法を追加する（allow-listは明示的に保つ）。
+6. PR workflowでは[umlgen-pr-diff.yml](../.github/workflows/umlgen-pr-diff.yml)の「Resolve source language」に表示名・拡張子・除外接尾辞の行を、[umlgen-review-filters.yml](../.github/workflows/umlgen-review-filters.yml)の`includeSyntax`に`--include`の文法を追加する（allow-listは明示的に保つ）。行の`newer_than`には、その言語に未対応の最後の公開タグを書く。古い`umlgen-version`との組み合わせは、ダウンロード前に必要な版を示して失敗する。行と`langspec`の不一致は`internal/workflowfilters`のテストが検出する。
 7. fixture・golden・READMEを追加し、`scripts/check-readme-sync.py`でhelpとREADMEの一致を確認する。
+
+## 依存moduleの更新
+
+`go.mod`の直接・間接の依存はDependabot（`gomod`、`dependency-type: all`）が毎週確認する。CIは`go mod tidy -diff`と`go mod verify`で、`go.mod`／`go.sum`の過不足とmodule cacheの改変を検出する。
+
+Kotlin文法の[fwcd/tree-sitter-kotlin](https://github.com/fwcd/tree-sitter-kotlin)は例外で、手動で更新する。upstreamのタグは`v`なしの`0.3.x`でGo moduleの版として解決されないため、`go.mod`はcommitを指す疑似バージョン（`v0.0.0-<日時>-<commit>`）で固定しており、Dependabotは更新PRを作らない。更新手順：
+
+1. upstreamの変更履歴（文法・`src/parser.c`・`bindings/go`）を確認し、採用するcommitの完全SHAを決める。ブランチ名やタグ名ではなくSHAを指定する。
+2. `go get github.com/fwcd/tree-sitter-kotlin@<commit SHA>`と`go mod tidy`を実行し、`go.mod`の疑似バージョンと`go.sum`だけが変わったことを確認する。
+3. `go mod verify`、`go test ./internal/kotlin ./internal/language/... ./internal/cli`、`go test ./...`を実行する。node名の変更は`internal/kotlin`のテストとgoldenの差分に現れる。goldenの変化は文法の修正によるものか確認し、理由をPRに記載する。
+4. 構文cacheはparserの出力を保存するため、宣言の抽出結果が変わる更新ではKotlin parserの`CacheSchema`を上げる。

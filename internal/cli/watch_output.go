@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Mino829/umlgen/internal/plantuml"
+	"github.com/Mino829/umlgen/internal/textsafe"
 	"github.com/Mino829/umlgen/internal/watch"
 )
 
@@ -96,7 +97,7 @@ func generateWatch(ctx context.Context, plan watchPlan, observe func() (watch.Sn
 	flush()
 	if !plan.common.quiet {
 		for _, output := range outputs {
-			fmt.Fprintf(stdout, "Updated %s\n", output.final)
+			textsafe.Fprintf(stdout, "Updated %s\n", output.final)
 		}
 	}
 	return nil

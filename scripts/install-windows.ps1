@@ -12,8 +12,20 @@ param(
 
     [switch]$SkipPathUpdate,
 
-    [string]$GitHubToken = $env:GITHUB_TOKEN
+    [string]$GitHubToken = $env:GITHUB_TOKEN,
+
+    # PlantUML release for -InstallPlantUML. Omitted, the pinned release below
+    # is installed. Another release also needs -PlantUMLSha256: the SHA-256 of
+    # its native-plantuml-windows-amd64-<version>.zip.
+    [string]$PlantUMLVersion,
+
+    [string]$PlantUMLSha256
 )
+
+# PlantUML native renderer installed by -InstallPlantUML, the release that the
+# reusable PR workflow also pins. Change the version and digest together.
+$pinnedPlantUMLVersion = '1.2026.6'
+$pinnedPlantUMLSha256 = 'a27961a865880a1a91db77fd196f317128732d668e6e20c4c20dc6f633b32e9f'
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -69,6 +81,33 @@ function Get-ReleaseAsset {
     return $matchingAssets[0]
 }
 
+function Save-VerifiedDownload {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Uri,
+
+        [Parameter(Mandatory = $true)]
+        [string]$ExpectedHash,
+
+        [Parameter(Mandatory = $true)]
+        [string]$Destination,
+
+        [Parameter(Mandatory = $true)]
+        [string]$Name
+    )
+
+    Invoke-WebRequest `
+        -Uri $Uri `
+        -Headers $downloadHeaders `
+        -OutFile $Destination `
+        -UseBasicParsing
+
+    $actualHash = (Get-FileHash -LiteralPath $Destination -Algorithm SHA256).Hash
+    if ($actualHash -ine $ExpectedHash) {
+        throw "SHA-256 verification failed for '$Name'."
+    }
+}
+
 function Save-VerifiedAsset {
     param(
         [Parameter(Mandatory = $true)]
@@ -86,18 +125,12 @@ function Save-VerifiedAsset {
     if ($digest -notmatch '^sha256:([0-9a-fA-F]{64})$') {
         throw "The release asset '$($Asset.name)' does not provide a valid SHA-256 digest."
     }
-    $expectedHash = $Matches[1].ToLowerInvariant()
 
-    Invoke-WebRequest `
+    Save-VerifiedDownload `
         -Uri $Asset.browser_download_url `
-        -Headers $downloadHeaders `
-        -OutFile $Destination `
-        -UseBasicParsing
-
-    $actualHash = (Get-FileHash -LiteralPath $Destination -Algorithm SHA256).Hash.ToLowerInvariant()
-    if ($actualHash -ne $expectedHash) {
-        throw "SHA-256 verification failed for '$($Asset.name)'."
-    }
+        -ExpectedHash $Matches[1] `
+        -Destination $Destination `
+        -Name $Asset.name
 }
 
 function Get-NormalizedVersion {
@@ -221,6 +254,28 @@ if ($PSBoundParameters.ContainsKey('ArchiveDirectory')) {
         throw '-InstallPlantUML is not available in offline archive mode.'
     }
 }
+if ($InstallPlantUML) {
+    if (-not $PSBoundParameters.ContainsKey('PlantUMLVersion')) {
+        $PlantUMLVersion = $pinnedPlantUMLVersion
+    }
+    $PlantUMLVersion = $PlantUMLVersion -creplace '\Av', ''
+    if ($PlantUMLVersion -cnotmatch '\A[0-9]+\.[0-9]+\.[0-9]+\z') {
+        throw 'Invalid -PlantUMLVersion; expected a release such as 1.2026.6.'
+    }
+    if (-not $PSBoundParameters.ContainsKey('PlantUMLSha256')) {
+        if ($PlantUMLVersion -cne $pinnedPlantUMLVersion) {
+            throw "A -PlantUMLVersion other than $pinnedPlantUMLVersion requires -PlantUMLSha256."
+        }
+        $PlantUMLSha256 = $pinnedPlantUMLSha256
+    }
+    if ($PlantUMLSha256 -cnotmatch '\A[0-9a-fA-F]{64}\z') {
+        throw 'Invalid -PlantUMLSha256; expected 64 hexadecimal characters.'
+    }
+}
+elseif ($PSBoundParameters.ContainsKey('PlantUMLVersion') -or
+    $PSBoundParameters.ContainsKey('PlantUMLSha256')) {
+    throw '-PlantUMLVersion and -PlantUMLSha256 require -InstallPlantUML.'
+}
 if ($Version -cne 'latest') {
     $requestedNumericVersion = Get-NormalizedVersion -RequestedVersion $Version
 }
@@ -334,13 +389,14 @@ try {
     }
 
     if ($InstallPlantUML) {
-        Write-Host 'Downloading PlantUML native renderer...'
-        $plantUMLRelease = Get-GitHubRelease -Repository 'plantuml/plantuml' -RequestedVersion 'latest'
-        $plantUMLAsset = Get-ReleaseAsset `
-            -Release $plantUMLRelease `
-            -NamePattern 'native-plantuml-windows-amd64-*.zip'
+        Write-Host "Downloading PlantUML $PlantUMLVersion native renderer..."
+        $plantUMLArchiveName = "native-plantuml-windows-amd64-$PlantUMLVersion.zip"
         $plantUMLArchive = Join-Path $tempDir 'plantuml.zip'
-        Save-VerifiedAsset -Asset $plantUMLAsset -Destination $plantUMLArchive
+        Save-VerifiedDownload `
+            -Uri "https://github.com/plantuml/plantuml/releases/download/v$PlantUMLVersion/$plantUMLArchiveName" `
+            -ExpectedHash $PlantUMLSha256 `
+            -Destination $plantUMLArchive `
+            -Name $plantUMLArchiveName
 
         $plantUMLExtractDir = Join-Path $tempDir 'plantuml'
         Export-NativeZip -Archive $plantUMLArchive -MemberName 'plantuml.exe' `

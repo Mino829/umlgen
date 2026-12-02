@@ -220,7 +220,7 @@ func resolveWatchPlanInputs(req watchRequest) (watchPlan, error) {
 		return watchPlan{}, err
 	}
 	configSnapshot := make(watch.Snapshot)
-	if err := watchSnapshotFile(configSnapshot, configPath, true); err != nil {
+	if err := watchSnapshotConfig(configSnapshot, configPath, common.configPath != ""); err != nil {
 		return watchPlan{}, err
 	}
 	// Resolve with the child's loader so the plan and each generation agree
@@ -229,13 +229,13 @@ func resolveWatchPlanInputs(req watchRequest) (watchPlan, error) {
 	var render renderer.Config
 	var title string
 	if req.diagram == "package" {
-		s, err := loadPackageConfiguration(o.pkg, "")
+		s, err := loadPackageConfiguration(o.pkg, o.fs.NArg() > 0, "")
 		if err != nil {
 			return watchPlan{}, err
 		}
 		cfg, render, title = s.cfg, s.render, s.plant.Title
 	} else {
-		s, err := loadClassConfiguration(o.class, false)
+		s, err := loadClassConfiguration(o.class, o.fs.NArg() > 0, false)
 		if err != nil {
 			return watchPlan{}, err
 		}
@@ -287,7 +287,7 @@ func resolveWatchPlanInputs(req watchRequest) (watchPlan, error) {
 		}
 		outputs[i] = physical
 	}
-	if err := watchSnapshotFile(plan.snapshot, configPath, true); err != nil {
+	if err := watchSnapshotConfig(plan.snapshot, configPath, common.configPath != ""); err != nil {
 		return watchPlan{}, err
 	}
 	if plan.snapshot[configPath] != configSnapshot[configPath] {
@@ -439,7 +439,8 @@ func resolveWatchPlanInputs(req watchRequest) (watchPlan, error) {
 		if watchStagePath(file) {
 			continue
 		}
-		if err := watchSnapshotFile(plan.snapshot, file, false); err != nil {
+		info, err := os.Lstat(file)
+		if err := watchSnapshotInput(plan.snapshot, file, false, info, err); err != nil {
 			return watchPlan{}, &watchAttemptError{code: exitError, err: err}
 		}
 		watchAncestorDirectories(directories, filepath.Dir(file))
@@ -508,8 +509,28 @@ func watchAncestorDirectories(directories map[string]bool, directory string) {
 	}
 }
 
+func watchSnapshotConfig(snapshot watch.Snapshot, path string, explicit bool) error {
+	if explicit {
+		return watchSnapshotFile(snapshot, path, true)
+	}
+	data, _, err := config.ReadImplicit(path)
+	if err != nil {
+		return fmt.Errorf("cannot read configuration %s: %w", path, err)
+	}
+	if data == nil {
+		snapshot[path] = [32]byte{}
+	} else {
+		snapshot[path] = sha256.Sum256(data)
+	}
+	return nil
+}
+
 func watchSnapshotFile(snapshot watch.Snapshot, path string, optional bool) error {
 	info, err := os.Stat(path)
+	return watchSnapshotInput(snapshot, path, optional, info, err)
+}
+
+func watchSnapshotInput(snapshot watch.Snapshot, path string, optional bool, info os.FileInfo, err error) error {
 	if err != nil {
 		if optional && os.IsNotExist(err) {
 			snapshot[path] = [32]byte{}
@@ -520,7 +541,10 @@ func watchSnapshotFile(snapshot watch.Snapshot, path string, optional bool) erro
 	if !info.Mode().IsRegular() {
 		return fmt.Errorf("watch input is not a regular file: %s", path)
 	}
-	data, err := readWatchInput(path, info.Size())
+	if info.Size() > scanner.MaxSourceBytes {
+		return fmt.Errorf("watch input %s exceeds the %d MiB limit", path, scanner.MaxSourceBytes>>20)
+	}
+	data, err := readWatchInput(path, info)
 	if err != nil {
 		if optional && os.IsNotExist(err) {
 			snapshot[path] = [32]byte{}
@@ -530,6 +554,31 @@ func watchSnapshotFile(snapshot watch.Snapshot, path string, optional bool) erro
 	}
 	snapshot[path] = sha256.Sum256(data)
 	return nil
+}
+
+func readWatchInput(path string, info os.FileInfo) ([]byte, error) {
+	file, err := openWatchInput(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !os.SameFile(info, opened) {
+		return nil, errors.New("input replaced while reading")
+	}
+	data := make([]byte, int(info.Size())+1)
+	n, err := io.ReadFull(file, data)
+	switch err {
+	case io.EOF, io.ErrUnexpectedEOF:
+		return data[:n], nil
+	case nil:
+		return nil, errors.New("input grew while reading")
+	default:
+		return nil, err
+	}
 }
 
 // watchSnapshotMarkerPattern observes the names matching a pattern marker

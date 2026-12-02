@@ -1,6 +1,8 @@
 """Offline regression tests for unsafe package-manager update inputs."""
 
+import contextlib
 import copy
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -108,6 +110,71 @@ class PackageManagerInputs(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "API digest mismatch"):
                 UPDATER["released_checksums"](VERSION)
         self.assertEqual(responses, [])
+
+    def test_workflow_pin_changes_only_the_default_cli_and_its_digest(self):
+        pin = UPDATER["pinned_workflow"]
+        workflow = (Path(__file__).resolve().parents[1] / UPDATER["WORKFLOW"]).read_text(encoding="utf-8")
+        digest = "c" * 64
+        updated = pin(workflow, "9.8.7", digest)
+        before, after = workflow.splitlines(), updated.splitlines()
+        self.assertEqual(len(before), len(after))
+        self.assertEqual(
+            [new.strip() for old, new in zip(before, after) if old != new],
+            ["default: v9.8.7", "PINNED_UMLGEN_VERSION: v9.8.7", f"PINNED_UMLGEN_SHA256: {digest}"],
+        )
+        self.assertEqual(pin(updated, "9.8.7", digest), updated)
+        for broken in (
+            workflow.replace("PINNED_UMLGEN_SHA256", "OTHER_SHA256"),
+            workflow.replace("      umlgen-version:", "      cli-version:"),
+            workflow + "          PINNED_UMLGEN_VERSION: v0.0.0\n",
+        ):
+            with self.subTest(broken=broken[-60:]), self.assertRaises(ValueError):
+                pin(broken, "9.8.7", digest)
+
+    def test_verified_archives_decide_definitions_and_workflow_pin(self):
+        archives = {name: f"bytes of {name}".encode() for name in ARCHIVES}
+        hashes = {name: hashlib.sha256(data).hexdigest() for name, data in archives.items()}
+        manifest = "".join(f"{hashes[name]}  {name}\n" for name in ARCHIVES).encode()
+        linux = UPDATER["LINUX_ARCHIVE"]
+        globals_ = UPDATER["main"].__globals__
+
+        def run(directory, *flags, replace=None):
+            responses = [io.BytesIO(json.dumps(release_metadata()).encode()), io.BytesIO(manifest)]
+            responses += [io.BytesIO((replace or {}).get(name, archives[name])) for name in ARCHIVES]
+            with patch.dict(globals_, request=lambda *args, **kwargs: responses.pop(0)), patch(
+                "sys.argv", ["update-package-managers.py", "--version", VERSION, "--output-dir", directory, *flags]
+            ), contextlib.redirect_stdout(io.StringIO()):
+                try:
+                    UPDATER["main"]()
+                except SystemExit as result:
+                    return result.code
+            return 0
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            # Every archive, including the one the workflow downloads, is read before anything is written.
+            self.assertEqual(run(directory, replace={linux: b"other bytes"}), 1)
+            self.assertEqual(list(root.iterdir()), [])
+
+            self.assertEqual(run(directory), 0)
+            workflow = (root / UPDATER["WORKFLOW"]).read_text(encoding="utf-8")
+            self.assertIn(f"        default: v{VERSION}\n", workflow)
+            self.assertIn(f"PINNED_UMLGEN_VERSION: v{VERSION}\n", workflow)
+            self.assertIn(f"PINNED_UMLGEN_SHA256: {hashes[linux]}\n", workflow)
+            self.assertIn(hashes["umlgen-darwin-arm64.tar.gz"], (root / "Formula/umlgen.rb").read_text(encoding="utf-8"))
+            self.assertIn(hashes["umlgen-windows-amd64.zip"], (root / "bucket/umlgen.json").read_text(encoding="utf-8"))
+            self.assertEqual(run(directory, "--check"), 0)
+
+            (root / UPDATER["WORKFLOW"]).write_text(workflow.replace(hashes[linux], "0" * 64), encoding="utf-8")
+            self.assertEqual(run(directory, "--check"), 1)
+
+    def test_descriptions_name_no_language_set(self):
+        description = UPDATER["DESCRIPTION"]
+        files = UPDATER["definitions"](VERSION, {name: "a" * 64 for name in ARCHIVES})
+        self.assertIn(f'  desc "{description}"\n', files["Formula/umlgen.rb"])
+        self.assertEqual(json.loads(files["bucket/umlgen.json"])["description"], description)
+        for text in files.values():
+            self.assertNotIn("Java and Go", text)
 
 
 if __name__ == "__main__":

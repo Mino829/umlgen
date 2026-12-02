@@ -108,6 +108,7 @@ jobs:
                   'base_sha': base,
                   'comparison_base_sha': base,
                   'head_sha': head,
+                  'config_changed_in_pr': False,
                   'language': language,
                   'source_path': source,
                   'umlgen_version': 'v0.7.2',

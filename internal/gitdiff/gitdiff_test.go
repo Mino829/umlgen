@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/Mino829/umlgen/internal/model"
+	"github.com/Mino829/umlgen/internal/scanner"
 )
 
 func TestAnalyzeAddedModifiedAndDeletedFiles(t *testing.T) {
@@ -47,6 +48,27 @@ func TestAnalyzeAddedModifiedAndDeletedFiles(t *testing.T) {
 		t.Fatalf("ChangeFor(Keep.java) = %q, %v", change, ok)
 	}
 	checkDeleted(t, result, "Delete.java", "class Delete {}")
+}
+
+func TestReadDeletedRejectsOversizedSource(t *testing.T) {
+	root := t.TempDir()
+	git(t, root, "init")
+	git(t, root, "config", "user.email", "umlgen@example.test")
+	git(t, root, "config", "user.name", "umlgen test")
+	write(t, root, "Large.java", "class Large {}")
+	if err := os.Truncate(filepath.Join(root, "Large.java"), scanner.MaxSourceBytes+1); err != nil {
+		t.Fatal(err)
+	}
+	git(t, root, "add", "--", "Large.java")
+	git(t, root, "commit", "-m", "base")
+	git(t, root, "rm", "--", "Large.java")
+	result, err := Analyze(root, "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := result.ReadDeleted("Large.java"); err == nil || !strings.Contains(err.Error(), "exceeds the 16 MiB limit") {
+		t.Fatalf("oversized deleted source: %v", err)
+	}
 }
 
 func TestAnalyzePreservesGitPathBytes(t *testing.T) {

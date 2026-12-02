@@ -2,7 +2,9 @@ package gitdiff
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os/exec"
 	"path/filepath"
@@ -10,9 +12,11 @@ import (
 	"strings"
 
 	"github.com/Mino829/umlgen/internal/fsidentity"
+	"github.com/Mino829/umlgen/internal/gitcmd"
 	"github.com/Mino829/umlgen/internal/language"
 	"github.com/Mino829/umlgen/internal/language/langspec"
 	"github.com/Mino829/umlgen/internal/model"
+	"github.com/Mino829/umlgen/internal/scanner"
 )
 
 type Result struct {
@@ -47,7 +51,12 @@ func Analyze(workingDir, rangeSpec string) (Result, error) {
 			sourcePatterns = append(sourcePatterns, ":(exclude,icase)*"+suffix)
 		}
 	}
-	statusOutput, err := runGit(root, append([]string{"diff", "--name-status", "-z", "--find-renames", rangeSpec, "--"}, sourcePatterns...)...)
+	diff, err := withoutFilters(root)
+	if err != nil {
+		return Result{}, err
+	}
+	diff = append(diff, "diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", "--name-status", "-z", "--find-renames", rangeSpec, "--")
+	statusOutput, err := runGit(root, append(diff, sourcePatterns...)...)
 	if err != nil {
 		return Result{}, fmt.Errorf("failed to inspect Git diff %q: %w", rangeSpec, err)
 	}
@@ -214,16 +223,61 @@ func relative(path string) string {
 
 // ReadDeleted loads a deleted or renamed-away source from the base revision.
 func (r Result) ReadDeleted(path string) ([]byte, error) {
-	content, err := runGit(r.Root, "show", r.base+":"+path)
+	cmd := gitcmd.Command(r.Root, "show", "--no-textconv", "--end-of-options", r.base+":"+path)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	stdout, err := cmd.StdoutPipe()
 	if err != nil {
+		return nil, fmt.Errorf("open deleted source file %q: %w", path, err)
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("start reading deleted source file %q: %w", path, err)
+	}
+	content, err := io.ReadAll(io.LimitReader(stdout, scanner.MaxSourceBytes+1))
+	if len(content) > scanner.MaxSourceBytes {
+		err = fmt.Errorf("exceeds the %d MiB limit", scanner.MaxSourceBytes>>20)
+	}
+	if err != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
 		return nil, fmt.Errorf("failed to load deleted source file %q: %w", path, err)
+	}
+	if err := cmd.Wait(); err != nil {
+		return nil, fmt.Errorf("failed to load deleted source file %q: %w: %s", path, err, strings.TrimSpace(stderr.String()))
 	}
 	return content, nil
 }
 
+// withoutFilters returns the git options that switch off every configured
+// content filter driver. Comparing the working tree would otherwise run the
+// clean command of each modified file's driver; files are compared as stored.
+func withoutFilters(root string) ([]string, error) {
+	keys, err := runGit(root, "config", "--name-only", "-z", "--get-regexp", `^filter\..*\.(clean|process|required)$`)
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return nil, nil // no filter driver is configured
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read Git filter drivers: %w", err)
+	}
+	var options []string
+	for key := range bytes.SplitSeq(keys, []byte{0}) {
+		switch name := string(key); {
+		case name == "":
+		case strings.Contains(name, "="):
+			// "-c name=value" splits at the first '=', so this driver cannot be overridden.
+			return nil, fmt.Errorf("Git filter driver %q cannot be disabled for the comparison", name)
+		case strings.HasSuffix(name, ".required"):
+			options = append(options, "-c", name+"=false")
+		default:
+			options = append(options, "-c", name+"=")
+		}
+	}
+	return options, nil
+}
+
 func runGit(dir string, args ...string) ([]byte, error) {
-	command := exec.Command("git", args...)
-	command.Dir = dir
+	command := gitcmd.Command(dir, args...)
 	var stdout, stderr bytes.Buffer
 	command.Stdout = &stdout
 	command.Stderr = &stderr

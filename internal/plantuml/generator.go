@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/Mino829/umlgen/internal/language/langspec"
 	"github.com/Mino829/umlgen/internal/model"
@@ -148,7 +149,7 @@ func Generate(analysis relations.Analysis, opts Options) string {
 				}
 				if t.Package != "" {
 					nextPackage++
-					fmt.Fprintf(&b, "package %q as P_%d {\n", t.Package, nextPackage)
+					fmt.Fprintf(&b, "package \"%s\" as P_%d {\n", packageText(t.Package), nextPackage)
 				}
 				lastPackage = t.Package
 			}
@@ -178,21 +179,16 @@ func Generate(analysis relations.Analysis, opts Options) string {
 
 func writeType(b *strings.Builder, t model.Type, alias, indent string, opts Options) {
 	declaration, stereotype := typeDeclaration(t)
-	fmt.Fprintf(b, "%s%s %q as %s%s%s {\n", indent, declaration, t.DisplayName(), alias, stereotype, changeColor(t.Change))
+	fmt.Fprintf(b, "%s%s \"%s\" as %s%s%s {\n", indent, declaration, typeDisplayText(t), alias, stereotype, changeColor(t.Change))
 	if opts.ShowFields {
 		for _, value := range t.EnumValues {
-			fmt.Fprintf(b, "%s  %s\n", indent, value)
+			fmt.Fprintf(b, "%s  %s\n", indent, packageText(value))
 		}
 		for _, f := range t.Fields {
 			if visible(f.Visibility, opts) {
-				typeText := memberTypeText(f.Type)
-				modifier := memberModifier(f.Static, false)
-				// PlantUML renders any member containing "(" as a method, such
-				// as a Go function-typed field; {field} keeps it in place.
-				if strings.Contains(f.Name+typeText, "(") {
-					modifier = "{field} " + modifier
-				}
-				fmt.Fprintf(b, "%s  %s%s%s%s\n", indent, modifier, visibilitySymbol(f.Visibility), f.Name, typeSuffix(typeText))
+				// PlantUML renders a member containing "(" as a method. Escaped
+				// text never does, so a Go function-typed field stays a field.
+				fmt.Fprintf(b, "%s  %s%s%s%s\n", indent, memberModifier(f.Static, false), visibilitySymbol(f.Visibility), packageText(f.Name), typeSuffix(f.Type))
 			}
 		}
 	}
@@ -203,12 +199,12 @@ func writeType(b *strings.Builder, t model.Type, alias, indent string, opts Opti
 			}
 			var params []string
 			for _, p := range m.Parameters {
-				params = append(params, p.Name+typeSuffix(memberTypeText(p.Type)))
+				params = append(params, packageText(p.Name)+typeSuffix(p.Type))
 			}
 			showAbstract := m.Abstract && t.Kind != model.Interface && t.Kind != model.Annotation
-			fmt.Fprintf(b, "%s  %s%s%s(%s)", indent, memberModifier(m.Static, showAbstract), visibilitySymbol(m.Visibility), m.Name, strings.Join(params, ", "))
+			fmt.Fprintf(b, "%s  %s%s%s(%s)", indent, memberModifier(m.Static, showAbstract), visibilitySymbol(m.Visibility), packageText(m.Name), strings.Join(params, ", "))
 			if !m.Constructor && m.ReturnType != "" {
-				fmt.Fprintf(b, ": %s", memberTypeText(m.ReturnType))
+				b.WriteString(typeSuffix(m.ReturnType))
 			}
 			b.WriteByte('\n')
 		}
@@ -223,17 +219,40 @@ func typeSuffix(typeText string) string {
 	if typeText == "" {
 		return ""
 	}
-	return ": " + typeText
+	return ": " + packageText(typeText)
 }
 
-// Structural Go types may span lines and contain braces, tags and method
-// signatures. Render their punctuation literally rather than as member syntax;
-// ordinary type spellings retain their existing output.
-func memberTypeText(text string) string {
-	if !strings.ContainsAny(text, "{}\r\n\t") {
+// typeDisplayText renders a type's quoted display name. Names, type
+// parameters and every other source spelling in a class diagram go through
+// packageText, so PlantUML shows them literally instead of reading them as
+// preprocessor calls, directives or Creole markup.
+//
+// PlantUML shows a trailing "<...>" of a display name as the generic-parameter
+// box. Angle-bracketed type parameters keep that form with escaped contents;
+// any other name must not end in ">", so a final escape is written as a
+// numeric character reference instead.
+func typeDisplayText(t model.Type) string {
+	name := t.DisplayName()
+	if parameters := t.TypeParameters; len(parameters) >= 2 && parameters[0] == '<' && parameters[len(parameters)-1] == '>' {
+		return packageText(strings.TrimSuffix(name, parameters)) + "<" + packageText(parameters[1:len(parameters)-1]) + ">"
+	}
+	text := packageText(name)
+	if !strings.HasSuffix(text, ">") {
 		return text
 	}
-	return packageText(text)
+	last, size := utf8.DecodeLastRuneInString(name)
+	return packageText(name[:len(name)-size]) + "&#" + strconv.Itoa(int(last)) + ";"
+}
+
+// stereotypeText keeps plain words such as "non-sealed" as written, because
+// PlantUML draws a stereotype containing "<" without guillemets.
+func stereotypeText(text string) string {
+	for _, r := range text {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '-' {
+			return packageText(text)
+		}
+	}
+	return text
 }
 
 type packageNode struct {
@@ -282,7 +301,7 @@ func writeHierarchy(b *strings.Builder, types []model.Type, aliases map[string]s
 		sort.Strings(names)
 		for _, name := range names {
 			nextPackage++
-			fmt.Fprintf(b, "%spackage %q as P_%d {\n", indent, name, nextPackage)
+			fmt.Fprintf(b, "%spackage \"%s\" as P_%d {\n", indent, packageText(name), nextPackage)
 			writeNode(node.children[name], indent+"  ")
 			fmt.Fprintf(b, "%s}\n", indent)
 		}
@@ -326,7 +345,9 @@ func typeDeclaration(t model.Type) (string, string) {
 	if t.NonSealed {
 		stereotypes = append(stereotypes, "non-sealed")
 	}
-	stereotypes = append(stereotypes, t.Stereotypes...)
+	for _, stereotype := range t.Stereotypes {
+		stereotypes = append(stereotypes, stereotypeText(stereotype))
+	}
 	if len(stereotypes) == 0 {
 		return declaration, ""
 	}
@@ -451,7 +472,10 @@ func relationOwners(types []model.Type, aliases map[string]string) map[relationI
 }
 
 func relationLines(graph []relations.Relation, aliases map[string][]string, owners map[relationIdentity][]string, opts Options) []string {
-	var result []string
+	// Lines are ordered by their unescaped spelling, so escaping a label or
+	// multiplicity never reorders relations and thereby the layout.
+	type relationLine struct{ order, text string }
+	var lines []relationLine
 	for _, relation := range graph {
 		if !opts.IncludesRelation(relation.Kind) {
 			continue
@@ -460,29 +484,38 @@ func relationLines(graph []relations.Relation, aliases map[string][]string, owne
 		if owned, ok := owners[identityOf(relation)]; ok {
 			froms = owned
 		}
+		var arrow string
+		switch relation.Kind {
+		case relations.Inheritance:
+			arrow = "  %[2]s <|-- %[1]s"
+		case relations.Implementation:
+			arrow = "  %[2]s <|.. %[1]s"
+		case relations.Field:
+			arrow = "  %[1]s --> \"%[3]s\" %[2]s"
+		case relations.Parameter, relations.Return:
+			arrow = "  %[1]s ..> \"%[3]s\" %[2]s"
+		default:
+			continue
+		}
+		if opts.ShowRelationLabels && relation.Label != "" {
+			arrow += " : " + relationLabelPrefix(relation.Kind) + "%[4]s"
+		}
 		for _, from := range froms {
 			// A reference to a shared qualified name cannot tell the copies
 			// apart, so it reaches every declaration of that name.
 			for _, to := range aliases[relation.To] {
-				line := ""
-				switch relation.Kind {
-				case relations.Inheritance:
-					line = fmt.Sprintf("  %s <|-- %s", to, from)
-				case relations.Implementation:
-					line = fmt.Sprintf("  %s <|.. %s", to, from)
-				case relations.Field:
-					line = fmt.Sprintf("  %s --> %q %s", from, relation.Multiplicity, to)
-				case relations.Parameter, relations.Return:
-					line = fmt.Sprintf("  %s ..> %q %s", from, relation.Multiplicity, to)
-				}
-				if opts.ShowRelationLabels && relation.Label != "" {
-					line += " : " + relationLabel(relation)
-				}
-				result = append(result, line)
+				lines = append(lines, relationLine{
+					order: fmt.Sprintf(arrow, from, to, relation.Multiplicity, relation.Label),
+					text:  fmt.Sprintf(arrow, from, to, multiplicityText(relation.Multiplicity), packageText(relation.Label)),
+				})
 			}
 		}
 	}
-	sort.Strings(result)
+	slices.SortStableFunc(lines, func(a, b relationLine) int { return strings.Compare(a.order, b.order) })
+	result := make([]string, len(lines))
+	for i, line := range lines {
+		result[i] = line.text
+	}
 	// Without labels, several members yield the same arrow; emit it once.
 	return slices.Compact(result)
 }
@@ -508,16 +541,27 @@ func (opts Options) IncludesRelation(kind relations.Kind) bool {
 	}
 }
 
-func relationLabel(relation relations.Relation) string {
-	switch relation.Kind {
-	case relations.Field:
-		return "field " + relation.Label
-	case relations.Parameter:
-		return "parameter " + relation.Label
-	case relations.Return:
-		return "returns " + relation.Label
+// multiplicityText keeps the multiplicities the relation analysis derives as
+// written and escapes any other text.
+func multiplicityText(text string) string {
+	switch text {
+	case "1", "0..1", "*":
+		return text
 	default:
-		return relation.Label
+		return packageText(text)
+	}
+}
+
+func relationLabelPrefix(kind relations.Kind) string {
+	switch kind {
+	case relations.Field:
+		return "field "
+	case relations.Parameter:
+		return "parameter "
+	case relations.Return:
+		return "returns "
+	default:
+		return ""
 	}
 }
 

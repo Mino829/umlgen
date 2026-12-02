@@ -51,7 +51,7 @@ type Service struct {
 	for _, want := range []string{
 		`T_example_com_app_service_Service --> "1" T_example_com_app_m_v2_Model`,
 		`T_example_com_app_service_Service --> "1" T_example_com_app_go_client_Client`,
-		`{field} -onClose: func(code int) error`,
+		`-onClose: func<U+0028>code int<U+0029> error`,
 	} {
 		if !strings.Contains(class, want) {
 			t.Errorf("class diagram lacks %q:\n%s", want, class)

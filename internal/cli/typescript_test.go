@@ -61,7 +61,7 @@ func TestTypeScriptAutoDetectionAndExcludedFiles(t *testing.T) {
 			t.Fatalf("excluded declaration %s was drawn:\n%s", unwanted, diagram)
 		}
 	}
-	if !strings.Contains(diagram, `package "`+filepath.Base(root)+`/src"`) {
+	if !strings.Contains(diagram, `package "`+filepath.Base(root)+`<U+002F>src"`) {
 		t.Fatalf("directory package missing:\n%s", diagram)
 	}
 }

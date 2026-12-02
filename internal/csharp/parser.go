@@ -5,7 +5,6 @@ package csharp
 
 import (
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 
@@ -14,6 +13,7 @@ import (
 
 	"github.com/Mino829/umlgen/internal/language/langspec"
 	"github.com/Mino829/umlgen/internal/model"
+	"github.com/Mino829/umlgen/internal/scanner"
 )
 
 // SchemaVersion identifies the persisted C# source-unit syntax model.
@@ -34,7 +34,7 @@ const (
 
 // ParseFile parses one C# file.
 func ParseFile(path string) (*model.SourceUnit, error) {
-	source, err := os.ReadFile(path)
+	source, err := scanner.ReadSource(path)
 	if err != nil {
 		return nil, err
 	}
@@ -185,7 +185,7 @@ func (p *fileParser) typeDeclaration(node *sitter.Node, namespace string, enclos
 	modifiers := modifierSet(node, p.source)
 	t := model.Type{
 		Package:    namespace,
-		Name:       node.ChildByFieldName("name").Utf8Text(p.source),
+		Name:       nodeText(node.ChildByFieldName("name"), p.source),
 		Enclosing:  slices.Clone(enclosing),
 		Kind:       typeKind(node),
 		Visibility: visibility(modifiers),
@@ -319,7 +319,9 @@ func (p *fileParser) members(t *model.Type, body *sitter.Node) []*sitter.Node {
 		child := body.NamedChild(i)
 		switch kind := child.Kind(); kind {
 		case "enum_member_declaration":
-			t.EnumValues = append(t.EnumValues, child.ChildByFieldName("name").Utf8Text(p.source))
+			if name := child.ChildByFieldName("name"); name != nil {
+				t.EnumValues = append(t.EnumValues, name.Utf8Text(p.source))
+			}
 		case "field_declaration", "event_field_declaration":
 			p.fields(t, child)
 		case "property_declaration", "event_declaration":
@@ -362,8 +364,14 @@ func (p *fileParser) fields(t *model.Type, node *sitter.Node) {
 			if declarator.Kind() != "variable_declarator" {
 				continue
 			}
+			// A declarator the grammar reads as a tuple pattern has no name
+			// and declares no field.
+			name := declarator.ChildByFieldName("name")
+			if name == nil {
+				continue
+			}
 			t.Fields = append(t.Fields, model.Field{
-				Name:       declarator.ChildByFieldName("name").Utf8Text(p.source),
+				Name:       name.Utf8Text(p.source),
 				Type:       fieldType,
 				Visibility: memberVisibility(t, modifiers),
 				Static:     modifiers["static"] || modifiers["const"],
@@ -399,7 +407,7 @@ func (p *fileParser) method(t *model.Type, node *sitter.Node) model.Method {
 	case "constructor_declaration":
 		m.Name, m.Constructor = t.Name, true
 	case "operator_declaration":
-		m.Name = "operator " + node.ChildByFieldName("operator").Utf8Text(p.source)
+		m.Name = "operator " + nodeText(node.ChildByFieldName("operator"), p.source)
 		m.ReturnType = renderType(node.ChildByFieldName("type"), p.source)
 	case "conversion_operator_declaration":
 		conversion := "implicit"
@@ -423,7 +431,7 @@ func (p *fileParser) method(t *model.Type, node *sitter.Node) model.Method {
 // memberName qualifies an explicit interface member implementation with its
 // interface, as in IDisposable.Dispose.
 func (p *fileParser) memberName(node *sitter.Node) string {
-	name := node.ChildByFieldName("name").Utf8Text(p.source)
+	name := nodeText(node.ChildByFieldName("name"), p.source)
 	for i := uint(0); i < node.NamedChildCount(); i++ {
 		if child := node.NamedChild(i); child.Kind() == "explicit_interface_specifier" {
 			for j := uint(0); j < child.NamedChildCount(); j++ {
@@ -478,7 +486,7 @@ func typeParameters(list *sitter.Node, source []byte) ([]string, string) {
 		if parameter.Kind() != "type_parameter" {
 			continue
 		}
-		name := parameter.ChildByFieldName("name").Utf8Text(source)
+		name := nodeText(parameter.ChildByFieldName("name"), source)
 		names = append(names, name)
 		switch {
 		case hasToken(parameter, "in"):
@@ -547,20 +555,24 @@ func renderType(node *sitter.Node, source []byte) string {
 		return ""
 	}
 	var text strings.Builder
-	writeType(&text, node, source)
+	writeType(&text, node, nil, source)
 	return strings.TrimSpace(text.String())
 }
 
-func writeType(text *strings.Builder, node *sitter.Node, source []byte) {
+// writeType appends node's spelling; next is the sibling that follows node.
+func writeType(text *strings.Builder, node, next *sitter.Node, source []byte) {
+	if node == nil {
+		return
+	}
 	switch node.Kind() {
 	case "comment":
 		return
 	case "tuple_element":
-		writeType(text, node.ChildByFieldName("type"), source)
+		writeType(text, node.ChildByFieldName("type"), nil, source)
 		return
 	case "alias_qualified_name":
 		if alias := node.ChildByFieldName("alias"); alias != nil && alias.Utf8Text(source) == "global" {
-			writeType(text, node.ChildByFieldName("name"), source)
+			writeType(text, node.ChildByFieldName("name"), nil, source)
 			return
 		}
 	}
@@ -569,15 +581,32 @@ func writeType(text *strings.Builder, node *sitter.Node, source []byte) {
 		text.WriteString(token)
 		// Separate a keyword from the type that follows it (ref readonly T),
 		// and a comma from the next element but not from an array rank's.
-		if next := node.NextSibling(); next != nil && next.IsNamed() && token == "," ||
+		if next != nil && next.IsNamed() && token == "," ||
 			next != nil && !node.IsNamed() && isWord(token) && (next.IsNamed() || isWord(next.Kind())) {
 			text.WriteByte(' ')
 		}
 		return
 	}
-	for i := uint(0); i < node.ChildCount(); i++ {
-		writeType(text, node.Child(i), source)
+	// One cursor pass lists the children; indexed and sibling lookups rescan
+	// the parent for every child.
+	cursor := node.Walk()
+	children := node.Children(cursor)
+	cursor.Close()
+	for i := range children {
+		var following *sitter.Node
+		if i+1 < len(children) {
+			following = &children[i+1]
+		}
+		writeType(text, &children[i], following, source)
 	}
+}
+
+// nodeText returns node's source text, or "" for a field the grammar left out.
+func nodeText(node *sitter.Node, source []byte) string {
+	if node == nil {
+		return ""
+	}
+	return node.Utf8Text(source)
 }
 
 func isWord(token string) bool {

@@ -10,10 +10,10 @@ import (
 	"time"
 
 	"github.com/Mino829/umlgen/internal/activity"
-	"github.com/Mino829/umlgen/internal/config"
 	"github.com/Mino829/umlgen/internal/explain"
 	"github.com/Mino829/umlgen/internal/plantuml"
 	"github.com/Mino829/umlgen/internal/sequence"
+	"github.com/Mino829/umlgen/internal/textsafe"
 )
 
 type activityOptions struct {
@@ -51,14 +51,10 @@ func runActivity(args []string, inherited commonOptions, stdout, stderr io.Write
 	if fs.NArg() > 1 {
 		return exitArgs, errors.New("activity accepts at most one target")
 	}
-	cfg, loadedPath, err := config.Load(o.configPath, o.configPath != "")
+	cfg, _, err := loadConfig(o.configPath, "activity-diagram.puml", suppliedPaths(set, fs.NArg() > 0)...)
 	if err != nil {
 		return exitArgs, err
 	}
-	if !cfg.Output.FileSet {
-		cfg.Output.File = "activity-diagram.puml"
-	}
-	config.ResolvePaths(&cfg, loadedPath)
 	settings := cfg.Diagrams.Activity
 	if set["function"] {
 		settings.Function = o.function
@@ -113,7 +109,7 @@ func runActivity(args []string, inherited commonOptions, stdout, stderr io.Write
 		}
 		return exitError, err
 	}
-	result := diagramResult{summary: fmt.Sprintf("Activity backend: %s\nFunction: %s\nSelected files: %d; nodes: %d; edges: %d\n", graph.Backend, graph.Function.Selector, len(selected.files), len(graph.Nodes), len(graph.Edges))}
+	result := diagramResult{summary: textsafe.Sprintf("Activity backend: %s\nFunction: %s\nSelected files: %d; nodes: %d; edges: %d\n", graph.Backend, graph.Function.Selector, len(selected.files), len(graph.Nodes), len(graph.Edges))}
 	if result.content, err = plantuml.GenerateActivity(graph, plantuml.ActivityOptions{Title: o.title, MaxNodes: settings.MaxNodes}); err != nil {
 		return exitError, err
 	}

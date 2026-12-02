@@ -15,6 +15,7 @@ import (
 	"github.com/Mino829/umlgen/internal/explain"
 	"github.com/Mino829/umlgen/internal/plantuml"
 	"github.com/Mino829/umlgen/internal/state"
+	"github.com/Mino829/umlgen/internal/textsafe"
 )
 
 type stateOptions struct {
@@ -54,14 +55,10 @@ func runState(args []string, inherited commonOptions, stdout, stderr io.Writer) 
 	if fs.NArg() > 1 {
 		return exitArgs, errors.New("state accepts at most one target")
 	}
-	cfg, loadedPath, err := config.Load(o.configPath, o.configPath != "")
+	cfg, _, err := loadConfig(o.configPath, "state-diagram.puml", suppliedPaths(set, fs.NArg() > 0, "state-config", config.KeyStateConfig)...)
 	if err != nil {
 		return exitArgs, err
 	}
-	if !cfg.Output.FileSet {
-		cfg.Output.File = "state-diagram.puml"
-	}
-	config.ResolvePaths(&cfg, loadedPath)
 	settings := cfg.Diagrams.State
 	if set["state-config"] {
 		settings.StateConfig = o.definition
@@ -143,7 +140,7 @@ func runState(args []string, inherited commonOptions, stdout, stderr io.Writer) 
 		}
 		return exitArgs, err
 	}
-	result := diagramResult{summary: fmt.Sprintf("State backend: %s\nTarget: %s.%s\nConfigured states: %d; transitions: %d; source assignment candidates: %d\n", analysis.Backend, analysis.Target.Qualified, analysis.Target.Field, len(definition.States), len(definition.Transitions), len(view.Candidates))}
+	result := diagramResult{summary: textsafe.Sprintf("State backend: %s\nTarget: %s.%s\nConfigured states: %d; transitions: %d; source assignment candidates: %d\n", analysis.Backend, analysis.Target.Qualified, analysis.Target.Field, len(definition.States), len(definition.Transitions), len(view.Candidates))}
 	if result.content, err = plantuml.GenerateState(view, plantuml.StateOptions{Title: o.title}); err != nil {
 		return exitError, err
 	}
