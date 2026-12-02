@@ -31,6 +31,13 @@ func TestMain(m *testing.M) {
 				os.Exit(13)
 			}
 		}
+		if record := os.Getenv("UMLGEN_RENDERER_HELPER_RECORD"); record != "" {
+			invocation := strings.Join(os.Args[1:], "\n") + "\nprofile=" + os.Getenv("PLANTUML_SECURITY_PROFILE") + "\n"
+			if err := os.WriteFile(record, []byte(invocation), 0o644); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(13)
+			}
+		}
 		switch mode {
 		case "failure":
 			fmt.Fprintln(os.Stderr, "Syntax error at line 3")

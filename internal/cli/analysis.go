@@ -3,16 +3,20 @@ package cli
 import (
 	"fmt"
 	"io"
-	"os"
+	"slices"
 
 	"github.com/Mino829/umlgen/internal/javacache"
 	"github.com/Mino829/umlgen/internal/language"
 	"github.com/Mino829/umlgen/internal/model"
 	"github.com/Mino829/umlgen/internal/scanner"
+	"github.com/Mino829/umlgen/internal/textsafe"
 )
 
 type sourceAnalysisOptions struct {
-	Parser                          language.Parser
+	Parser language.Parser
+	// Targets are the working-tree scan targets; they bound the project
+	// marker search of files outside a Git repository.
+	Targets                         []string
 	NoCache, CaptureSource, Verbose bool
 }
 
@@ -26,6 +30,7 @@ type sourceFileResult struct {
 type sourceAnalysis struct {
 	parser           language.Parser
 	cache            *javacache.Cache
+	roots            []string
 	capture, verbose bool
 	stdout, stderr   io.Writer
 	hits, misses     int
@@ -41,6 +46,13 @@ func scanSourceFiles(targets, excludes []string, parser language.Parser) ([]stri
 
 func newSourceAnalysis(opts sourceAnalysisOptions, stdout, stderr io.Writer) *sourceAnalysis {
 	a := &sourceAnalysis{parser: opts.Parser, capture: opts.CaptureSource, verbose: opts.Verbose, stdout: stdout, stderr: stderr}
+	for _, target := range opts.Targets {
+		// A target that no longer exists has no working-tree files to bind.
+		if roots, err := packageSourceRoots([]string{target}); err == nil {
+			a.roots = append(a.roots, roots...)
+		}
+	}
+	slices.SortFunc(a.roots, func(x, y string) int { return len(x) - len(y) })
 	if opts.NoCache {
 		if opts.Verbose {
 			fmt.Fprintln(stdout, "Cache: disabled")
@@ -49,20 +61,28 @@ func newSourceAnalysis(opts sourceAnalysisOptions, stdout, stderr io.Writer) *so
 	}
 	cache, err := javacache.OpenFor(Version, opts.Parser.Name(), opts.Parser.CacheSchema(), opts.Parser.ParseSource)
 	if err != nil {
-		fmt.Fprintf(stderr, "Warning: cache disabled: %v\n", err)
+		textsafe.Fprintf(stderr, "Warning: cache disabled: %v\n", err)
 	} else {
 		a.cache = cache
 	}
 	return a
 }
 
-func (a *sourceAnalysis) parseFile(path string) sourceFileResult {
-	if a.verbose {
-		fmt.Fprintf(a.stdout, "Parsing: %s\n", path)
+// parserFailure turns a parser panic into the parse error of the one file
+// being parsed, so an input the parser does not handle cannot end the run.
+func parserFailure(unit **model.SourceUnit, err *error) {
+	if failure := recover(); failure != nil {
+		*unit, *err = nil, fmt.Errorf("internal parser error: %v", failure)
 	}
-	var parsed sourceFileResult
+}
+
+func (a *sourceAnalysis) parseFile(path string) (parsed sourceFileResult) {
+	if a.verbose {
+		textsafe.Fprintf(a.stdout, "Parsing: %s\n", path)
+	}
+	defer parserFailure(&parsed.Unit, &parsed.Err)
 	if a.capture {
-		parsed.Content, parsed.Err = os.ReadFile(path)
+		parsed.Content, parsed.Err = scanner.ReadSource(path)
 		if parsed.Err != nil {
 			return parsed
 		}
@@ -88,17 +108,17 @@ func (a *sourceAnalysis) parseFile(path string) sourceFileResult {
 			a.misses++
 		}
 		if result.CacheError != nil {
-			fmt.Fprintf(a.stderr, "Warning: cache entry was refreshed for %s: %v\n", path, result.CacheError)
+			textsafe.Fprintf(a.stderr, "Warning: cache entry was refreshed for %s: %v\n", path, result.CacheError)
 		}
 	}
 	if parsed.Err == nil {
-		a.parser.BindContext(parsed.Unit)
+		a.parser.BindContext(parsed.Unit, packageSourceContext(path, a.roots))
 	}
 	return parsed
 }
 
 func (a *sourceAnalysis) reportCache() {
 	if a.verbose && a.cache != nil {
-		fmt.Fprintf(a.stdout, "Cache hits: %d, misses: %d\n", a.hits, a.misses)
+		textsafe.Fprintf(a.stdout, "Cache hits: %d, misses: %d\n", a.hits, a.misses)
 	}
 }

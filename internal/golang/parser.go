@@ -8,7 +8,6 @@ import (
 	"go/parser"
 	"go/scanner"
 	"go/token"
-	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -17,12 +16,13 @@ import (
 
 	"github.com/Mino829/umlgen/internal/model"
 	"github.com/Mino829/umlgen/internal/relations"
+	sourcefiles "github.com/Mino829/umlgen/internal/scanner"
 )
 
 const SchemaVersion = "go-ast-v8"
 
 func ParseFile(path string) (*model.SourceUnit, error) {
-	source, err := os.ReadFile(path)
+	source, err := sourcefiles.ReadSource(path)
 	if err != nil {
 		return nil, err
 	}
@@ -388,7 +388,7 @@ func packagePath(sourcePath, packageName string) (string, string) {
 	}
 	for current := directory; ; current = filepath.Dir(current) {
 		moduleFile := filepath.Join(current, "go.mod")
-		if data, readErr := os.ReadFile(moduleFile); readErr == nil {
+		if data, readErr := sourcefiles.ReadConfig(moduleFile); readErr == nil {
 			module := ModuleName(data)
 			if module == "" {
 				break

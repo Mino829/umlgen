@@ -410,7 +410,7 @@ func TestModuleNames(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		BindContext(unit)
+		BindContext(unit, root)
 		if unit.Package.Name != want || unit.PackagePath != want || unit.Types[0].Package != want {
 			t.Errorf("%s: module = %q, want %q", path, unit.Package.Name, want)
 		}
@@ -472,7 +472,7 @@ class Service:
 		if err != nil {
 			t.Fatal(err)
 		}
-		BindContext(unit)
+		BindContext(unit, root)
 		types = append(types, unit.Types...)
 	}
 	SortTypes(types)
@@ -498,5 +498,55 @@ class Service:
 	}
 	if !reflect.DeepEqual(unresolved, []string{"Thing"}) {
 		t.Errorf("diagnostics = %v", unresolved)
+	}
+}
+
+func TestWorkingTreeModuleSearchIsBounded(t *testing.T) {
+	outer := t.TempDir()
+	write(t, outer,
+		"pyproject.toml", "__init__.py",
+		"plain/__init__.py", "plain/target/__init__.py", "plain/target/pkg/__init__.py", "plain/target/pkg/mod.py", "plain/target/ns/tool.py",
+		"repo/.git/HEAD", "repo/pyproject.toml", "repo/services/api/ns/tool.py", "repo/services/api/pkg/__init__.py", "repo/services/api/pkg/mod.py",
+		"top/.git/HEAD", "top/__init__.py", "top/pkg/__init__.py", "top/pkg/mod.py", "top/ns/tool.py",
+	)
+	for _, test := range []struct{ file, target, module string }{
+		// Outside a repository neither search leaves the scan target.
+		{"plain/target/pkg/mod.py", "plain/target", "target.pkg.mod"},
+		{"plain/target/pkg/mod.py", "plain/target/pkg", "pkg.mod"},
+		{"plain/target/ns/tool.py", "plain/target", "tool"},
+		// Inside one both stop at the repository root, above the target.
+		{"repo/services/api/ns/tool.py", "repo/services/api/ns", "services.api.ns.tool"},
+		{"repo/services/api/pkg/mod.py", "repo/services/api", "pkg.mod"},
+		{"top/pkg/mod.py", "top/pkg", "top.pkg.mod"},
+		{"top/ns/tool.py", "top/ns", "tool"},
+	} {
+		unit, err := ParseSource(filepath.Join(outer, filepath.FromSlash(test.file)), []byte("class A: pass\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		BindContext(unit, filepath.Join(outer, filepath.FromSlash(test.target)))
+		if unit.Package.Name != test.module {
+			t.Errorf("%s in target %s: module %q, want %q", test.file, test.target, unit.Package.Name, test.module)
+		}
+	}
+}
+
+func TestWorkingTreeMarkersAreRegularFiles(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "elsewhere/marker", "proj/pkg/mod.py", "proj/ns/tool.py")
+	for _, marker := range []string{"proj/pkg/__init__.py", "proj/pyproject.toml"} {
+		if err := os.Symlink(filepath.Join(root, "elsewhere", "marker"), filepath.Join(root, filepath.FromSlash(marker))); err != nil {
+			t.Skipf("symbolic links are unavailable: %v", err)
+		}
+	}
+	for file, want := range map[string]string{"proj/pkg/mod.py": "mod", "proj/ns/tool.py": "tool"} {
+		unit, err := ParseSource(filepath.Join(root, filepath.FromSlash(file)), []byte("class A: pass\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		BindContext(unit, root)
+		if unit.Package.Name != want {
+			t.Errorf("%s: module %q, want %q: linked markers are not project files", file, unit.Package.Name, want)
+		}
 	}
 }

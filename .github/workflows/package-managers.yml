@@ -24,11 +24,13 @@ jobs:
     runs-on: ubuntu-22.04
     outputs:
       changed: ${{ steps.generate.outputs.changed }}
+      workflow-changed: ${{ steps.generate.outputs.workflow-changed }}
       version: ${{ steps.generate.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
       - name: Generate from exact published release and verified asset bytes
         id: generate
         env:
@@ -44,23 +46,32 @@ jobs:
           import shutil
           import subprocess
 
+          definitions = ('Formula/umlgen.rb', 'bucket/umlgen.json')
+          # The default CLI of the reusable PR workflow and its archive digest.
+          workflow = '.github/workflows/umlgen-pr-diff.yml'
           destination = Path('package-manager-update')
-          for name in ('Formula/umlgen.rb', 'bucket/umlgen.json'):
+          for name in (*definitions, workflow):
               target = destination / name
               target.parent.mkdir(parents=True, exist_ok=True)
               shutil.copyfile(name, target)
-          patch = subprocess.check_output(['git', 'diff', '--binary', '--', 'Formula/umlgen.rb', 'bucket/umlgen.json'])
+
+          def diff(*names):
+              return subprocess.check_output(['git', 'diff', '--binary', '--', *names])
+
+          patch = diff(*definitions, workflow)
           (destination / 'package-manager-update.patch').write_bytes(patch)
           version = json.loads(Path('bucket/umlgen.json').read_text())['version']
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
-              output.write(f'changed={str(bool(patch)).lower()}\nversion={version}\n')
+              output.write(f'changed={str(bool(diff(*definitions))).lower()}\n')
+              output.write(f'workflow-changed={str(bool(diff(workflow))).lower()}\n')
+              output.write(f'version={version}\n')
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
               summary.write(f'## Package definitions for v{version}\n\n')
-              summary.write('Validated the published stable release, SHA256SUMS.txt, and downloaded package bytes.\n\n')
-              summary.write('The artifact contains the exact definitions and a patch. No automatic merging.\n\n')
+              summary.write('Validated the published stable release, SHA256SUMS.txt, and downloaded archive bytes.\n\n')
+              summary.write('The artifact contains the exact definitions, the reusable workflow with its pinned CLI, and a patch. No automatic merging.\n\n')
               summary.write('For the safe manual PR path, start from the default branch, create a branch, then:\n\n')
               summary.write(f'```sh\ngh run download {os.environ["GITHUB_RUN_ID"]} -n package-manager-update -D package-manager-update\n')
-              summary.write('git apply package-manager-update/package-manager-update.patch\ngit add Formula/umlgen.rb bucket/umlgen.json\n')
+              summary.write(f'git apply package-manager-update/package-manager-update.patch\ngit add {" ".join((*definitions, workflow))}\n')
               summary.write(f'git commit -m "Update package managers to v{version}"\ngit push -u origin HEAD\ngh pr create\n```\n\n')
               summary.write('Review the diff and run CI/native package smoke before merging. If no files changed, no update PR is needed.\n')
           PY
@@ -68,6 +79,7 @@ jobs:
         with:
           name: package-manager-update
           path: package-manager-update/
+          include-hidden-files: true
           if-no-files-found: error
 
   propose:
@@ -90,6 +102,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_VERSION: ${{ needs.generate.outputs.version }}
+          WORKFLOW_CHANGED: ${{ needs.generate.outputs.workflow-changed }}
           BASE_BRANCH: ${{ github.event.repository.default_branch }}
         shell: bash
         run: |
@@ -106,9 +119,17 @@ jobs:
             echo 'Automatic branch push was denied; use the artifact/manual PR instructions in the generate job summary.' >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
+          # GITHUB_TOKEN may not change workflow files, so the reusable
+          # workflow's pinned CLI is left for a maintainer to apply.
+          workflow_note=''
+          if [ "$WORKFLOW_CHANGED" = true ]; then
+            workflow_note=' The pinned CLI in .github/workflows/umlgen-pr-diff.yml is not part of this branch: download the package-manager-update artifact and apply its patch with --include=.github/workflows/umlgen-pr-diff.yml before merging. CI checks that the definitions and workflow pin agree.'
+            echo '::warning::The reusable workflow pin was not pushed. Apply only the workflow change from the package-manager-update artifact to the update branch.'
+            echo 'Apply the missing workflow change on the update branch: `git apply --include=.github/workflows/umlgen-pr-diff.yml package-manager-update/package-manager-update.patch`.' >> "$GITHUB_STEP_SUMMARY"
+          fi
           if ! gh pr create --base "$BASE_BRANCH" --head "$branch" \
             --title "Update package managers to v${RELEASE_VERSION}" \
-            --body "Updates Homebrew and Scoop from the exact published v${RELEASE_VERSION} assets and SHA256SUMS.txt. No automatic merge. GITHUB_TOKEN-created PR workflows may require approval or not start automatically: a maintainer must approve pending runs or dispatch CI on this branch before merging (gh workflow run ci.yml --ref $branch)."; then
+            --body "Updates Homebrew and Scoop from the exact published v${RELEASE_VERSION} assets and SHA256SUMS.txt.${workflow_note} No automatic merge. GITHUB_TOKEN-created PR workflows may require approval or not start automatically: a maintainer must approve pending runs or dispatch CI on this branch before merging (gh workflow run ci.yml --ref $branch)."; then
             echo '::warning::Repository policy prevented Actions from creating a PR. The branch was pushed; open a PR manually or use the uploaded patch artifact.'
             echo "Automatic PR creation was denied. Open a PR from $branch manually, or use the artifact/manual PR instructions in the generate job summary." >> "$GITHUB_STEP_SUMMARY"
           fi

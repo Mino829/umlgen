@@ -392,7 +392,7 @@ func TestGoCompatibilityFixture(t *testing.T) {
 	}
 	text := string(data)
 	for _, want := range []string{
-		`package "example.com/shop/domain"`,
+		`package "example<U+002E>com<U+002F>shop<U+002F>domain"`,
 		`class "User" as T_example_com_shop_domain_User <<struct>>`,
 		`interface "Repository"`,
 		`T_example_com_shop_service_BaseService <|-- T_example_com_shop_service_UserService`,

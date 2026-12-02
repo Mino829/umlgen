@@ -39,7 +39,7 @@ func TestTypeScriptPackageGraphResolvesModulesAndExternals(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		typescript.BindContext(unit, typescript.WorkingTree{})
+		typescript.BindContext(unit, typescript.WorkingTree{Root: root})
 		units = append(units, unit)
 		sources = append(sources, Source{Context: unit.PackageContext, Unit: unit})
 	}

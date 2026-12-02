@@ -9,13 +9,14 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Mino829/umlgen/internal/fsidentity"
+	"github.com/Mino829/umlgen/internal/gitcmd"
 	"github.com/Mino829/umlgen/internal/golang"
 	"github.com/Mino829/umlgen/internal/language/langspec"
 	"github.com/Mino829/umlgen/internal/model"
@@ -629,11 +630,11 @@ func readBlobs(root string, needed map[string]bool) (map[string][]byte, error) {
 		oids = append(oids, oid)
 	}
 	sort.Strings(oids)
-	command := exec.Command("git", "--no-replace-objects", "cat-file", "--batch")
-	command.Dir = root
+	command := gitcmd.Command(root, "--no-replace-objects", "cat-file", "--batch")
 	command.Stdin = strings.NewReader(strings.Join(oids, "\n") + "\n")
 	var stderr bytes.Buffer
 	command.Stderr = &stderr
+	command.WaitDelay = time.Second
 	stdout, err := command.StdoutPipe()
 	if err != nil {
 		return nil, fmt.Errorf("open Git blob reader: %w", err)
@@ -642,6 +643,9 @@ func readBlobs(root string, needed map[string]bool) (map[string][]byte, error) {
 		return nil, fmt.Errorf("start Git blob reader: %w", err)
 	}
 	fail := func(err error) (map[string][]byte, error) {
+		// Killing a Git launcher may leave its child writing to stdout.
+		// Close our read end first so that writer can exit and close stderr.
+		_ = stdout.Close()
 		_ = command.Process.Kill()
 		_ = command.Wait()
 		return nil, fmt.Errorf("read Git blobs: %w", err)
@@ -659,6 +663,9 @@ func readBlobs(root string, needed map[string]bool) (map[string][]byte, error) {
 		size, err := strconv.ParseInt(fields[2], 10, 0)
 		if err != nil || size < 0 {
 			return fail(fmt.Errorf("invalid blob size %q", fields[2]))
+		}
+		if size > scanner.MaxSourceBytes {
+			return fail(fmt.Errorf("Git blob %s exceeds the %d MiB limit", oid, scanner.MaxSourceBytes>>20))
 		}
 		content := make([]byte, int(size))
 		if _, err := io.ReadFull(reader, content); err != nil {
@@ -726,8 +733,7 @@ func (s Snapshot) BindContext(unit *model.SourceUnit) {
 }
 
 func runGit(root string, args ...string) ([]byte, error) {
-	command := exec.Command("git", args...)
-	command.Dir = root
+	command := gitcmd.Command(root, args...)
 	var stdout, stderr bytes.Buffer
 	command.Stdout, command.Stderr = &stdout, &stderr
 	if err := command.Run(); err != nil {

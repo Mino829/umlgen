@@ -15,6 +15,7 @@ import (
 	"github.com/Mino829/umlgen/internal/packagediff"
 	"github.com/Mino829/umlgen/internal/packagegraph"
 	"github.com/Mino829/umlgen/internal/plantuml"
+	"github.com/Mino829/umlgen/internal/textsafe"
 )
 
 // Use registered flags to distinguish selectors from values such as
@@ -104,7 +105,7 @@ func generatePackageDiff(rangeSpec string, targets []string, o packageOptions, s
 		return exitArgs, err
 	}
 	if o.verbose {
-		fmt.Fprintf(stdout, "Language: %s\nBefore commit: %s\nAfter commit: %s\n", backend.DisplayName(), pair.Before.Revision, pair.After.Revision)
+		textsafe.Fprintf(stdout, "Language: %s\nBefore commit: %s\nAfter commit: %s\n", backend.DisplayName(), pair.Before.Revision, pair.After.Revision)
 	}
 	analysis := newSourceAnalysis(sourceAnalysisOptions{Parser: backend, NoCache: o.noCache, CaptureSource: o.explain, Verbose: o.verbose}, stdout, stderr)
 	// Compare complete selected graphs, before hiding external packages or
@@ -132,7 +133,7 @@ func generatePackageDiff(rangeSpec string, targets []string, o packageOptions, s
 		}
 		return exitParse, errors.New("package diff could not parse any selected source in at least one snapshot; previous output retained")
 	}
-	diagram := diagramResult{summary: fmt.Sprintf("Compared Git commits %s..%s\nWorking-tree, staged and untracked changes are excluded; invocation filters apply to both commits.\nBefore: %d files; after: %d files\n", pair.Before.Revision, pair.After.Revision, before.files, after.files)}
+	diagram := diagramResult{summary: textsafe.Sprintf("Compared Git commits %s..%s\nWorking-tree, staged and untracked changes are excluded; invocation filters apply to both commits.\nBefore: %d files; after: %d files\n", pair.Before.Revision, pair.After.Revision, before.files, after.files)}
 	if diagram.content, err = plantuml.GeneratePackageDiff(result, s.plant); err != nil {
 		return exitError, err
 	}
@@ -187,7 +188,7 @@ func analyzePackageSnapshot(snapshot gitsnapshot.Snapshot, targets []string, o p
 		if parsed.Err != nil {
 			result.failed++
 			result.snapshot.Complete = false
-			fmt.Fprintf(stderr, "Warning: failed to parse %s (%s): %v\n", file.Path, origin, parsed.Err)
+			textsafe.Fprintf(stderr, "Warning: failed to parse %s (%s): %v\n", file.Path, origin, parsed.Err)
 			if o.explain {
 				result.report.Failures = append(result.report.Failures, explain.Failure{Source: file.Path, Message: parsed.Err.Error(), Origin: origin})
 			}
@@ -226,10 +227,10 @@ func analyzePackageSnapshot(snapshot gitsnapshot.Snapshot, targets []string, o p
 
 // Snapshot parsing deliberately does not invoke filesystem BindContext. The
 // caller binds each cached syntax unit to its own immutable Git module tree.
-func (a *sourceAnalysis) parseSnapshotSource(path string, content []byte) sourceFileResult {
-	var parsed sourceFileResult
+func (a *sourceAnalysis) parseSnapshotSource(path string, content []byte) (parsed sourceFileResult) {
+	defer parserFailure(&parsed.Unit, &parsed.Err)
 	if a.verbose {
-		fmt.Fprintf(a.stdout, "Parsing Git source: %s\n", path)
+		textsafe.Fprintf(a.stdout, "Parsing Git source: %s\n", path)
 	}
 	if a.cache == nil {
 		parsed.Unit, parsed.Err = a.parser.ParseSource(path, content)
@@ -243,7 +244,7 @@ func (a *sourceAnalysis) parseSnapshotSource(path string, content []byte) source
 		a.misses++
 	}
 	if cached.CacheError != nil {
-		fmt.Fprintf(a.stderr, "Warning: cache entry was refreshed for %s: %v\n", path, cached.CacheError)
+		textsafe.Fprintf(a.stderr, "Warning: cache entry was refreshed for %s: %v\n", path, cached.CacheError)
 	}
 	return parsed
 }

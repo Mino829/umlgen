@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"fmt"
 	"io"
 	"path/filepath"
 
@@ -10,6 +9,7 @@ import (
 	"github.com/Mino829/umlgen/internal/gitdiff"
 	"github.com/Mino829/umlgen/internal/language"
 	"github.com/Mino829/umlgen/internal/model"
+	"github.com/Mino829/umlgen/internal/textsafe"
 )
 
 type classSourceResult struct {
@@ -17,9 +17,9 @@ type classSourceResult struct {
 	warnings, changedParseFailures int
 }
 
-func collectClassSources(files []string, o classOptions, cfg config.Config, sourceParser language.Parser, diffSelection *gitdiff.Result, explanation *explain.Report, stdout, stderr io.Writer) (classSourceResult, error) {
+func collectClassSources(targets, files []string, o classOptions, cfg config.Config, sourceParser language.Parser, diffSelection *gitdiff.Result, explanation *explain.Report, stdout, stderr io.Writer) (classSourceResult, error) {
 	analysis := newSourceAnalysis(sourceAnalysisOptions{
-		Parser: sourceParser, NoCache: o.noCache,
+		Parser: sourceParser, Targets: targets, NoCache: o.noCache,
 		CaptureSource: o.explain, Verbose: o.verbose,
 	}, stdout, stderr)
 	var result classSourceResult
@@ -44,7 +44,7 @@ func collectClassSources(files []string, o classOptions, cfg config.Config, sour
 				}
 				result.types = append(result.types, t)
 				if o.verbose {
-					fmt.Fprintf(stdout, "Detected %s: %s\n", t.Kind, t.QualifiedName())
+					textsafe.Fprintf(stdout, "Detected %s: %s\n", t.Kind, t.QualifiedName())
 				}
 			}
 		}
@@ -71,7 +71,7 @@ func collectClassSources(files []string, o classOptions, cfg config.Config, sour
 			if changedFile {
 				result.changedParseFailures++
 			}
-			fmt.Fprintf(stderr, "Warning: failed to parse %s: %v\n", file, parseErr)
+			textsafe.Fprintf(stderr, "Warning: failed to parse %s: %v\n", file, parseErr)
 			if o.explain {
 				explanation.Failures = append(explanation.Failures, explain.Failure{
 					Source: file, Message: parseErr.Error(), Origin: "working tree",
@@ -102,7 +102,7 @@ func collectClassSources(files []string, o classOptions, cfg config.Config, sour
 			if parseErr != nil {
 				result.warnings++
 				result.changedParseFailures++
-				fmt.Fprintf(stderr, "Warning: failed to parse deleted file %s: %v\n", path, parseErr)
+				textsafe.Fprintf(stderr, "Warning: failed to parse deleted file %s: %v\n", path, parseErr)
 				if o.explain {
 					explanation.Failures = append(explanation.Failures, explain.Failure{
 						Source: path, Message: parseErr.Error(), Origin: "Git base",
@@ -110,7 +110,7 @@ func collectClassSources(files []string, o classOptions, cfg config.Config, sour
 				}
 				continue
 			}
-			sourceParser.BindContext(unit)
+			sourceParser.BindContext(unit, diffSelection.Root)
 			deletedUnits = append(deletedUnits, unit)
 		}
 	}

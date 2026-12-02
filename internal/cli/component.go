@@ -19,6 +19,8 @@ import (
 	"github.com/Mino829/umlgen/internal/language/langspec"
 	"github.com/Mino829/umlgen/internal/packagegraph"
 	"github.com/Mino829/umlgen/internal/plantuml"
+	"github.com/Mino829/umlgen/internal/scanner"
+	"github.com/Mino829/umlgen/internal/textsafe"
 )
 
 type componentOptions struct {
@@ -54,14 +56,10 @@ func runComponent(args []string, inherited commonOptions, stdout, stderr io.Writ
 	if fs.NArg() > 1 {
 		return exitArgs, errors.New("component accepts at most one target")
 	}
-	cfg, loadedPath, err := config.Load(o.configPath, o.configPath != "")
+	cfg, _, err := loadConfig(o.configPath, "component-diagram.puml", suppliedPaths(set, fs.NArg() > 0, "boundary-config", config.KeyComponentBoundary)...)
 	if err != nil {
 		return exitArgs, err
 	}
-	if !cfg.Output.FileSet {
-		cfg.Output.File = "component-diagram.puml"
-	}
-	config.ResolvePaths(&cfg, loadedPath)
 	settings := cfg.Diagrams.Component
 	if set["boundary-config"] {
 		settings.BoundaryConfig = o.boundary
@@ -115,7 +113,7 @@ func runComponent(args []string, inherited commonOptions, stdout, stderr io.Writ
 	if err != nil {
 		return exitError, err
 	}
-	analysis := newSourceAnalysis(sourceAnalysisOptions{Parser: backend, NoCache: o.noCache, CaptureSource: o.explain, Verbose: o.verbose}, stdout, stderr)
+	analysis := newSourceAnalysis(sourceAnalysisOptions{Parser: backend, Targets: targets, NoCache: o.noCache, CaptureSource: o.explain, Verbose: o.verbose}, stdout, stderr)
 	sources := make([]packagegraph.Source, 0, len(files))
 	var failures []packagegraph.Diagnostic
 	contexts := make(map[string]string)
@@ -126,7 +124,7 @@ func runComponent(args []string, inherited commonOptions, stdout, stderr io.Writ
 		}
 		context := packageSourceContext(file, roots)
 		if result.Err != nil {
-			fmt.Fprintf(stderr, "Warning: failed to parse %s: %v\n", file, result.Err)
+			textsafe.Fprintf(stderr, "Warning: failed to parse %s: %v\n", file, result.Err)
 			report.Failures = append(report.Failures, explain.Failure{Source: file, Message: result.Err.Error(), Origin: "working tree"})
 			failedFile := packagegraph.File{Path: file}
 			if result.Unit != nil {
@@ -187,9 +185,9 @@ func runComponent(args []string, inherited commonOptions, stdout, stderr io.Writ
 		return exitError, err
 	}
 	for _, d := range graph.Diagnostics {
-		fmt.Fprintf(stderr, "Warning: %s:%d: %s: %s\n", definition.Source, d.Line, d.Code, d.Message)
+		textsafe.Fprintf(stderr, "Warning: %s:%d: %s: %s\n", definition.Source, d.Line, d.Code, d.Message)
 	}
-	result := diagramResult{summary: fmt.Sprintf("Configured components: %d; displayed nodes: %d; inter-boundary dependencies: %d\n", len(definition.Components), len(graph.Nodes), len(graph.Dependencies))}
+	result := diagramResult{summary: textsafe.Sprintf("Configured components: %d; displayed nodes: %d; inter-boundary dependencies: %d\n", len(definition.Components), len(graph.Nodes), len(graph.Dependencies))}
 	if result.content, err = plantuml.GenerateComponent(graph, plantuml.ComponentOptions{Title: o.title}); err != nil {
 		return exitError, err
 	}
@@ -211,7 +209,7 @@ func captureComponentModules(graph packagegraph.Graph) ([]component.Module, erro
 		}
 		seen[pkg.ID.Context] = true
 		path := filepath.Join(pkg.ID.Context, langspec.Go.ModuleFile)
-		content, err := os.ReadFile(path)
+		content, err := scanner.ReadConfig(path)
 		if os.IsNotExist(err) {
 			continue
 		}

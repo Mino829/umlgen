@@ -74,6 +74,19 @@ func commit(t *testing.T, root, message string) string {
 	return git(t, root, "rev-parse", "HEAD")
 }
 
+func TestLoadRejectsOversizedBlob(t *testing.T) {
+	root := repository(t)
+	put(t, root, "A.java", "class A {}")
+	base := commit(t, root, "base")
+	if err := os.Truncate(filepath.Join(root, "A.java"), scanner.MaxSourceBytes+1); err != nil {
+		t.Fatal(err)
+	}
+	head := commit(t, root, "large file")
+	if _, err := gitsnapshot.Load(base+".."+head, []string{"A.java"}, nil); err == nil || !strings.Contains(err.Error(), "exceeds the 16 MiB limit") {
+		t.Fatalf("oversized snapshot: %v", err)
+	}
+}
+
 // Construct a real Git symlink entry without requiring OS symlink privileges.
 // The loader must honor the pinned tree mode, not current working-tree shape.
 func commitTreeSymlink(t *testing.T, root, path, target string) string {

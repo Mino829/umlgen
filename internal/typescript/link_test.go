@@ -1,12 +1,15 @@
 package typescript
 
 import (
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Mino829/umlgen/internal/model"
 )
@@ -241,6 +244,120 @@ func TestLookupInfersExtensionsOfMissingModules(t *testing.T) {
 		}
 		if got != want {
 			t.Errorf("Lookup(%q) = %q, want %q", path, got, want)
+		}
+	}
+}
+
+// layeredReExports is a project whose two modules per layer both re-export
+// both modules of the next layer, so the paths from the first layer to the
+// last double with every layer. extra adds or replaces files.
+func layeredReExports(depth int, extra map[string]string) map[string]string {
+	files := map[string]string{"package.json": `{"name": "layers"}`}
+	for layer := range depth {
+		for _, side := range []string{"a", "b"} {
+			source := fmt.Sprintf("export class L%d%s {}\n", layer, strings.ToUpper(side))
+			if layer+1 < depth {
+				source += fmt.Sprintf("export * from './l%da';\nexport * from './l%db';\n", layer+1, layer+1)
+			}
+			files[fmt.Sprintf("l%d%s.ts", layer, side)] = source
+		}
+	}
+	maps.Copy(files, extra)
+	return files
+}
+
+func linkWithin(t *testing.T, limit time.Duration, files map[string]string) map[string]*model.SourceUnit {
+	t.Helper()
+	done := make(chan map[string]*model.SourceUnit, 1)
+	go func() { done <- bindAll(t, newProject(filepath.FromSlash("/repo"), files)) }()
+	select {
+	case units := <-done:
+		return units
+	case <-time.After(limit):
+		t.Fatalf("linking %d files did not finish within %v", len(files), limit)
+		return nil
+	}
+}
+
+func TestLinkCostDoesNotGrowWithTheNumberOfReExportPaths(t *testing.T) {
+	const depth = 60
+	last := fmt.Sprintf("L%dB", depth-1)
+	entry := fmt.Sprintf("import { L0B, L30A, %s } from './l0a';\nexport class Entry {}", last)
+	t.Run("acyclic", func(t *testing.T) {
+		units := linkWithin(t, 10*time.Second, layeredReExports(depth, map[string]string{"entry.ts": entry}))
+		got := bindings(units["entry.ts"].Types[0])
+		for alias, want := range map[string]string{"L30A": "layers/l30a.L30A", last: fmt.Sprintf("layers/l%db.%s", depth-1, last)} {
+			if got[alias] != want {
+				t.Errorf("binding %q = %q, want %q", alias, got[alias], want)
+			}
+		}
+		if _, bound := got["L0B"]; bound {
+			t.Errorf("l0a does not export L0B, got %q", got["L0B"])
+		}
+	})
+	t.Run("cyclic", func(t *testing.T) {
+		// The last layer re-exports the first, which makes every module part
+		// of one cycle that exports every name.
+		closing := "export * from './l0a';\nexport * from './l0b';\n"
+		units := linkWithin(t, 10*time.Second, layeredReExports(depth, map[string]string{
+			"entry.ts":                      entry,
+			fmt.Sprintf("l%da.ts", depth-1): fmt.Sprintf("export class L%dA {}\n", depth-1) + closing,
+			fmt.Sprintf("l%db.ts", depth-1): fmt.Sprintf("export class %s {}\n", last) + closing,
+			"other.ts":                      fmt.Sprintf("import { L0A, L1B } from './l%db';\nexport class Other {}", depth-1),
+		}))
+		got := bindings(units["entry.ts"].Types[0])
+		for alias, want := range map[string]string{"L0B": "layers/l0b.L0B", "L30A": "layers/l30a.L30A", last: fmt.Sprintf("layers/l%db.%s", depth-1, last)} {
+			if got[alias] != want {
+				t.Errorf("binding %q = %q, want %q", alias, got[alias], want)
+			}
+		}
+		got = bindings(units["other.ts"].Types[0])
+		for alias, want := range map[string]string{"L0A": "layers/l0a.L0A", "L1B": "layers/l1b.L1B"} {
+			if got[alias] != want {
+				t.Errorf("binding %q = %q through the cycle, want %q", alias, got[alias], want)
+			}
+		}
+	})
+	t.Run("every module re-exports every other", func(t *testing.T) {
+		const modules = 40
+		files := map[string]string{"package.json": `{"name": "dense"}`, "entry.ts": "import { M0, M39 } from './m20';\nexport class Entry {}"}
+		for i := range modules {
+			source := fmt.Sprintf("export class M%d {}\n", i)
+			for j := range modules {
+				if j != i {
+					source += fmt.Sprintf("export * from './m%d';\n", j)
+				}
+			}
+			files[fmt.Sprintf("m%d.ts", i)] = source
+		}
+		got := bindings(linkWithin(t, 10*time.Second, files)["entry.ts"].Types[0])
+		for alias, want := range map[string]string{"M0": "dense/m0.M0", "M39": "dense/m39.M39"} {
+			if got[alias] != want {
+				t.Errorf("binding %q = %q, want %q", alias, got[alias], want)
+			}
+		}
+	})
+}
+
+func TestLinkBindsNamedReExportsThroughCycles(t *testing.T) {
+	units := bindAll(t, newProject(filepath.FromSlash("/repo"), map[string]string{
+		"package.json": `{"name": "ring"}`,
+		"a.ts":         "export { B } from './b';\nexport class A {}",
+		"b.ts":         "export { A } from './a';\nexport class B {}",
+		// X is declared in hub, which star-exports spoke, which star-exports
+		// hub and top; top reaches spoke again through a named re-export.
+		"top.ts":    "export * from './hub';\nexport { X as Y } from './named';",
+		"hub.ts":    "export * from './spoke';\nexport class X {}",
+		"spoke.ts":  "export * from './hub';\nexport * from './top';\nexport * from './self';",
+		"named.ts":  "export { X } from './spoke';",
+		"self.ts":   "export * from './self';\nexport class Self {}",
+		"entry.ts":  "import { A } from './b';\nimport { B } from './a';\nimport { X, Y, Self } from './top';\nexport class Entry {}",
+		"unused.ts": "export { Missing } from './a';",
+	}))
+	got := bindings(units["entry.ts"].Types[0])
+	for alias, want := range map[string]string{"A": "ring/a.A", "B": "ring/b.B", "X": "ring/hub.X", "Y": "ring/hub.X", "Self": "ring/self.Self"} {
+		if got[alias] != want {
+			t.Errorf("binding %q = %q, want %q", alias, got[alias], want)
 		}
 	}
 }

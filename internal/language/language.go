@@ -38,8 +38,11 @@ type Parser interface {
 	// identified.
 	RecoverDeclaredPackage(path string, source []byte) string
 	// BindContext applies filesystem context to one file's syntax declarations.
-	// Call after cache storage and before filtering or Finalize.
-	BindContext(*model.SourceUnit)
+	// Call after cache storage and before filtering or Finalize. root is the
+	// scan target directory holding the file: languages that name packages
+	// from project markers search them up to the enclosing Git repository
+	// root, or up to root outside a repository.
+	BindContext(unit *model.SourceUnit, root string)
 	// Link binds names across the bound units of one snapshot. Languages with
 	// FileScopedNames need it before types are filtered, copied or finalized;
 	// it does nothing for the others.
@@ -274,7 +277,7 @@ func (javaParser) ParseSource(path string, source []byte) (*model.SourceUnit, er
 func (javaParser) RecoverDeclaredPackage(_ string, source []byte) string {
 	return java.RecoverDeclaredPackage(source)
 }
-func (javaParser) BindContext(unit *model.SourceUnit) {
+func (javaParser) BindContext(unit *model.SourceUnit, _ string) {
 	unit.PackagePath = unit.Package.Name
 }
 func (javaParser) Finalize(types []model.Type, _ bool) []model.Type {
@@ -301,7 +304,7 @@ func (goParser) RecoverDeclaredPackage(path string, source []byte) string {
 	}
 	return ""
 }
-func (goParser) BindContext(unit *model.SourceUnit) {
+func (goParser) BindContext(unit *model.SourceUnit, _ string) {
 	golang.BindContext(unit)
 }
 func (goParser) Finalize(types []model.Type, explain bool) []model.Type {
@@ -329,7 +332,7 @@ func (csharpParser) RecoverDeclaredPackage(_ string, source []byte) string {
 
 // BindContext keeps each type's declared namespace: a C# file may declare
 // several, and namespaces are independent of directories.
-func (csharpParser) BindContext(unit *model.SourceUnit) {
+func (csharpParser) BindContext(unit *model.SourceUnit, _ string) {
 	unit.PackagePath = unit.Package.Name
 }
 func (csharpParser) Finalize(types []model.Type, _ bool) []model.Type {
@@ -355,8 +358,8 @@ func (typeScriptParser) ParseSource(path string, source []byte) (*model.SourceUn
 
 // TypeScript has no package declaration; packages are directories.
 func (typeScriptParser) RecoverDeclaredPackage(string, []byte) string { return "" }
-func (typeScriptParser) BindContext(unit *model.SourceUnit) {
-	typescript.BindContext(unit, typescript.WorkingTree{})
+func (typeScriptParser) BindContext(unit *model.SourceUnit, root string) {
+	typescript.BindContext(unit, typescript.WorkingTree{Root: root})
 }
 func (typeScriptParser) Link(units []*model.SourceUnit) { typescript.Link(units) }
 func (typeScriptParser) Finalize(types []model.Type, _ bool) []model.Type {
@@ -378,7 +381,7 @@ func (kotlinParser) ParseSource(path string, source []byte) (*model.SourceUnit, 
 func (kotlinParser) RecoverDeclaredPackage(_ string, source []byte) string {
 	return kotlin.RecoverDeclaredPackage(source)
 }
-func (kotlinParser) BindContext(unit *model.SourceUnit) {
+func (kotlinParser) BindContext(unit *model.SourceUnit, _ string) {
 	unit.PackagePath = unit.Package.Name
 }
 func (kotlinParser) Link([]*model.SourceUnit) {}
@@ -404,8 +407,8 @@ func (pythonParser) ParseSource(path string, source []byte) (*model.SourceUnit, 
 func (pythonParser) RecoverDeclaredPackage(path string, _ []byte) string {
 	return python.DeclaredName(path)
 }
-func (pythonParser) BindContext(unit *model.SourceUnit) {
-	python.BindContext(unit)
+func (pythonParser) BindContext(unit *model.SourceUnit, root string) {
+	python.BindContext(unit, root)
 }
 func (pythonParser) Link([]*model.SourceUnit) {}
 func (pythonParser) Finalize(types []model.Type, _ bool) []model.Type {

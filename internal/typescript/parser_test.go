@@ -277,3 +277,16 @@ func TestFinalizeDropsAliasesAndSorts(t *testing.T) {
 		t.Fatalf("Finalize = %+v (input %+v)", got, types)
 	}
 }
+
+func TestEnumValuesAreMembersOnly(t *testing.T) {
+	unit := parse(t, "color.ts", `export enum Color {
+  // leading comment
+  Red, /* inline */ Green = 2,
+  'quoted' = "q", // trailing
+  /** documented */
+  Blue,
+}`)
+	if got, want := typeNamed(t, unit, "Color").EnumValues, []string{"Red", "Green", "quoted", "Blue"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("enum values = %q, want %q", got, want)
+	}
+}

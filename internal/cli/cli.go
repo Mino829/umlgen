@@ -13,8 +13,10 @@ import (
 	"github.com/Mino829/umlgen/internal/config"
 	"github.com/Mino829/umlgen/internal/gitdiff"
 	"github.com/Mino829/umlgen/internal/javacache"
+	"github.com/Mino829/umlgen/internal/licenses"
 	"github.com/Mino829/umlgen/internal/model"
 	"github.com/Mino829/umlgen/internal/relations"
+	"github.com/Mino829/umlgen/internal/textsafe"
 )
 
 // Version can be stamped by the native release build with -ldflags -X.
@@ -117,6 +119,9 @@ func Run(args []string, stdout, stderr io.Writer) (int, error) {
 		case "version":
 			fmt.Fprintln(stdout, "Usage:\n  umlgen version")
 			return exitOK, nil
+		case "licenses":
+			printLicensesHelp(stdout)
+			return exitOK, nil
 		default:
 			return exitArgs, fmt.Errorf("unknown help topic: %s", rest[0])
 		}
@@ -124,7 +129,19 @@ func Run(args []string, stdout, stderr io.Writer) (int, error) {
 		if len(rest) > 0 && !has(rest, "-h") && !has(rest, "--help") {
 			return exitArgs, fmt.Errorf("version accepts no arguments")
 		}
-		fmt.Fprintf(stdout, "umlgen version %s\n", Version)
+		textsafe.Fprintf(stdout, "umlgen version %s\n", Version)
+		return exitOK, nil
+	case "licenses":
+		if has(rest, "-h") || has(rest, "--help") {
+			printLicensesHelp(stdout)
+			return exitOK, nil
+		}
+		if len(rest) > 0 {
+			return exitArgs, fmt.Errorf("licenses accepts no arguments")
+		}
+		if _, err := io.WriteString(stdout, licenses.Text); err != nil {
+			return exitError, err
+		}
 		return exitOK, nil
 	case "init":
 		return runInit(rest, common, stdout)
@@ -219,7 +236,7 @@ func runInit(args []string, common commonOptions, stdout io.Writer) (int, error)
 		return exitOutput, fmt.Errorf("failed to write configuration: %s: %w", path, err)
 	}
 	if !common.quiet {
-		fmt.Fprintf(stdout, "Created %s\n", path)
+		textsafe.Fprintf(stdout, "Created %s\n", path)
 	}
 	return exitOK, nil
 }
@@ -241,7 +258,7 @@ func runCache(args []string, common commonOptions, stdout io.Writer) (int, error
 		return exitError, err
 	}
 	if !common.quiet {
-		fmt.Fprintf(stdout, "Cleared cache: %s\n", path)
+		textsafe.Fprintf(stdout, "Cleared cache: %s\n", path)
 	}
 	return exitOK, nil
 }
@@ -412,6 +429,7 @@ Available Commands:
   diff        Generate a diagram for Git changes
   init        Create a configuration file
   version     Print version information
+  licenses    Print the licenses of umlgen and the components built into it
   help        Help about any command
 
 Flags:
@@ -420,6 +438,10 @@ Flags:
   -q, --quiet           suppress normal output
   -v, --verbose         enable verbose output
 `)
+}
+
+func printLicensesHelp(w io.Writer) {
+	fmt.Fprintln(w, "Usage:\n  umlgen licenses\n\nPrint the umlgen license followed by the license and notice texts of the\nGo runtime and every third-party module built into this binary.")
 }
 
 func printCacheHelp(w io.Writer) {

@@ -224,7 +224,7 @@ func (fixture packageBenchmarkFixture) parse(b *testing.B) []packagegraph.Source
 		if err != nil {
 			b.Fatal(err)
 		}
-		fixture.parser.BindContext(unit)
+		fixture.parser.BindContext(unit, "")
 		if len(unit.Types) != packageBenchmarkTypesPerPackage {
 			b.Fatalf("%s: types=%d, want %d", file.path, len(unit.Types), packageBenchmarkTypesPerPackage)
 		}

@@ -7,6 +7,7 @@ import (
 	"github.com/Mino829/umlgen/internal/model"
 	"github.com/Mino829/umlgen/internal/packagegraph"
 	"github.com/Mino829/umlgen/internal/relations"
+	"github.com/Mino829/umlgen/internal/textsafe"
 )
 
 // PackageReport combines the unfiltered parsed graph with its selected view and
@@ -25,13 +26,13 @@ func FormatPackage(report PackageReport) string {
 	var out strings.Builder
 	fmt.Fprintln(&out, "Package dependency explanations:")
 	fmt.Fprintln(&out, "\nAnalysis scope:")
-	fmt.Fprintf(&out, "  Targets: %s\n", listed(report.Scope.Targets, "(none supplied)"))
-	fmt.Fprintf(&out, "  Selected files: %d\n", report.Scope.Files)
-	fmt.Fprintf(&out, "  Language: %s\n", specified(report.Scope.Language, "(not specified)"))
-	fmt.Fprintf(&out, "  Include: %s\n", specified(report.Scope.Include, "(no filter)"))
-	fmt.Fprintf(&out, "  Exclude: %s\n", listed(report.Scope.Excludes, "(none)"))
+	textsafe.Fprintf(&out, "  Targets: %s\n", listed(report.Scope.Targets, "(none supplied)"))
+	textsafe.Fprintf(&out, "  Selected files: %d\n", report.Scope.Files)
+	textsafe.Fprintf(&out, "  Language: %s\n", specified(report.Scope.Language, "(not specified)"))
+	textsafe.Fprintf(&out, "  Include: %s\n", specified(report.Scope.Include, "(no filter)"))
+	textsafe.Fprintf(&out, "  Exclude: %s\n", listed(report.Scope.Excludes, "(none)"))
 	scope, graph := report.View.Scope, report.View.Graph
-	fmt.Fprintf(&out, "  Dependency source: %s\n", specified(string(scope.Source), specified(string(graph.Source), "(not supplied)")))
+	textsafe.Fprintf(&out, "  Dependency source: %s\n", specified(string(scope.Source), specified(string(graph.Source), "(not supplied)")))
 	fmt.Fprint(&out, "  Type relation selection: ")
 	if scope.Relations == nil {
 		fmt.Fprintln(&out, "all kinds")
@@ -46,15 +47,15 @@ func FormatPackage(report PackageReport) string {
 		}
 		fmt.Fprintln(&out)
 	}
-	fmt.Fprintf(&out, "  Known parsed graph: %d packages, %d dependencies before package/display filtering.\n", len(report.Known.Packages), len(report.Known.Dependencies))
-	fmt.Fprintf(&out, "  Selected analysis scope: %d packages, %d dependencies after package/relation selection, before focus/external/cycle-only filtering.\n", scope.PackageCount, scope.DependencyCount)
-	fmt.Fprintf(&out, "  Visible diagram: %d packages, %d dependencies.\n", len(graph.Packages), len(graph.Dependencies))
+	textsafe.Fprintf(&out, "  Known parsed graph: %d packages, %d dependencies before package/display filtering.\n", len(report.Known.Packages), len(report.Known.Dependencies))
+	textsafe.Fprintf(&out, "  Selected analysis scope: %d packages, %d dependencies after package/relation selection, before focus/external/cycle-only filtering.\n", scope.PackageCount, scope.DependencyCount)
+	textsafe.Fprintf(&out, "  Visible diagram: %d packages, %d dependencies.\n", len(graph.Packages), len(graph.Dependencies))
 	if scope.Focus == nil {
 		fmt.Fprintln(&out, "  Focus: (none)")
 	} else {
-		fmt.Fprintf(&out, "  Focus: %s; depth=%d; direction=%s\n", packageIdentity(*scope.Focus), scope.Depth, scope.Direction)
+		textsafe.Fprintf(&out, "  Focus: %s; depth=%d; direction=%s\n", packageIdentity(*scope.Focus), scope.Depth, scope.Direction)
 	}
-	fmt.Fprintf(&out, "  External packages shown: %t; cycles=%s\n", scope.ShowExternal, specified(string(scope.Cycles), "(not supplied)"))
+	textsafe.Fprintf(&out, "  External packages shown: %t; cycles=%s\n", scope.ShowExternal, specified(string(scope.Cycles), "(not supplied)"))
 	fmt.Fprintln(&out, "  Type relation counts count distinct relation records, not evidence locations. Import declaration counts count original file declarations, not type uses or runtime calls.")
 	fmt.Fprintln(&out, "  Only selected source files are parsed. Build tags, Java classpath/module resolution, compiler validity and runtime behavior are unverified; function bodies and external dependency source bodies are not analyzed.")
 	fmt.Fprintln(&out, "  No displayed dependency does not imply no dependencies: file/package selection, relation, focus, external and cycle filters can hide evidence.")
@@ -62,7 +63,7 @@ func FormatPackage(report PackageReport) string {
 	if len(report.Failures) > 0 {
 		fmt.Fprintln(&out, "\nAnalysis failures:")
 		for _, failure := range report.Failures {
-			fmt.Fprintf(&out, "  %s (%s): %s\n", specified(failure.Source, "(source unknown)"), origin(failure.Origin), failure.Message)
+			textsafe.Fprintf(&out, "  %s (%s): %s\n", specified(failure.Source, "(source unknown)"), origin(failure.Origin), failure.Message)
 		}
 		fmt.Fprintln(&out, "  Analysis is incomplete. Failed inputs cannot establish the absence of dependencies.")
 	}
@@ -84,7 +85,7 @@ func FormatPackage(report PackageReport) string {
 	}
 	for _, pkg := range graph.Packages {
 		visible[pkg.ID] = true
-		fmt.Fprintf(&out, "  %s [%s]\n", packageIdentity(pkg.ID), pkg.Kind)
+		textsafe.Fprintf(&out, "  %s [%s]\n", packageIdentity(pkg.ID), pkg.Kind)
 		if pkg.Kind == packagegraph.ExternalPackage {
 			fmt.Fprintln(&out, "    External identity only; source body not loaded, package/build availability unverified.")
 		}
@@ -101,17 +102,17 @@ func FormatPackage(report PackageReport) string {
 	visibleDependencies := make(map[dependencyID]bool, len(graph.Dependencies))
 	for _, dependency := range graph.Dependencies {
 		visibleDependencies[dependencyID{dependency.From, dependency.To}] = true
-		fmt.Fprintf(&out, "\n%s -> %s\n", packageIdentity(dependency.From), packageIdentity(dependency.To))
-		fmt.Fprintf(&out, "  Type relations: %d; import declarations: %d\n", len(dependency.TypeRelations), len(dependency.Imports))
+		textsafe.Fprintf(&out, "\n%s -> %s\n", packageIdentity(dependency.From), packageIdentity(dependency.To))
+		textsafe.Fprintf(&out, "  Type relations: %d; import declarations: %d\n", len(dependency.TypeRelations), len(dependency.Imports))
 		for _, relation := range dependency.TypeRelations {
-			fmt.Fprintf(&out, "  Declared-type relation: %s -> %s [%s", relation.From, relation.To, relation.Kind)
+			textsafe.Fprintf(&out, "  Declared-type relation: %s -> %s [%s", relation.From, relation.To, relation.Kind)
 			if relation.Label != "" {
-				fmt.Fprintf(&out, ", label=%q", relation.Label)
+				textsafe.Fprintf(&out, ", label=%q", relation.Label)
 			}
 			if relation.Multiplicity != "" {
-				fmt.Fprintf(&out, ", multiplicity=%s", relation.Multiplicity)
+				textsafe.Fprintf(&out, ", multiplicity=%s", relation.Multiplicity)
 			}
-			fmt.Fprintf(&out, "]; evidence locations=%d\n", len(relation.Evidence))
+			textsafe.Fprintf(&out, "]; evidence locations=%d\n", len(relation.Evidence))
 			if len(relation.Evidence) == 0 {
 				fmt.Fprintln(&out, "    Declaration evidence was not supplied.")
 			}
@@ -120,13 +121,13 @@ func FormatPackage(report PackageReport) string {
 				file.Path = evidence.Source
 				fmt.Fprint(&out, "    ")
 				packageSource(&out, file, model.SourceSpan{}, evidence.Line, report.Sources)
-				fmt.Fprintf(&out, ": %s\n", reason(relation, evidence))
+				textsafe.Fprintf(&out, ": %s\n", reason(relation, evidence))
 				renderer.snippet(&out, evidence)
 			}
 		}
 		for _, evidence := range dependency.Imports {
 			imported := evidence.Import
-			fmt.Fprintf(&out, "  Import declaration: %q", imported.Name)
+			textsafe.Fprintf(&out, "  Import declaration: %q", imported.Name)
 			if imported.Static {
 				fmt.Fprint(&out, " [static]")
 			}
@@ -142,11 +143,11 @@ func FormatPackage(report PackageReport) string {
 				case "":
 					fmt.Fprint(&out, " (no explicit alias; external declared package name is not inferred from the path)")
 				default:
-					fmt.Fprintf(&out, " alias=%q (explicit local qualifier)", imported.Alias)
+					textsafe.Fprintf(&out, " alias=%q (explicit local qualifier)", imported.Alias)
 				}
 			}
 			if dependency.From.Language == "csharp" && imported.Alias != "" {
-				fmt.Fprintf(&out, " alias=%q (using alias directive)", imported.Alias)
+				textsafe.Fprintf(&out, " alias=%q (using alias directive)", imported.Alias)
 			}
 			fmt.Fprint(&out, " at ")
 			packageSource(&out, evidence.File, imported.Span, 0, report.Sources)
@@ -164,7 +165,7 @@ func FormatPackage(report PackageReport) string {
 			fmt.Fprintln(&out, "\nKnown packages outside diagram (package or display filters, not unresolved identities):")
 			hiddenHeading = true
 		}
-		fmt.Fprintf(&out, "  %s [%s, hidden]\n", packageIdentity(pkg.ID), pkg.Kind)
+		textsafe.Fprintf(&out, "  %s [%s, hidden]\n", packageIdentity(pkg.ID), pkg.Kind)
 	}
 	hiddenHeading = false
 	for _, dependency := range report.Known.Dependencies {
@@ -175,7 +176,7 @@ func FormatPackage(report PackageReport) string {
 			fmt.Fprintln(&out, "\nKnown dependencies outside diagram (package/relation/display filters; evidence excerpts omitted):")
 			hiddenHeading = true
 		}
-		fmt.Fprintf(&out, "  %s -> %s [hidden]\n", packageIdentity(dependency.From), packageIdentity(dependency.To))
+		textsafe.Fprintf(&out, "  %s -> %s [hidden]\n", packageIdentity(dependency.From), packageIdentity(dependency.To))
 	}
 
 	formatPackageDiagnostics(&out, report, &renderer)
@@ -186,7 +187,7 @@ func FormatPackage(report PackageReport) string {
 		fmt.Fprintln(&out, "  No cycle groups found in the selected graph; this is not a compiler/build finding or a whole-repository claim.")
 	}
 	for _, cycle := range report.View.Cycles {
-		fmt.Fprintf(&out, "  %s cycle group (strongly connected packages, not a traversal path):\n", cycle.Kind)
+		textsafe.Fprintf(&out, "  %s cycle group (strongly connected packages, not a traversal path):\n", cycle.Kind)
 		hidden := 0
 		for _, id := range cycle.Packages {
 			state := "visible"
@@ -194,9 +195,9 @@ func FormatPackage(report PackageReport) string {
 				state = "hidden by focus/display filters"
 				hidden++
 			}
-			fmt.Fprintf(&out, "    %s [%s]\n", packageIdentity(id), state)
+			textsafe.Fprintf(&out, "    %s [%s]\n", packageIdentity(id), state)
 		}
-		fmt.Fprintf(&out, "    Hidden members: %d; classification uses the full selected scope, not only visible edges.\n", hidden)
+		textsafe.Fprintf(&out, "    Hidden members: %d; classification uses the full selected scope, not only visible edges.\n", hidden)
 		if cycle.Kind == packagegraph.CandidateCycle {
 			fmt.Fprintln(&out, "    Candidate cycle requires inferred implementation evidence; syntactic method-set matching is not compiler-verified.")
 		}
@@ -209,13 +210,13 @@ func packageIdentity(id packagegraph.PackageID) string {
 }
 
 func packageSource(out *strings.Builder, file packagegraph.File, span model.SourceSpan, line int, sources map[string]Source) {
-	fmt.Fprint(out, specified(file.Path, "(source unknown)"))
+	textsafe.Fprintf(out, "%s", specified(file.Path, "(source unknown)"))
 	if span.Start.Line > 0 {
-		fmt.Fprintf(out, ":%d:%d-%d:%d [bytes %d:%d, half-open]", span.Start.Line, span.Start.Column, span.End.Line, span.End.Column, span.Start.Offset, span.End.Offset)
+		textsafe.Fprintf(out, ":%d:%d-%d:%d [bytes %d:%d, half-open]", span.Start.Line, span.Start.Column, span.End.Line, span.End.Column, span.Start.Offset, span.End.Offset)
 	} else if line > 0 {
-		fmt.Fprintf(out, ":%d", line)
+		textsafe.Fprintf(out, ":%d", line)
 	}
-	fmt.Fprintf(out, " (origin=%s; hash=%s)", origin(sources[file.Path].Origin), specified(file.ContentHash, "unknown"))
+	textsafe.Fprintf(out, " (origin=%s; hash=%s)", origin(sources[file.Path].Origin), specified(file.ContentHash, "unknown"))
 }
 
 func formatPackageDiagnostics(out *strings.Builder, report PackageReport, renderer *sourceRenderer) {
@@ -233,25 +234,25 @@ func formatPackageDiagnostics(out *strings.Builder, report PackageReport, render
 				continue
 			}
 			if !shown {
-				fmt.Fprintf(out, "\n%s:\n", category.heading)
+				textsafe.Fprintf(out, "\n%s:\n", category.heading)
 				shown = true
 			}
-			fmt.Fprintf(out, "  %s [%s", packageIdentity(diagnostic.From), diagnostic.Code)
+			textsafe.Fprintf(out, "  %s [%s", packageIdentity(diagnostic.From), diagnostic.Code)
 			if !isFailure {
-				fmt.Fprintf(out, ", %s", diagnostic.Status)
+				textsafe.Fprintf(out, ", %s", diagnostic.Status)
 			}
 			fmt.Fprint(out, "]")
 			if diagnostic.Reference != "" {
-				fmt.Fprintf(out, " reference=%q", diagnostic.Reference)
+				textsafe.Fprintf(out, " reference=%q", diagnostic.Reference)
 			}
 			if diagnostic.Owner != "" {
-				fmt.Fprintf(out, " owner=%s", diagnostic.Owner)
+				textsafe.Fprintf(out, " owner=%s", diagnostic.Owner)
 			}
 			if diagnostic.Kind != "" {
-				fmt.Fprintf(out, " kind=%s", diagnostic.Kind)
+				textsafe.Fprintf(out, " kind=%s", diagnostic.Kind)
 			}
 			if diagnostic.Member != "" {
-				fmt.Fprintf(out, " member=%q", diagnostic.Member)
+				textsafe.Fprintf(out, " member=%q", diagnostic.Member)
 			}
 			fmt.Fprint(out, " at ")
 			packageSource(out, diagnostic.File, diagnostic.Span, diagnostic.Line, report.Sources)
@@ -272,7 +273,7 @@ func formatPackageDiagnostics(out *strings.Builder, report PackageReport, render
 				fmt.Fprintln(out, "    Java module declarations are unsupported; module dependencies were not analyzed.")
 			}
 			for _, candidate := range diagnostic.Candidates {
-				fmt.Fprintf(out, "    Candidate: %s; type=%s\n", packageIdentity(candidate.Package), candidate.Type)
+				textsafe.Fprintf(out, "    Candidate: %s; type=%s\n", packageIdentity(candidate.Package), candidate.Type)
 			}
 		}
 	}

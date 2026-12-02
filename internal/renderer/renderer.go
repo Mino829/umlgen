@@ -8,11 +8,14 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/Mino829/umlgen/internal/fsidentity"
 )
 
 // Type selects how PlantUML diagrams are rendered.
@@ -29,6 +32,8 @@ const (
 const (
 	maxServerImageBytes = 32 << 20
 	maxServerErrorBytes = 8 << 10
+	// serverSniffBytes is how much of a response is inspected to recognise an image.
+	serverSniffBytes = 1024
 )
 
 // Config controls rendering behaviour.
@@ -48,6 +53,16 @@ func Defaults() Config {
 	return Config{Type: TypeAuto, Timeout: 30 * time.Second}
 }
 
+// ServerHost returns the scheme and host that receive diagrams, without the
+// credentials, path or query of the configured address.
+func (c Config) ServerHost() string {
+	endpoint, err := serverEndpoint(c.ServerURL)
+	if err != nil {
+		return ""
+	}
+	return endpoint.Scheme + "://" + endpoint.Host
+}
+
 // Validate checks the renderer configuration.
 func (c Config) Validate() error {
 	if c.Timeout < 0 {
@@ -58,8 +73,10 @@ func (c Config) Validate() error {
 	default:
 		return fmt.Errorf("unsupported renderer: %q (supported: auto, local, jar, server)", c.Type)
 	}
-	if c.Type == TypeServer && c.ServerURL == "" {
-		return errors.New("renderer server requires renderer.server_url")
+	if c.Type == TypeServer {
+		if _, err := serverEndpoint(c.ServerURL); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -126,7 +143,7 @@ local command error: %w
 To render images, choose one of:
   1. Install the plantuml command and add it to PATH.
   2. Set PLANTUML_JAR to the path of plantuml.jar.
-  3. Set renderer to "server" in .umlgen.yaml and provide server_url.
+  3. Pass --renderer server with --server-url URL.
 The .puml file has still been generated.`, localErr)
 }
 
@@ -148,7 +165,7 @@ func renderLocal(ctx context.Context, format, pumlPath string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return runCommand(ctx, exec.CommandContext(ctx, binary, typeFlag(format), pumlPath), format, pumlPath)
+	return runPlantUML(ctx, format, pumlPath, binary)
 }
 
 func renderJar(ctx context.Context, format, pumlPath string) (string, error) {
@@ -156,7 +173,24 @@ func renderJar(ctx context.Context, format, pumlPath string) (string, error) {
 	if jar == "" {
 		return "", errors.New("PLANTUML_JAR is not set")
 	}
-	return runCommand(ctx, exec.CommandContext(ctx, "java", "-jar", jar, typeFlag(format), pumlPath), format, pumlPath)
+	return runPlantUML(ctx, format, pumlPath, "java", "-jar", jar)
+}
+
+// runPlantUML renders pumlPath with the PlantUML launcher name and its leading
+// arguments.
+func runPlantUML(ctx context.Context, format, pumlPath, name string, args ...string) (string, error) {
+	// An absolute path is never read as an option, whatever the file is called.
+	input, err := fsidentity.Absolute(pumlPath)
+	if err != nil {
+		return "", err
+	}
+	cmd := exec.CommandContext(ctx, name, append(args, typeFlag(format), input)...)
+	// Generated diagrams include no files and fetch no URLs, so PlantUML runs
+	// in its most restrictive profile unless the user chose one.
+	if _, chosen := os.LookupEnv("PLANTUML_SECURITY_PROFILE"); !chosen {
+		cmd.Env = append(os.Environ(), "PLANTUML_SECURITY_PROFILE=SANDBOX")
+	}
+	return runCommand(ctx, cmd, format, pumlPath)
 }
 
 func typeFlag(format string) string {
@@ -223,64 +257,86 @@ func renderServer(ctx context.Context, format, pumlPath, serverURL string) (stri
 		return "", fmt.Errorf("failed to encode PlantUML diagram: %w", err)
 	}
 
-	serverURL = strings.TrimRight(serverURL, "/")
-	url := fmt.Sprintf("%s/%s/%s", serverURL, format, encoded)
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	endpoint, err := serverEndpoint(serverURL)
 	if err != nil {
-		return "", fmt.Errorf("failed to build PlantUML server request: %w", err)
+		return "", err
 	}
-	resp, err := http.DefaultClient.Do(req)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.JoinPath(format, encoded).String(), nil)
 	if err != nil {
-		return "", fmt.Errorf("PlantUML server request failed: %w", err)
+		return "", fmt.Errorf("failed to build PlantUML server request: %w", withoutDiagram(err, encoded))
+	}
+	// The diagram is sent only to the configured address, never to one a
+	// redirect names.
+	client := *http.DefaultClient
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("PlantUML server request failed: %w", withoutDiagram(err, encoded))
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		return "", fmt.Errorf("PlantUML server returned %d %s; redirects are not followed, so renderer.server_url must name the final address", resp.StatusCode, http.StatusText(resp.StatusCode))
+	}
 	if resp.StatusCode != http.StatusOK {
 		body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxServerErrorBytes+1))
 		truncated := len(body) > maxServerErrorBytes
 		if truncated {
 			body = body[:maxServerErrorBytes]
 		}
-		diagnostic := strings.TrimSpace(string(body))
+		diagnostic := redactDiagram(strings.TrimSpace(string(body)), encoded)
 		if truncated {
 			diagnostic += " (truncated)"
 		}
+		status := fmt.Sprintf("%d %s", resp.StatusCode, http.StatusText(resp.StatusCode))
 		if readErr != nil {
-			return "", fmt.Errorf("PlantUML server returned %s: %s; reading diagnostic: %w", resp.Status, diagnostic, readErr)
+			return "", fmt.Errorf("PlantUML server returned %s: %s; reading diagnostic: %w", status, diagnostic, withoutDiagram(readErr, encoded))
 		}
-		return "", fmt.Errorf("PlantUML server returned %s: %s", resp.Status, diagnostic)
+		return "", fmt.Errorf("PlantUML server returned %s: %s", status, diagnostic)
 	}
 	if resp.ContentLength > maxServerImageBytes {
 		return "", fmt.Errorf("PlantUML server image exceeds the 32 MiB limit")
 	}
 
 	outPath := outputPath(pumlPath, format)
+	head := make([]byte, serverSniffBytes)
+	n, err := io.ReadFull(resp.Body, head)
+	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+		return "", fmt.Errorf("failed to read output file response: %w", withoutDiagram(err, encoded))
+	}
+	if head = head[:n]; n == 0 {
+		return "", fmt.Errorf("renderer produced empty output file %q", outPath)
+	}
+	if !isImage(format, head) {
+		return "", fmt.Errorf("PlantUML server response is not %s data; nothing was written", strings.ToUpper(format))
+	}
+	body := io.MultiReader(bytes.NewReader(head), resp.Body)
 	// Stage the bounded response beside the destination so an oversized or
 	// interrupted response never destroys a previously successful image.
-	outFile, err := os.CreateTemp(filepath.Dir(outPath), ".umlgen-render-*")
+	parent, _ := filepath.Split(outPath)
+	if parent == "" {
+		parent = "."
+	}
+	outFile, err := os.CreateTemp(parent, ".umlgen-render-*")
 	if err != nil {
 		return "", fmt.Errorf("failed to create output file: %w", err)
 	}
 	defer os.Remove(outFile.Name())
 	defer outFile.Close()
 
-	size, err := io.Copy(outFile, io.LimitReader(resp.Body, maxServerImageBytes))
+	size, err := io.Copy(outFile, io.LimitReader(body, maxServerImageBytes))
 	if err != nil {
-		return "", fmt.Errorf("failed to write output file: %w", err)
+		return "", fmt.Errorf("failed to copy image response: %w", withoutDiagram(err, encoded))
 	}
 	if size == maxServerImageBytes {
 		var extra [1]byte
-		n, err := io.ReadFull(resp.Body, extra[:])
+		n, err := io.ReadFull(body, extra[:])
 		if n != 0 {
 			return "", fmt.Errorf("PlantUML server image exceeds the 32 MiB limit")
 		}
 		if err != io.EOF {
-			return "", fmt.Errorf("failed to read output file response: %w", err)
+			return "", fmt.Errorf("failed to read output file response: %w", withoutDiagram(err, encoded))
 		}
-	}
-	if size == 0 {
-		return "", fmt.Errorf("renderer produced empty output file %q", outPath)
 	}
 	if info, err := os.Stat(outPath); err == nil {
 		if err := outFile.Chmod(info.Mode().Perm()); err != nil {
@@ -301,6 +357,85 @@ func renderServer(ctx context.Context, format, pumlPath, serverURL string) (stri
 		return "", fmt.Errorf("failed to publish output file: %w", err)
 	}
 	return outPath, nil
+}
+
+// serverEndpoint parses the PlantUML server address, which must be an http or
+// https URL naming a host.
+func serverEndpoint(serverURL string) (*url.URL, error) {
+	if serverURL == "" {
+		return nil, errors.New("renderer server requires renderer.server_url")
+	}
+	endpoint, err := url.Parse(serverURL)
+	if err != nil || endpoint.Scheme != "http" && endpoint.Scheme != "https" || endpoint.Hostname() == "" {
+		return nil, errors.New("renderer.server_url must be an http or https URL with a host")
+	}
+	return endpoint, nil
+}
+
+// withoutDiagram drops a request URL before formatting a net/http error, and
+// redacts any URL quoted in the cause itself.
+func withoutDiagram(err error, encoded string) error {
+	var requestErr *url.Error
+	if errors.As(err, &requestErr) {
+		err = requestErr.Err
+	}
+	if message := err.Error(); encoded != "" && strings.Contains(message, encoded[:min(len(encoded), 16)]) {
+		return errors.New(redactDiagram(message, encoded))
+	}
+	return err
+}
+
+// redactDiagram replaces the encoded diagram in a server diagnostic, even when
+// the diagnostic was cut short inside it.
+func redactDiagram(text, encoded string) string {
+	prefix := encoded[:min(len(encoded), 16)]
+	if prefix == "" {
+		return text
+	}
+	for {
+		start := strings.Index(text, prefix)
+		if start < 0 {
+			return text
+		}
+		end := start
+		for end < len(text) && isEncodingByte(text[end]) {
+			end++
+		}
+		text = text[:start] + "<diagram>" + text[end:]
+	}
+}
+
+func isEncodingByte(b byte) bool {
+	return b >= '0' && b <= '9' || b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z' || b == '-' || b == '_'
+}
+
+var pngSignature = []byte("\x89PNG\r\n\x1a\n")
+
+// isImage reports whether head begins a document of the requested format, so
+// that other content is never stored under the image's name.
+func isImage(format string, head []byte) bool {
+	if format == "png" {
+		return bytes.HasPrefix(head, pngSignature)
+	}
+	// SVG: an svg root element after an optional byte order mark, XML
+	// declaration, processing instructions and comments.
+	head = bytes.TrimPrefix(head, []byte("\xef\xbb\xbf"))
+	for {
+		head = bytes.TrimLeft(head, " \t\r\n")
+		terminator := "?>"
+		switch {
+		case bytes.HasPrefix(head, []byte("<?")):
+		case bytes.HasPrefix(head, []byte("<!--")):
+			terminator = "-->"
+		default:
+			rest, ok := bytes.CutPrefix(head, []byte("<svg"))
+			return ok && len(rest) > 0 && bytes.IndexByte([]byte(" \t\r\n>/"), rest[0]) >= 0
+		}
+		var found bool
+		if _, head, found = bytes.Cut(head, []byte(terminator)); !found {
+			return false
+		}
+	}
 }
 
 // encodePlantUML encodes source text using PlantUML's deflate + 6-bit encoding.

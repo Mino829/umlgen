@@ -11,6 +11,7 @@ import (
 	"github.com/Mino829/umlgen/internal/deployment"
 	"github.com/Mino829/umlgen/internal/explain"
 	"github.com/Mino829/umlgen/internal/plantuml"
+	"github.com/Mino829/umlgen/internal/textsafe"
 )
 
 func runDeployment(args []string, common commonOptions, stdout, stderr io.Writer) (int, error) {
@@ -40,14 +41,11 @@ func runDeployment(args []string, common commonOptions, stdout, stderr io.Writer
 	if common.quiet && common.verbose {
 		return exitArgs, errors.New("--verbose and --quiet cannot be used together")
 	}
-	cfg, loadedPath, err := config.Load(common.configPath, common.configPath != "")
+	cfg, _, err := loadConfig(common.configPath, "deployment-diagram.puml", suppliedPaths(set, false,
+		"manifest", config.KeyDeploymentManifest, "boundary-config", config.KeyDeploymentBoundary, "mapping-config", config.KeyDeploymentMapping)...)
 	if err != nil {
 		return exitArgs, err
 	}
-	if !cfg.Output.FileSet {
-		cfg.Output.File = "deployment-diagram.puml"
-	}
-	config.ResolvePaths(&cfg, loadedPath)
 	settings := cfg.Diagrams.Deployment
 	if set["manifest"] {
 		settings.Manifest = manifest
@@ -89,9 +87,9 @@ func runDeployment(args []string, common commonOptions, stdout, stderr io.Writer
 		return deploymentError(err)
 	}
 	for _, d := range graph.Diagnostics {
-		fmt.Fprintf(stderr, "Warning: %s:%d: %s: %s\n", d.Origin.File, d.Origin.Line, d.Code, d.Message)
+		textsafe.Fprintf(stderr, "Warning: %s:%d: %s: %s\n", d.Origin.File, d.Origin.Line, d.Code, d.Message)
 	}
-	result := diagramResult{summary: fmt.Sprintf("Declared deployment nodes: %d; declared relationships: %d\n", len(graph.Nodes), len(graph.Edges))}
+	result := diagramResult{summary: textsafe.Sprintf("Declared deployment nodes: %d; declared relationships: %d\n", len(graph.Nodes), len(graph.Edges))}
 	if result.content, err = plantuml.GenerateDeployment(graph, plantuml.DeploymentOptions{Title: title}); err != nil {
 		return exitError, err
 	}

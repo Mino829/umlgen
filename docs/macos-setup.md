@@ -169,7 +169,7 @@ umlgen class . --exclude target --exclude build
 
 ## 配布定義の更新（メンテナー向け）
 
-Homebrewの`Formula/umlgen.rb`とScoopの`bucket/umlgen.json`は同じrepositoryで管理します。別のtap／bucket repositoryや外部認証情報は不要です。更新対象は**公開済み安定版の厳密な`X.Y.Z`／`vX.Y.Z`**だけです。`latest`、prerelease、build metadataは受け付けません。Python 3.10以上で実行します。
+Homebrewの`Formula/umlgen.rb`とScoopの`bucket/umlgen.json`は同じrepositoryで管理します。更新時は、再利用PR workflow（`.github/workflows/umlgen-pr-diff.yml`）の既定CLI版とLinux amd64アーカイブのSHA-256も同時に更新します。別のtap／bucket repositoryや外部認証情報は不要です。更新対象は**公開済み安定版の厳密な`X.Y.Z`／`vX.Y.Z`**だけです。`latest`、prerelease、build metadataは受け付けません。Python 3.10以上で実行します。
 
 ```bash
 python3 scripts/update-package-managers.py --version v0.7.2
@@ -177,12 +177,12 @@ python3 scripts/update-package-managers.py --version v0.7.2
 python3 scripts/update-package-managers.py --version v0.7.2 --check
 ```
 
-次回は公開済みの実際のタグに置き換えます。Release APIのtag・draft／prerelease・asset名／URL、`SHA256SUMS.txt`の形式と重複・欠落、実際にダウンロードしたmacOS／Windows archiveのSHA-256をすべて確認してから定義を書き換えます。GitHub APIのdigestがある場合はそれも照合します。checksumは改ざん検出用で、発行者の署名ではありません。API rate limitを避ける場合は任意で`GH_TOKEN`を設定できますが、公開Releaseの取得にsecretは必須ではありません。
+次回は公開済みの実際のタグに置き換えます。Release APIのtag・draft／prerelease・asset名／URL、`SHA256SUMS.txt`の形式と重複・欠落、実際にダウンロードしたLinux／macOS／Windows archiveのSHA-256をすべて確認してから定義とworkflowを書き換えます。GitHub APIのdigestがある場合はそれも照合します。checksumは改ざん検出用で、発行者の署名ではありません。API rate limitを避ける場合は任意で`GH_TOKEN`を設定できますが、公開Releaseの取得にsecretは必須ではありません。
 
 Release workflowの成功後にActionsの **Update package managers** を手動実行し、`version`に公開タグを指定します。Releaseは`GITHUB_TOKEN`で作るため、`release.published`イベントによる別workflowの起動には依存しません。
 
-- 既定の`create_pr=false`は読み取り権限だけで動き、更新定義とpatchをartifact `package-manager-update`へ保存します。job summaryのコマンドでpatchを取得し、人がbranch・commit・PRを作れます。**現在のrepositoryはActionsによるPR作成を許可していないため、この経路を使用します。**
-- repository設定でActionsのPR作成を許可した場合だけ`create_pr=true`を選びます。専用jobが`contents: write`／`pull-requests: write`で同repositoryにPRを提案します。push／PR作成が禁止された場合は明確なwarningとartifactによる手動経路を残します。PATやGitHub App secretを暗黙に要求しません。
+- 既定の`create_pr=false`は読み取り権限だけで動き、更新定義とworkflow、patchをartifact `package-manager-update`へ保存します。job summaryのコマンドでpatchを取得し、人がbranch・commit・PRを作れます。**現在のrepositoryはActionsによるPR作成を許可していないため、この経路を使用します。**
+- repository設定でActionsのPR作成を許可した場合だけ`create_pr=true`を選びます。専用jobが`contents: write`／`pull-requests: write`でHomebrew／Scoopの更新PRを提案します。GitHubのworkflowファイルへの書き込み制限により、既定CLIのpinが変わるときはメンテナーが更新branch上で`git apply --include=.github/workflows/umlgen-pr-diff.yml package-manager-update/package-manager-update.patch`を実行し、workflowの変更だけを追加します。push／PR作成が禁止された場合はwarningとartifactによる手動経路を残します。PATやGitHub App secretを暗黙に要求しません。
 - tokenによるpush／PRではCIが自動開始しない、または実行承認が必要な場合があります。人が保留中workflowを承認するか、`gh workflow run ci.yml --ref <更新branch>`でCIを起動し、結果を確認してからレビュー・マージします。自動マージはしません。配布先はdefault branchなので、PRがマージされるまでは利用者へ反映されません。
 
 CIではHomebrew（macOS arm64／amd64）とScoop（Windows amd64）で公開v0.7.1を旧版として導入し、作業中の定義へ更新して`version`・クラス図生成・削除を確認します。公開済みの実アーカイブを使い、ソースビルドや架空の版は使いません。

@@ -1,6 +1,6 @@
 @startuml
 
-package "com.acme.app" as P_1 {
+package "com<U+002E>acme<U+002E>app" as P_1 {
   interface "Command" as T_com_acme_app_Command <<sealed>> {
     +execute()
   }
@@ -14,37 +14,37 @@ package "com.acme.app" as P_1 {
   }
   class "UserService" as T_com_acme_app_UserService {
     -salesUser: SalesUser
-    +owner: User?
-    -orders: MutableList<Order.LineItem>
-    +lastCommand: Command?
+    +owner: User<U+003F>
+    -orders: MutableList<U+003C>Order<U+002E>LineItem<U+003E>
+    +lastCommand: Command<U+003F>
     -cache
-    +UserService(salesUser: SalesUser, owner: User?, orders: MutableList<Order.LineItem>)
-    +findAll(): List<SalesUser>
-    +findSalesUser(id: Long): SalesUser?
+    +UserService(salesUser: SalesUser, owner: User<U+003F>, orders: MutableList<U+003C>Order<U+002E>LineItem<U+003E>)
+    +findAll(): List<U+003C>SalesUser<U+003E>
+    +findSalesUser(id: Long): SalesUser<U+003F>
     +execute()
   }
-  class "UserService.Companion" as T_com_acme_app_UserService_Companion <<companion>> {
-    +DEFAULT_LIMIT
+  class "UserService<U+002E>Companion" as T_com_acme_app_UserService_Companion <<companion>> {
+    +DEFAULT<U+005F>LIMIT
     +create(owner: User): UserService
   }
 }
 
-package "com.acme.sales" as P_2 {
+package "com<U+002E>acme<U+002E>sales" as P_2 {
   class "LegacyOrder" as T_com_acme_sales_LegacyOrder {
     +LegacyOrder(id: Long)
   }
-  class "Order<T : Comparable<T>>" as T_com_acme_sales_Order {
+  class "Order<T <U+003A> Comparable<U+003C>T<U+003E>>" as T_com_acme_sales_Order {
     +id: T
-    +lineItems: Array<LineItem>
+    +lineItems: Array<U+003C>LineItem<U+003E>
     ~status: Status
     +Order(id: T)
   }
-  class "Order.Cursor" as T_com_acme_sales_Order_Cursor {
+  class "Order<U+002E>Cursor" as T_com_acme_sales_Order_Cursor {
     +position: Int
     +Cursor(position: Int)
-    +current(): T?
+    +current(): T<U+003F>
   }
-  class "Order.LineItem" as T_com_acme_sales_Order_LineItem <<data>> {
+  class "Order<U+002E>LineItem" as T_com_acme_sales_Order_LineItem <<data>> {
     +product: User
     +quantity: Int
     +LineItem(product: User, quantity: Int)
@@ -64,7 +64,7 @@ package "com.acme.sales" as P_2 {
   }
 }
 
-package "com.acme.shared" as P_3 {
+package "com<U+002E>acme<U+002E>shared" as P_3 {
   interface "Auditable" as T_com_acme_shared_Auditable {
   }
   annotation "DomainType" as T_com_acme_shared_DomainType {
@@ -75,7 +75,7 @@ package "com.acme.shared" as P_3 {
   }
 }
 
-package "com.acme.support" as P_4 {
+package "com<U+002E>acme<U+002E>support" as P_4 {
   class "User" as T_com_acme_support_User {
   }
 }
@@ -87,19 +87,19 @@ package "com.acme.support" as P_4 {
   T_com_acme_app_UserService --> "0..1" T_com_acme_app_Command : field lastCommand
   T_com_acme_app_UserService --> "0..1" T_com_acme_support_User : field owner
   T_com_acme_app_UserService --> "1" T_com_acme_sales_User : field salesUser
-  T_com_acme_app_UserService ..> "*" T_com_acme_sales_Order_LineItem : parameter UserService(orders)
+  T_com_acme_app_UserService ..> "*" T_com_acme_sales_Order_LineItem : parameter UserService<U+0028>orders<U+0029>
   T_com_acme_app_UserService ..> "*" T_com_acme_sales_User : returns findAll
   T_com_acme_app_UserService ..> "0..1" T_com_acme_sales_User : returns findSalesUser
-  T_com_acme_app_UserService ..> "0..1" T_com_acme_support_User : parameter UserService(owner)
-  T_com_acme_app_UserService ..> "1" T_com_acme_sales_User : parameter UserService(salesUser)
+  T_com_acme_app_UserService ..> "0..1" T_com_acme_support_User : parameter UserService<U+0028>owner<U+0029>
+  T_com_acme_app_UserService ..> "1" T_com_acme_sales_User : parameter UserService<U+0028>salesUser<U+0029>
   T_com_acme_app_UserService_Companion ..> "1" T_com_acme_app_UserService : returns create
-  T_com_acme_app_UserService_Companion ..> "1" T_com_acme_support_User : parameter create(owner)
+  T_com_acme_app_UserService_Companion ..> "1" T_com_acme_support_User : parameter create<U+0028>owner<U+0029>
   T_com_acme_sales_Order --> "*" T_com_acme_sales_Order_LineItem : field lineItems
   T_com_acme_sales_Order --> "1" T_com_acme_sales_Status : field status
   T_com_acme_sales_Order <|-- T_com_acme_sales_LegacyOrder
   T_com_acme_sales_Order <|-- T_com_acme_sales_RushOrder
   T_com_acme_sales_Order_LineItem --> "1" T_com_acme_sales_User : field product
-  T_com_acme_sales_Order_LineItem ..> "1" T_com_acme_sales_User : parameter LineItem(product)
+  T_com_acme_sales_Order_LineItem ..> "1" T_com_acme_sales_User : parameter LineItem<U+0028>product<U+0029>
   T_com_acme_shared_Auditable <|.. T_com_acme_sales_LegacyOrder
   T_com_acme_shared_Identifiable <|.. T_com_acme_sales_Order
 

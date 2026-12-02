@@ -17,6 +17,7 @@ import (
 	"github.com/Mino829/umlgen/internal/packagegraph"
 	"github.com/Mino829/umlgen/internal/plantuml"
 	"github.com/Mino829/umlgen/internal/renderer"
+	"github.com/Mino829/umlgen/internal/textsafe"
 )
 
 type packageOptions struct {
@@ -82,7 +83,7 @@ func runPackageMode(args []string, inherited commonOptions, stdout, stderr io.Wr
 	if err := validatePackageRequest(o, fs.NArg(), revision); err != nil {
 		return exitArgs, err
 	}
-	s, err := loadPackageConfiguration(o, revision)
+	s, err := loadPackageConfiguration(o, fs.NArg() > 0, revision)
 	if err != nil {
 		return exitArgs, err
 	}
@@ -104,12 +105,12 @@ func runPackageMode(args []string, inherited commonOptions, stdout, stderr io.Wr
 	}
 	if o.verbose {
 		if s.loadedPath != "" {
-			fmt.Fprintf(stdout, "Config file: %s\n", s.loadedPath)
+			textsafe.Fprintf(stdout, "Config file: %s\n", s.loadedPath)
 		}
 		for _, target := range targets {
-			fmt.Fprintf(stdout, "Target: %s\n", target)
+			textsafe.Fprintf(stdout, "Target: %s\n", target)
 		}
-		fmt.Fprintf(stdout, "Language: %s\nScanning %s files...\n", backend.DisplayName(), backend.DisplayName())
+		textsafe.Fprintf(stdout, "Language: %s\nScanning %s files...\n", backend.DisplayName(), backend.DisplayName())
 	}
 	files, err := scanSourceFiles(targets, cfg.Exclude, backend)
 	if err != nil {
@@ -134,10 +135,10 @@ func runPackageMode(args []string, inherited commonOptions, stdout, stderr io.Wr
 	}
 	if o.verbose {
 		for _, file := range files {
-			fmt.Fprintf(stdout, "Found: %s\n", file)
+			textsafe.Fprintf(stdout, "Found: %s\n", file)
 		}
 	}
-	analysis := newSourceAnalysis(sourceAnalysisOptions{Parser: backend, NoCache: o.noCache, CaptureSource: o.explain, Verbose: o.verbose}, stdout, stderr)
+	analysis := newSourceAnalysis(sourceAnalysisOptions{Parser: backend, Targets: targets, NoCache: o.noCache, CaptureSource: o.explain, Verbose: o.verbose}, stdout, stderr)
 	var sources []packagegraph.Source
 	var readFailures []packagegraph.Diagnostic
 	warnings, succeeded := 0, 0
@@ -152,7 +153,7 @@ func runPackageMode(args []string, inherited commonOptions, stdout, stderr io.Wr
 		context := packageSourceContext(file, roots)
 		if result.Err != nil {
 			warnings++
-			fmt.Fprintf(stderr, "Warning: failed to parse %s: %v\n", file, result.Err)
+			textsafe.Fprintf(stderr, "Warning: failed to parse %s: %v\n", file, result.Err)
 			if o.explain {
 				report.Failures = append(report.Failures, explain.Failure{Source: file, Message: result.Err.Error(), Origin: "working tree"})
 			}
@@ -218,11 +219,11 @@ func runPackageMode(args []string, inherited commonOptions, stdout, stderr io.Wr
 		return exitOutput, err
 	}
 	if !o.quiet {
-		fmt.Fprintf(stdout, "Found %d %s files\n", len(files), backend.DisplayName())
-		fmt.Fprintf(stdout, "Selected %d packages and %d dependencies; displayed %d packages and %d dependencies\n", view.Scope.PackageCount, view.Scope.DependencyCount, len(view.Graph.Packages), len(view.Graph.Dependencies))
-		fmt.Fprintf(stdout, "Generated %s\n", path)
+		textsafe.Fprintf(stdout, "Found %d %s files\n", len(files), backend.DisplayName())
+		textsafe.Fprintf(stdout, "Selected %d packages and %d dependencies; displayed %d packages and %d dependencies\n", view.Scope.PackageCount, view.Scope.DependencyCount, len(view.Graph.Packages), len(view.Graph.Dependencies))
+		textsafe.Fprintf(stdout, "Generated %s\n", path)
 		if warnings != 0 {
-			fmt.Fprintf(stdout, "%d warning(s)\n", warnings)
+			textsafe.Fprintf(stdout, "%d warning(s)\n", warnings)
 		}
 	}
 	if o.explain {
@@ -261,21 +262,20 @@ func validatePackageRequest(o packageOptions, targets int, revision string) erro
 	return nil
 }
 
-func loadPackageConfiguration(o packageOptions, revision string) (packageSettings, error) {
+// loadPackageConfiguration resolves the package-diagram settings. targets
+// reports that the command line, not the configuration, names the sources.
+func loadPackageConfiguration(o packageOptions, targets bool, revision string) (packageSettings, error) {
 	var s packageSettings
 	var err error
-	s.cfg, s.loadedPath, err = config.Load(o.configPath, o.configPath != "")
+	output := "package-diagram.puml"
+	if revision != "" {
+		output = "package-change-diagram.puml"
+	}
+	s.cfg, s.loadedPath, err = loadConfig(o.configPath, output, suppliedPaths(o.set, targets || o.watchTargets != nil)...)
 	if err != nil {
 		return s, err
 	}
 	cfg := &s.cfg
-	if !cfg.Output.FileSet {
-		cfg.Output.File = "package-diagram.puml"
-		if revision != "" {
-			cfg.Output.File = "package-change-diagram.puml"
-		}
-	}
-	config.ResolvePaths(cfg, s.loadedPath)
 	if s.render, err = applyDiagramFlags(o.ctx, cfg, o.diagramFlags, o.set); err != nil {
 		return s, err
 	}

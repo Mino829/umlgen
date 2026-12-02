@@ -105,18 +105,20 @@ func validateClassRequest(o classOptions, targets int, diff bool) (focus.Directi
 	return direction, nil
 }
 
-func loadClassConfiguration(o classOptions, diff bool) (classSettings, error) {
+// loadClassConfiguration resolves the class-diagram settings. targets reports
+// that the command line, not the configuration, names the analysed sources.
+func loadClassConfiguration(o classOptions, targets, diff bool) (classSettings, error) {
 	var s classSettings
 	var err error
-	s.cfg, s.loadedPath, err = config.Load(o.configPath, o.configPath != "")
+	output := "class-diagram.puml"
+	if diff {
+		output = "change-diagram.puml"
+	}
+	s.cfg, s.loadedPath, err = loadConfig(o.configPath, output, suppliedPaths(o.set, targets || o.watchTargets != nil)...)
 	if err != nil {
 		return s, err
 	}
 	cfg := &s.cfg
-	if diff && !cfg.Output.FileSet {
-		cfg.Output.File = "change-diagram.puml"
-	}
-	config.ResolvePaths(cfg, s.loadedPath)
 	if s.render, err = applyDiagramFlags(o.ctx, cfg, o.diagramFlags, o.set); err != nil {
 		return s, err
 	}

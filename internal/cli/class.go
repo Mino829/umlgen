@@ -14,6 +14,7 @@ import (
 	"github.com/Mino829/umlgen/internal/model"
 	"github.com/Mino829/umlgen/internal/plantuml"
 	"github.com/Mino829/umlgen/internal/relations"
+	"github.com/Mino829/umlgen/internal/textsafe"
 )
 
 func runClass(args []string, inherited commonOptions, stdout, stderr io.Writer) (int, error) {
@@ -34,7 +35,7 @@ func runClassMode(
 	if err != nil {
 		return exitArgs, err
 	}
-	settings, err := loadClassConfiguration(o, diffSelection != nil)
+	settings, err := loadClassConfiguration(o, len(positional) > 0, diffSelection != nil)
 	if err != nil {
 		return exitArgs, err
 	}
@@ -72,13 +73,13 @@ func runClassMode(
 	}
 	if o.verbose {
 		if settings.loadedPath != "" {
-			fmt.Fprintf(stdout, "Config file: %s\n", settings.loadedPath)
+			textsafe.Fprintf(stdout, "Config file: %s\n", settings.loadedPath)
 		}
 		for _, target := range targets {
-			fmt.Fprintf(stdout, "Target: %s\n", target)
+			textsafe.Fprintf(stdout, "Target: %s\n", target)
 		}
-		fmt.Fprintf(stdout, "Language: %s\n", sourceParser.DisplayName())
-		fmt.Fprintf(stdout, "Scanning %s files...\n", sourceParser.DisplayName())
+		textsafe.Fprintf(stdout, "Language: %s\n", sourceParser.DisplayName())
+		textsafe.Fprintf(stdout, "Scanning %s files...\n", sourceParser.DisplayName())
 	}
 	var explanation explain.Report
 	if o.explain {
@@ -109,11 +110,11 @@ func runClassMode(
 	}
 	if o.verbose {
 		for _, file := range files {
-			fmt.Fprintf(stdout, "Found: %s\n", file)
+			textsafe.Fprintf(stdout, "Found: %s\n", file)
 		}
 	}
 
-	sources, err := collectClassSources(files, o, cfg, sourceParser, diffSelection, &explanation, stdout, stderr)
+	sources, err := collectClassSources(targets, files, o, cfg, sourceParser, diffSelection, &explanation, stdout, stderr)
 	if err != nil {
 		return exitError, err
 	}
@@ -166,7 +167,7 @@ func runClassMode(
 			}
 			types = analysis.Project.Types
 			if o.verbose {
-				fmt.Fprintf(stdout, "Focused on %d changed types with depth %d (%d types)\n", len(changed), o.depth, len(types))
+				textsafe.Fprintf(stdout, "Focused on %d changed types with depth %d (%d types)\n", len(changed), o.depth, len(types))
 			}
 		}
 	} else if o.focus != "" {
@@ -177,7 +178,7 @@ func runClassMode(
 		}
 		types = analysis.Project.Types
 		if o.verbose {
-			fmt.Fprintf(stdout, "Focused on %s with depth %d (%d types)\n", o.focus, o.depth, len(types))
+			textsafe.Fprintf(stdout, "Focused on %s with depth %d (%d types)\n", o.focus, o.depth, len(types))
 		}
 	} else if opts.ShowRelations {
 		analysis = relations.Analyze(relations.Input{Types: types, Known: knownTypes}, o.explain)
@@ -196,14 +197,14 @@ func runClassMode(
 	}
 	classes, interfaces := countKinds(types)
 	if !o.quiet {
-		fmt.Fprintf(stdout, "Found %d %s files\n", len(files), sourceParser.DisplayName())
-		fmt.Fprintf(stdout, "Detected %d classes and %d interfaces\n", classes, interfaces)
+		textsafe.Fprintf(stdout, "Found %d %s files\n", len(files), sourceParser.DisplayName())
+		textsafe.Fprintf(stdout, "Detected %d classes and %d interfaces\n", classes, interfaces)
 		if noChanges {
 			fmt.Fprintln(stdout, "No displayable changed types; generated placeholder diagram")
 		}
-		fmt.Fprintf(stdout, "Generated %s\n", pumlPath)
+		textsafe.Fprintf(stdout, "Generated %s\n", pumlPath)
 		if warnings > 0 {
-			fmt.Fprintf(stdout, "%d warning(s)\n", warnings)
+			textsafe.Fprintf(stdout, "%d warning(s)\n", warnings)
 		}
 	}
 	if o.explain {

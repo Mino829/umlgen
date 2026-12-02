@@ -4,6 +4,6 @@ package cli
 
 import "os"
 
-func readWatchInput(path string, _ int64) ([]byte, error) {
-	return os.ReadFile(path)
+func openWatchInput(path string) (*os.File, error) {
+	return os.Open(path)
 }

@@ -14,7 +14,9 @@ import (
 	"github.com/Mino829/umlgen/internal/explain"
 	"github.com/Mino829/umlgen/internal/language"
 	"github.com/Mino829/umlgen/internal/plantuml"
+	"github.com/Mino829/umlgen/internal/scanner"
 	"github.com/Mino829/umlgen/internal/sequence"
+	"github.com/Mino829/umlgen/internal/textsafe"
 )
 
 type sequenceOptions struct {
@@ -54,14 +56,10 @@ func runSequence(args []string, inherited commonOptions, stdout, stderr io.Write
 	if fs.NArg() > 1 {
 		return exitArgs, errors.New("sequence accepts at most one target")
 	}
-	cfg, loadedPath, err := config.Load(o.configPath, o.configPath != "")
+	cfg, _, err := loadConfig(o.configPath, "sequence-diagram.puml", suppliedPaths(set, fs.NArg() > 0)...)
 	if err != nil {
 		return exitArgs, err
 	}
-	if !cfg.Output.FileSet {
-		cfg.Output.File = "sequence-diagram.puml"
-	}
-	config.ResolvePaths(&cfg, loadedPath)
 	settings := cfg.Diagrams.Sequence
 	if set["entry"] {
 		settings.Entry = o.entry
@@ -123,7 +121,7 @@ func runSequence(args []string, inherited commonOptions, stdout, stderr io.Write
 	if err != nil {
 		return exitArgs, err
 	}
-	result := diagramResult{summary: fmt.Sprintf("Sequence backend: %s\nEntry: %s\nSelected files: %d; callables: %d; messages: %d; omissions: %d\n", program.Backend, entry.Selector, len(selected.files), len(program.Callables), view.Messages, view.Omissions)}
+	result := diagramResult{summary: textsafe.Sprintf("Sequence backend: %s\nEntry: %s\nSelected files: %d; callables: %d; messages: %d; omissions: %d\n", program.Backend, entry.Selector, len(selected.files), len(program.Callables), view.Messages, view.Omissions)}
 	if result.content, err = plantuml.GenerateSequence(view, plantuml.SequenceOptions{Title: o.title}); err != nil {
 		return exitError, err
 	}
@@ -181,7 +179,7 @@ func readSelectedSources(kind string, cfg config.Config, positional []string, ja
 	}
 	for _, path := range files {
 		if verbose {
-			fmt.Fprintf(stdout, "Reading %s source: %s\n", kind, path)
+			textsafe.Fprintf(stdout, "Reading %s source: %s\n", kind, path)
 		}
 		info, readErr := os.Lstat(path)
 		if readErr == nil && !info.Mode().IsRegular() {
@@ -189,7 +187,7 @@ func readSelectedSources(kind string, cfg config.Config, positional []string, ja
 		}
 		var content []byte
 		if readErr == nil {
-			content, readErr = os.ReadFile(path)
+			content, readErr = scanner.ReadSource(path)
 		}
 		if readErr != nil {
 			s.failures = append(s.failures, sequence.Diagnostic{Code: "source-read-error", File: path, Message: readErr.Error(), Error: true})
@@ -213,7 +211,7 @@ func (s selectedSources) report(diagnostics *[]sequence.Diagnostic, files *[]seq
 	failed := false
 	for _, d := range *diagnostics {
 		failed = failed || d.Error
-		fmt.Fprintf(stderr, "Warning: %s:%d:%d: %s: %s\n", d.File, d.Span.Start.Line, d.Span.Start.Column, d.Code, d.Message)
+		textsafe.Fprintf(stderr, "Warning: %s:%d:%d: %s: %s\n", d.File, d.Span.Start.Line, d.Span.Start.Column, d.Code, d.Message)
 	}
 	return failed
 }

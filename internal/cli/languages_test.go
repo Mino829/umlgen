@@ -31,7 +31,7 @@ func (fakeParser) ParseSource(string, []byte) (*model.SourceUnit, error) {
 	return nil, errors.New("fake parser does not parse")
 }
 func (fakeParser) RecoverDeclaredPackage(string, []byte) string { return "" }
-func (fakeParser) BindContext(*model.SourceUnit)                {}
+func (fakeParser) BindContext(*model.SourceUnit, string)        {}
 func (fakeParser) Link([]*model.SourceUnit)                     {}
 func (fakeParser) Finalize(types []model.Type, _ bool) []model.Type {
 	return types

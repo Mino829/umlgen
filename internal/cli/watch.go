@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/Mino829/umlgen/internal/textsafe"
 	"github.com/Mino829/umlgen/internal/watch"
 )
 
@@ -57,7 +58,7 @@ func runWatch(args []string, inherited commonOptions, stdout, stderr io.Writer) 
 		if !initialObservationFailure && errors.As(err, &attempt) && attempt.code == exitArgs {
 			return attempt.code, attempt.err
 		}
-		fmt.Fprintf(stderr, "Watch: previous successful output preserved: %v\n", err)
+		fmt.Fprintf(stderr, "Watch: previous successful output preserved: %s\n", textsafe.Block(err.Error()))
 	}
 	// The initial generation rechecks its inputs before publication. Retain its
 	// baseline even if another edit arrives before the polling loop starts.
@@ -78,7 +79,9 @@ func runWatch(args []string, inherited commonOptions, stdout, stderr io.Writer) 
 	if !request.common.quiet {
 		fmt.Fprintln(stdout, "Watching source/configuration changes; Ctrl+C stops safely.")
 	}
-	err = watch.Run(ctx, watch.Options{Interval: request.interval, Debounce: request.debounce}, observe, generate, func(err error) { fmt.Fprintf(stderr, "Watch: previous successful output preserved: %v\n", err) })
+	err = watch.Run(ctx, watch.Options{Interval: request.interval, Debounce: request.debounce}, observe, generate, func(err error) {
+		fmt.Fprintf(stderr, "Watch: previous successful output preserved: %s\n", textsafe.Block(err.Error()))
+	})
 	if ctx.Err() != nil {
 		if !request.common.quiet {
 			fmt.Fprintln(stdout, "Watch stopped.")

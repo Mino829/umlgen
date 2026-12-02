@@ -1,26 +1,10 @@
 package cli
 
 import (
-	"bytes"
-	"math"
 	"os"
 	"strings"
 	"syscall"
 )
-
-func readWatchInput(path string, size int64) ([]byte, error) {
-	file, err := openWatchInput(path)
-	if err != nil {
-		return nil, err
-	}
-	defer file.Close()
-	var contents bytes.Buffer
-	if size < math.MaxInt-bytes.MinRead {
-		contents.Grow(int(size) + bytes.MinRead)
-	}
-	_, err = contents.ReadFrom(file)
-	return contents.Bytes(), err
-}
 
 // path is a clean absolute path from watch planning. Keep extended and device
 // paths intact, and opt clean drive or UNC paths into Win32 long-path handling.

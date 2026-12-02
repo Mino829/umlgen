@@ -6,10 +6,12 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/Mino829/umlgen/internal/config"
+	"github.com/Mino829/umlgen/internal/fsidentity"
 	"github.com/Mino829/umlgen/internal/renderer"
 )
 
@@ -71,13 +73,15 @@ func parseDiagramFlags(fs *flag.FlagSet, args []string) (map[string]bool, error)
 
 // applyDiagramFlags overrides cfg with the explicitly set diagram flags (CLI >
 // YAML > default) and validates the resulting output path, format and
-// renderer, so every command and the watch plan accept the same values.
+// renderer, so every command and the watch plan accept the same values. An
+// output the user did not name must stay inside cfg.Output.Within, and a
+// configuration found automatically cannot send diagrams to a server.
 func applyDiagramFlags(ctx context.Context, cfg *config.Config, f diagramFlags, set map[string]bool) (renderer.Config, error) {
 	if set["language"] {
 		cfg.Language = strings.ToLower(strings.TrimSpace(f.language))
 	}
 	if set["output"] || set["o"] {
-		cfg.Output.File = f.output
+		cfg.Output.File, cfg.Output.Within = f.output, ""
 	}
 	if set["format"] || set["f"] {
 		cfg.Output.Format = strings.ToLower(strings.TrimSpace(f.format))
@@ -95,6 +99,11 @@ func applyDiagramFlags(ctx context.Context, cfg *config.Config, f diagramFlags, 
 		cfg.Renderer.Timeout = f.renderTimeout
 	}
 	render := renderer.Config{Type: renderer.Type(cfg.Renderer.Type), ServerURL: cfg.Renderer.ServerURL, Timeout: cfg.Renderer.Timeout, Context: ctx}
+	if cfg.Output.Within != "" && cfg.Output.File != "" {
+		if err := confineOutput(cfg); err != nil {
+			return render, err
+		}
+	}
 	if err := validateOutputPath(cfg.Output.File); err != nil {
 		return render, err
 	}
@@ -102,6 +111,26 @@ func applyDiagramFlags(ctx context.Context, cfg *config.Config, f diagramFlags, 
 	case "plantuml", "svg", "png":
 	default:
 		return render, fmt.Errorf("unsupported format %q: expected plantuml, svg or png", cfg.Output.Format)
+	}
+	if cfg.Output.Within != "" {
+		// The diagram and its sibling image must use the same parent even
+		// in renderers that clean the input path before opening it.
+		if clean := filepath.Clean(cfg.Output.File); clean != cfg.Output.File {
+			parent, name := filepath.Split(cfg.Output.File)
+			physical, err := fsidentity.Resolve(parent)
+			if err != nil {
+				return render, err
+			}
+			cleanPhysical, err := fsidentity.Resolve(filepath.Dir(clean))
+			if err != nil || cleanPhysical != physical {
+				cfg.Output.File = filepath.Join(physical, name)
+			} else {
+				cfg.Output.File = clean
+			}
+		}
+	}
+	if cfg.Implicit && render.Type == renderer.TypeServer && !set["renderer"] {
+		return render, fmt.Errorf("renderer.type: server in %s is not used because the file was found automatically; pass --renderer server or trust the file with --config %s", config.DefaultFile, config.DefaultFile)
 	}
 	return render, render.Validate()
 }

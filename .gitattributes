@@ -1,1 +1,2 @@
 internal/plantuml/testdata/*.puml text eol=lf
+internal/licenses/LICENSES.txt text eol=lf

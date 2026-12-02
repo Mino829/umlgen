@@ -30,7 +30,7 @@ func TestPackageExplanationUsesCapturedSnapshotsAfterSourceChanges(t *testing.T)
 		if err != nil {
 			t.Fatal(err)
 		}
-		parser.BindContext(unit)
+		parser.BindContext(unit, root)
 		sources = append(sources, packagegraph.Source{Context: root, Unit: unit})
 		report.Sources[path] = Source{Content: []byte(content), Origin: "working tree"}
 	}

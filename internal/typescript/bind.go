@@ -3,13 +3,13 @@ package typescript
 import (
 	"bytes"
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 
 	"github.com/Mino829/umlgen/internal/language/langspec"
 	"github.com/Mino829/umlgen/internal/model"
+	"github.com/Mino829/umlgen/internal/scanner"
 )
 
 // Files is the project content visible to binding: the working tree or an
@@ -21,32 +21,57 @@ type Files interface {
 	// ReadFile returns the content of a project marker or tsconfig file.
 	ReadFile(path string) ([]byte, bool)
 	// Boundary returns the repository root containing directory, or "" when
-	// unknown; tsconfig lookup and extends never leave it.
+	// unknown; project marker lookup, tsconfig lookup and extends never
+	// leave it.
 	Boundary(directory string) string
 }
 
-// WorkingTree reads the current filesystem.
-type WorkingTree struct{}
+// WorkingTree reads the current filesystem. Root is the absolute scan target
+// directory: it bounds the search outside a Git repository, where the project
+// marker and tsconfig lookups never leave it.
+type WorkingTree struct{ Root string }
 
+// IsFile accepts regular files only; a symbolic link is never one.
 func (WorkingTree) IsFile(path string) bool {
-	info, err := os.Stat(path)
-	return err == nil && info.Mode().IsRegular()
+	return scanner.IsRegularFile(path)
 }
 
-func (WorkingTree) ReadFile(path string) ([]byte, bool) {
-	content, err := os.ReadFile(path)
+// ReadFile reads a regular file of at most scanner.MaxConfigBytes whose
+// directory lies, with symbolic links resolved, inside the scan target or its
+// repository.
+func (w WorkingTree) ReadFile(path string) ([]byte, bool) {
+	if !w.contains(filepath.Dir(path)) {
+		return nil, false
+	}
+	content, err := scanner.ReadConfig(path)
 	return content, err == nil
 }
 
-func (WorkingTree) Boundary(directory string) string {
-	for current := directory; ; current = filepath.Dir(current) {
-		if _, err := os.Lstat(filepath.Join(current, ".git")); err == nil {
-			return current
-		}
-		if parent := filepath.Dir(current); parent == current {
-			return ""
+func (w WorkingTree) contains(directory string) bool {
+	if w.Root == "" {
+		return false
+	}
+	physical, err := filepath.EvalSymlinks(directory)
+	if err != nil {
+		return false
+	}
+	roots := []string{w.Root}
+	if repository, ok := scanner.GitRoot(w.Root); ok {
+		roots = append(roots, repository)
+	}
+	for _, root := range roots {
+		if root, err := filepath.EvalSymlinks(root); err == nil && within(root, physical) {
+			return true
 		}
 	}
+	return false
+}
+
+func (w WorkingTree) Boundary(directory string) string {
+	if repository, ok := scanner.GitRoot(directory); ok {
+		return repository
+	}
+	return w.Root
 }
 
 // BindContext places unit in its directory package below the nearest
@@ -78,7 +103,12 @@ func BindContext(unit *model.SourceUnit, files Files) {
 
 // ProjectRoot returns the nearest ancestor of directory holding a TypeScript
 // project marker and its package name, or directory itself when none exists.
+// The search stops at files.Boundary, and at directory when that is unknown.
 func ProjectRoot(directory string, files Files) (string, string) {
+	boundary := files.Boundary(directory)
+	if boundary == "" || !within(boundary, directory) {
+		boundary = directory
+	}
 	for current := directory; ; current = filepath.Dir(current) {
 		for _, marker := range langspec.TypeScript.ProjectMarkers {
 			if files.IsFile(filepath.Join(current, marker)) {
@@ -92,7 +122,7 @@ func ProjectRoot(directory string, files Files) (string, string) {
 				return current, name
 			}
 		}
-		if parent := filepath.Dir(current); parent == current {
+		if parent := filepath.Dir(current); current == boundary || parent == current {
 			break
 		}
 	}

@@ -4,6 +4,9 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # Include indirect modules, which are linked into the binary as well.
+    allow:
+      - dependency-type: all
   - package-ecosystem: github-actions
     directory: /
     schedule:

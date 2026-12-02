@@ -70,8 +70,8 @@ C# support (`--language csharp`, files `*.cs`) reads source syntax only: no `.cs
 ### TypeScript notes
 
 - `.ts` and `.tsx` files are analyzed; `.d.ts`, `.test.ts`, `.spec.ts`, `.test.tsx`, and `.spec.tsx` are skipped (like Go's `_test.go`). `tsconfig.json` or `package.json` selects TypeScript in `--language auto`.
-- A package is a directory below the nearest `package.json` or `tsconfig.json`, named after `package.json`'s `name` (else the directory), for example `shop/src/domain`. Type names are qualified by file (`shop/src/domain/order.Order`), so same-named types in sibling files (each component's `Props`) stay distinct.
-- Imports resolve relative paths (`.ts`/`.tsx`/`index` inference, `.js` spellings) and `tsconfig.json` `baseUrl`/`paths`, following `extends` only by path within the repository. Bare package names (`react`, `@scope/pkg`) are external; `node_modules` and `package.json` `exports` are never read. Default, named, and namespace imports, re-exports (`export { X } from`, `export * from`), and plain aliases (`type X = Y`) are followed to the declaration; aliases themselves are not drawn.
+- A package is a directory below the nearest `package.json` or `tsconfig.json`, named after `package.json`'s `name` (else the directory), for example `shop/src/domain`. The search for these files stops at the root of the enclosing Git repository, or at the target directory outside a repository (the rule of Git diffs); names of directories above it are never used. Type names are qualified by file (`shop/src/domain/order.Order`), so same-named types in sibling files (each component's `Props`) stay distinct.
+- Imports resolve relative paths (`.ts`/`.tsx`/`index` inference, `.js` spellings) and `tsconfig.json` `baseUrl`/`paths`, following `extends` only by path within the repository (outside a repository: within the target directory), never through symlinks that leave it. Bare package names (`react`, `@scope/pkg`) are external; `node_modules` and `package.json` `exports` are never read. Default, named, and namespace imports, re-exports (`export { X } from`, `export * from`), and plain aliases (`type X = Y`) are followed to the declaration; aliases themselves are not drawn.
 - Only explicit `implements` creates implementation edges; structural compatibility is not inferred. `T[]`, `Array<T>`, `Map`, `Record`, … are `*`; `T | undefined`, `T | null`, and optional members (`x?: T`, shown as `T | undefined`) are `0..1`.
 - `sequence`, `activity`, and `state` reject TypeScript with an argument error (exit 2).
 
@@ -196,12 +196,16 @@ umlgen class ./src --package-grouping hierarchical --layout-direction left-to-ri
 
 `--direction` is `in`, `out`, or `both` (default). `--relations` accepts `inheritance`, `implementation`, `field`, `parameter`, `return`, and `all`. Collections (`List<User>`, `User[]`, `[]User`, `map[string]User`) are shown with multiplicity `*`, and `Optional<User>` as `0..1`. Only `linetype`, `shadowing`, and `classAttributeIconSize` are accepted by `--skinparam`.
 
+Text taken from the analysed sources is always rendered literally. In class diagrams, package names, type names, type parameters, enum values, member names and types, and relation labels are written to the `.puml` with every character other than letters, digits, and spaces as a PlantUML character escape (`<` becomes `<U+003C>`), and line breaks and control characters as spaces. PlantUML therefore never evaluates preprocessor functions (`%getenv(...)`), directives (`!include`, `@enduml`), or Creole/HTML markup (`[[...]]`, `<img:...>`, `<b>`) that appear in identifiers, literal types, or annotation arguments. Rendered images show the same text as before (and `List<U>` is no longer underlined); only the `.puml` spelling changes, so adjust scripts that search it. Aliases, arrows, and multiplicities are unchanged, and function-typed fields no longer carry a `{field}` marker. Progress messages, warnings, errors, and `--explain`/relationship reports show control characters in file names, identifiers, and source lines as visible escapes such as `\n` and `\x1b`; tabs and other Unicode text are kept.
+
 Java types in the default package are resolved only from the default package. A simple name brought in by a single-type import of a type outside the analysis (for example `import org.hibernate.cfg.Configuration;`) stays unresolved instead of binding to a same-named type in the owner's package.
 
 **Exclude rules:**
 
 - `--exclude` values are literal path components, not globs: `--exclude User.java` does not match `SuperUser.java`. They match a sequence of components at any depth below the target; `./gen`, `gen/`, and `gen\` all mean `gen`. A value may start with the target as written from the current directory (`umlgen class src --exclude src/generated`). An absolute path excludes exactly that location and below. Package-name excludes are applied as a separate filter.
 - A target directory that is itself a symlink is followed; paths and excludes keep the target as written (for example `srclink`). Symlinks below the target are not followed.
+- Only regular files are read as sources: a source file that is itself a symlink, device, or other special file (also when named as the target), or that exceeds 16 MiB, is skipped with `Warning: failed to parse <path>: skipped: ...` (`watch` then keeps the previous diagram; a component diagram is reported incomplete). `package.json`, `tsconfig.json` (and `extends` targets), `go.mod`, and Python markers must be regular files, and configuration files larger than 1 MiB are ignored.
+- Watch input checks and pinned Git snapshots also enforce a 16 MiB per-file ceiling. If a selected Git blob exceeds this limit, the comparison stops rather than reporting a partial result as complete.
 - A CLI `--exclude` replaces the configured `exclude` list.
 - By default `.git`, `.idea`, `.vscode`, `node_modules`, and `vendor` are excluded at any depth. Build outputs `build`, `out`, and `target` are excluded too, unless they sit below a `src` directory (for example `src/main/java/com/acme/adapter/out`). For Go, `_test.go` files are skipped, and, as in the Go toolchain, so are files below `testdata` directories and files or directories below the target whose names start with `_` or `.`. Python files below `__pycache__`, `.venv`, `venv`, and `site-packages` are skipped at any depth (Java and Go files there are kept). To analyze an excluded directory such as Go's `internal/out`, pass it as the target.
 
@@ -214,7 +218,7 @@ umlgen package . --language python --dependency-source both --external show
 ```
 
 - Only `.py` files are parsed (no `.pyi` stubs); code is never imported or executed. Relations come from type annotations, so unannotated code shows few relations.
-- Module names come from file locations: inside regular packages (`__init__.py`) from the parent of the outermost package; elsewhere (namespace packages) from the nearest `pyproject.toml`/`setup.py`/`setup.cfg` directory, or its `src`. Relative imports, `import a.b as c`, `from m import A as B`, wildcard imports, and imports under `if TYPE_CHECKING:` are resolved.
+- Module names come from file locations: inside regular packages (`__init__.py`) from the parent of the outermost package; elsewhere (namespace packages) from the nearest `pyproject.toml`/`setup.py`/`setup.cfg` directory, or its `src`. Both searches stop at the root of the enclosing Git repository, or at the target directory outside a repository. Relative imports, `import a.b as c`, `from m import A as B`, wildcard imports, and imports under `if TYPE_CHECKING:` are resolved.
 - `Protocol` classes are interfaces, `ABC`/`ABCMeta` classes abstract, `Enum` subclasses enums. Annotated class-body attributes (including dataclass fields) are instance fields; `ClassVar` and unannotated class attributes are static. `@staticmethod`/`@classmethod` are static, `@property` is a field, `@abstractmethod` is abstract.
 - `Optional[X]` and `X | None` are `0..1`; `list[X]`, `Sequence[X]`, `dict[K, X]` are `*`. String forward references (`'Foo'`) are resolved.
 - `self.x = Foo()` and `self.x = param` (from an annotated parameter) become inferred attributes, marked as inferred by `--explain`, relationship reports, and package diagrams.
@@ -351,6 +355,8 @@ umlgen diff main...HEAD --report relationships --language go --explain
 
 Class diffs color added types green, modified yellow, and deleted red (deleted files are read from Git history); the default output is `change-diagram.puml`. A TypeScript type moved to another file appears as deleted and added, because its identity includes the file. Package diffs compare complete Git trees, exclude uncommitted changes, and default to `package-change-diagram.puml`. On case-insensitive checkouts (Git `core.ignorecase`, as on Windows and default macOS), targets and the working directory may differ in case from Git's paths; a target matching several case variants is an error. Details: [PR diff guide](docs/pr-diff.md) (Japanese).
 
+umlgen runs Git without the programs a repository configures: no filesystem monitor, hooks, external diff or textconv, no content filters when comparing the working tree (files under a `filter` driver such as Git LFS are compared as stored and may show as modified), and no lazy fetch of missing objects. In a partial clone, fetch the compared commits' objects first (`git fetch --no-filter --refetch`).
+
 ### Reusable GitHub Actions workflow
 
 Store the class diff and the full head diagram (PlantUML and SVG) as an artifact on every pull request:
@@ -365,7 +371,9 @@ jobs:
       source: src/main/java
 ```
 
-Inputs include `source`, `language` (`java`, `go`, `csharp`, `typescript`, or `kotlin`, default `java`; Kotlin needs a `umlgen-version` that supports it), `depth`, `direction`, `umlgen-version`, and `relationship-report`. Pin a release tag or commit SHA instead of `@main` in production. A fenced `umlgen` block in the PR description can narrow the diff with `--include`, `--relations`, `--depth`, and `--direction`. See the [GitHub Actions guide](docs/github-actions.md) (Japanese) for inputs, outputs, and fork security notes.
+The workflow supports `java` (default), `go`, `csharp`, `typescript`, `kotlin`, and `python`. Its default CLI is v0.7.2, which supports only Java and Go. For the other languages, set `umlgen-version` to a newer release that supports the requested language. Set `umlgen-sha256` to pin the Linux archive when using a different CLI version, and prefer a full commit SHA over `@main` for the workflow itself.
+
+A fenced `umlgen` block in the PR description can narrow the diff with `--include`, `--relations`, `--depth`, and `--direction`. Set `body-filters: false` to ignore PR-body filters. Both diagrams use the comparison merge-base's `.umlgen.yaml`, not the PR head's. See the [GitHub Actions guide](docs/github-actions.md) (Japanese) for all inputs, outputs, and fork security notes.
 
 ## Configuration
 
@@ -389,6 +397,16 @@ diagrams:
 ```
 
 Precedence is **CLI flags > configuration file > built-in defaults**. The configuration file is `.umlgen.yaml` in the current directory, or only the file given with `--config` (which replaces `.umlgen.yaml` and must exist). An explicitly passed CLI value wins even when empty (`--language ""` means `auto`). Paths in YAML are relative to the configuration file; CLI paths are relative to the current directory. Unknown keys under `diagrams` are configuration errors (exit 2).
+
+A `.umlgen.yaml` that is picked up automatically may come from a checkout you have not reviewed, so it is restricted; a file named with `--config` (including `--config .umlgen.yaml`) is not.
+
+The automatically loaded file must be a regular file no larger than 16 MiB. If it is a symbolic link, it must point inside the same Git repository (the working directory outside Git).
+
+- Its paths (`source`, `output.file`, `diagrams.state.state_config`, `diagrams.component.boundary_config`, `diagrams.deployment.manifest` / `boundary_config` / `mapping_config`) must resolve, symbolic links included, inside the Git repository containing the file (the file's directory outside Git). Otherwise umlgen names the key and exits with 2. Paths given on the command line are never restricted and replace the configured ones.
+- Its `renderer.type: server` requires `--renderer server`, which can use the file's `server_url`. Setting only `--server-url` does not opt in. To trust the file's renderer choice, name the file with `--config`. Otherwise umlgen exits with 2 and sends nothing.
+- An output you did not name (a default such as `class-diagram.puml`, or the automatic file's `output.file`) is not written through a symbolic link that leaves the repository; `--output` and `--config` outputs keep following links.
+
+Rendering: the local `plantuml` command and `PLANTUML_JAR` run with `PLANTUML_SECURITY_PROFILE=SANDBOX` unless you set that variable yourself (generated diagrams need no includes or URLs). The server renderer requires an `http`/`https` `server_url`, does not follow redirects, and stores a response only if it is PNG or SVG data.
 
 ## Exit codes
 
@@ -416,6 +434,6 @@ All detailed documents are in Japanese:
 
 ## License, security, and contributing
 
-- License: [MIT](LICENSE)
+- License: [MIT](LICENSE). `umlgen licenses` prints it followed by the license and notice texts of the Go runtime and every third-party module statically linked into the binary (also in [`internal/licenses/LICENSES.txt`](internal/licenses/LICENSES.txt)); release archives contain only the executable, so redistributors can ship that output alongside it
 - Security: see the [security policy](SECURITY.md) to report vulnerabilities
 - Contributing: see [CONTRIBUTING.md](CONTRIBUTING.md) (Japanese); bugs and questions go to [GitHub Issues](https://github.com/Mino829/umlgen/issues)

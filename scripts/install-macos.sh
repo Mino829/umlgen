@@ -80,7 +80,7 @@ fi
 
 if [[ "$version" == "latest" ]]; then
     release_url="$(
-        curl --proto '=https' --tlsv1.2 -fsSL \
+        curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL \
             -o /dev/null \
             -w '%{url_effective}' \
             https://github.com/Mino829/umlgen/releases/latest
@@ -147,10 +147,10 @@ if [[ -n "$archive_dir" ]]; then
     cp "${archive_dir}/SHA256SUMS.txt" "${temp_dir}/SHA256SUMS.txt"
 else
     echo "Downloading umlgen ${tag} for macOS ${architecture}..."
-    curl --proto '=https' --tlsv1.2 -fsSL \
+    curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL \
         "${download_base}/${archive_name}" \
         -o "${temp_dir}/${archive_name}"
-    curl --proto '=https' --tlsv1.2 -fsSL \
+    curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL \
         "${download_base}/SHA256SUMS.txt" \
         -o "${temp_dir}/SHA256SUMS.txt"
 fi

@@ -37,7 +37,7 @@ func TestGenerate(t *testing.T) {
 		ParamDependency: true, ReturnDependency: true, ShowRelationLabels: true,
 	})
 	for _, want := range []string{
-		`class "Service"`, `-repositories: List<Repository>`, `+find(id: long): User`,
+		`class "Service"`, `-repositories: List<U+003C>Repository<U+003E>`, `+find(id: long): User`,
 		`T_sample_UseCase <|.. T_sample_Service`,
 		`T_sample_Service --> "*" T_sample_Repository : field repositories`,
 		`T_sample_Service ..> "1" T_sample_User : returns find`,
@@ -64,21 +64,21 @@ func TestGenerateFlatPackagesUseFullNameBoxes(t *testing.T) {
 	got := Generate(relations.Analyze(relations.Input{Types: types}, false), Options{})
 	want := `@startuml
 
-class "P_1" as T_P_1 {
+class "P<U+005F>1" as T_P_1 {
 }
-package "com.acme" as P_1 {
+package "com<U+002E>acme" as P_1 {
   class "a" as T_com_acme_a {
   }
   class "c" as T_com_acme_c {
   }
 }
 
-package "com.acme.b" as P_2 {
+package "com<U+002E>acme<U+002E>b" as P_2 {
   class "X" as T_com_acme_b_X {
   }
 }
 
-package "example.com/g3" as P_3 {
+package "example<U+002E>com<U+002F>g3" as P_3 {
   class "T" as T_example_com_g3_T <<struct>> {
   }
 }
@@ -411,9 +411,10 @@ func TestGenerateDeduplicatesUnlabelledRelationLines(t *testing.T) {
 	}
 }
 
-// PlantUML treats any member containing "(" as a method, so function-typed
-// fields carry {field}; other fields keep their existing spelling.
-func TestGenerateMarksParenthesisedFieldsAsFields(t *testing.T) {
+// PlantUML treats any member containing "(" as a method. Function-typed
+// fields are escaped like all other source text, so no "(" remains and they
+// stay in the field compartment without a {field} marker.
+func TestGenerateKeepsParenthesisedFieldsAsFields(t *testing.T) {
 	types := []model.Type{
 		{Package: "p", Name: "Conn", Kind: model.Struct, Fields: []model.Field{
 			{Name: "onClose", Type: "func(code int) error", Visibility: model.Private},
@@ -424,8 +425,8 @@ func TestGenerateMarksParenthesisedFieldsAsFields(t *testing.T) {
 	}
 	got := Generate(relations.Analyze(relations.Input{Types: types}, false), Options{ShowFields: true, ShowPrivate: true, ShowPublic: true})
 	for _, want := range []string{
-		"  {field} -onClose: func(code int) error\n", "  {field} {static} +Hooks: []func()\n",
-		"  -name: string\n", "  {field} -value: func(w int)\n",
+		"  -onClose: func<U+0028>code int<U+0029> error\n", "  {static} +Hooks: <U+005B><U+005D>func<U+0028><U+0029>\n",
+		"  -name: string\n", "  -value: func<U+0028>w int<U+0029>\n",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q:\n%s", want, got)

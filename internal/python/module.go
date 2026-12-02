@@ -1,12 +1,12 @@
 package python
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/Mino829/umlgen/internal/language/langspec"
 	"github.com/Mino829/umlgen/internal/model"
+	"github.com/Mino829/umlgen/internal/scanner"
 )
 
 const packageMarker = "__init__.py"
@@ -82,12 +82,20 @@ func DeclaredName(path string) string {
 }
 
 // BindContext binds a file's declarations to the module named by its location
-// in the working tree.
-func BindContext(unit *model.SourceUnit) {
-	Bind(unit, func(path string) bool {
-		_, err := os.Stat(path)
-		return err == nil
-	}, "")
+// in the working tree. Package and project markers are regular files, never
+// symbolic links, searched up to the enclosing Git repository root, or up to
+// root (the scan target directory) outside a repository, like the snapshot
+// of a commit.
+func BindContext(unit *model.SourceUnit, root string) {
+	directory := filepath.Dir(unit.Path)
+	boundary, ok := scanner.GitRoot(directory)
+	if !ok {
+		boundary = root
+	}
+	if boundary == "" || !within(boundary, directory) {
+		boundary = directory
+	}
+	Bind(unit, scanner.IsRegularFile, boundary)
 }
 
 // Bind names unit's module from its path (see Module), stores it as the package

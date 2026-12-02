@@ -5,7 +5,6 @@ package kotlin
 
 import (
 	"fmt"
-	"os"
 	"slices"
 	"sort"
 	"strings"
@@ -15,6 +14,7 @@ import (
 
 	"github.com/Mino829/umlgen/internal/model"
 	"github.com/Mino829/umlgen/internal/relations"
+	"github.com/Mino829/umlgen/internal/scanner"
 )
 
 // SchemaVersion identifies the persisted Kotlin source-unit syntax model.
@@ -22,7 +22,7 @@ const SchemaVersion = "kotlin-tree-sitter-v1"
 
 // ParseFile parses one Kotlin source file.
 func ParseFile(path string) (*model.SourceUnit, error) {
-	source, err := os.ReadFile(path)
+	source, err := scanner.ReadSource(path)
 	if err != nil {
 		return nil, err
 	}

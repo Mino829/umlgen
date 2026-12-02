@@ -13,13 +13,17 @@ import (
 	"time"
 )
 
-// Repeating a small buffer lets the test serve large responses without retaining
-// an image-sized allocation in either the handler or the test.
-type imageBodyReader struct{}
+// A PNG signature followed by filler lets the test serve large responses
+// without retaining an image-sized allocation in either the handler or the test.
+type imageBodyReader struct{ started bool }
 
-func (imageBodyReader) Read(p []byte) (int, error) {
+func (r *imageBodyReader) Read(p []byte) (int, error) {
 	for i := range p {
 		p[i] = 'x'
+	}
+	if !r.started && len(p) >= len(pngSignature) {
+		r.started = true
+		copy(p, pngSignature)
 	}
 	return len(p), nil
 }
@@ -38,7 +42,7 @@ func TestServerImageSizeLimit(t *testing.T) {
 						} else {
 							w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
 						}
-						_, _ = io.CopyN(w, imageBodyReader{}, size)
+						_, _ = io.CopyN(w, &imageBodyReader{}, size)
 					}))
 					defer server.Close()
 					puml, image, source := serverLimitInput(t, existing)

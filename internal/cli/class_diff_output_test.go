@@ -36,7 +36,7 @@ func TestLoadClassConfigurationDiffDefaultOutput(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			settings, err := loadClassConfiguration(tt.o, tt.diff)
+			settings, err := loadClassConfiguration(tt.o, false, tt.diff)
 			if err != nil {
 				t.Fatal(err)
 			}

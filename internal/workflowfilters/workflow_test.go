@@ -21,9 +21,10 @@ import (
 
 // Exercise the shipped script, rather than a second implementation of its parser.
 type workflowHarness struct {
-	node     string
-	script   string
-	language string
+	node        string
+	script      string
+	language    string
+	bodyFilters string
 }
 
 type workflowResult struct {
@@ -77,7 +78,7 @@ func loadWorkflow(t *testing.T) workflowHarness {
 	if script == "" {
 		t.Fatal("validation workflow has no inline parse script")
 	}
-	return workflowHarness{node: node, script: script, language: "java"}
+	return workflowHarness{node: node, script: script, language: "java", bodyFilters: "true"}
 }
 
 func (h workflowHarness) run(t *testing.T, event any, depth, direction, dir string) workflowResult {
@@ -116,14 +117,15 @@ func (h workflowHarness) run(t *testing.T, event any, depth, direction, dir stri
 	for _, entry := range os.Environ() {
 		key, _, _ := strings.Cut(entry, "=")
 		_, replaced := paths[key]
-		if !replaced && key != "INPUT_DEPTH" && key != "INPUT_DIRECTION" && key != "INPUT_LANGUAGE" && key != "NODE_OPTIONS" {
+		if !replaced && !strings.HasPrefix(key, "INPUT_") && key != "NODE_OPTIONS" {
 			cmd.Env = append(cmd.Env, entry)
 		}
 	}
 	for key, value := range paths {
 		cmd.Env = append(cmd.Env, key+"="+value)
 	}
-	cmd.Env = append(cmd.Env, "INPUT_DEPTH="+depth, "INPUT_DIRECTION="+direction, "INPUT_LANGUAGE="+h.language)
+	cmd.Env = append(cmd.Env, "INPUT_DEPTH="+depth, "INPUT_DIRECTION="+direction, "INPUT_LANGUAGE="+h.language,
+		"INPUT_BODY_FILTERS="+h.bodyFilters)
 	log, runErr := cmd.CombinedOutput()
 	if ctx.Err() != nil {
 		t.Fatalf("workflow script did not finish: %v", ctx.Err())
@@ -472,4 +474,76 @@ func TestWorkflowFilterNeverExecutesPayloads(t *testing.T) {
 		body := fenced(fmt.Sprintf("--include '%s'", include))
 		requireSuccess(t, h.run(t, prEvent(body), "1", "both", ""), body, "pr-body", 1, "both", &include, nil)
 	})
+}
+
+func TestWorkflowFilterIgnoresFencesInRawHTML(t *testing.T) {
+	h := loadWorkflow(t)
+	const hidden = "```umlgen\n--depth 0 --include com.hidden\n```\n"
+	for _, tc := range []struct{ name, body string }{
+		{name: "comment", body: "<!--\n" + hidden + "-->\n"},
+		{name: "comment with text on its first line", body: "Summary.\n\n<!-- reviewers:\n" + hidden + "-->\n"},
+		{name: "indented comment", body: "   <!--\n" + hidden + "   -->\n"},
+		{name: "comment in a list item", body: "- <!--\n  ```umlgen\n  --depth 0\n  ```\n  -->\n"},
+		{name: "comment in an ordered list item", body: "1. <!--\n   ```umlgen\n   --depth 0\n   ```\n   -->\n"},
+		{name: "comment in a nested list item", body: "- - <!--\n  ```umlgen\n  --depth 0\n  ```\n"},
+		{name: "unterminated comment", body: "<!--\n" + hidden},
+		{name: "comment with CRLF", body: "<!--\r\n```umlgen\r\n--depth 0\r\n```\r\n-->\r\n"},
+		{name: "processing instruction", body: "<?\n" + hidden + "?>\n"},
+		{name: "declaration", body: "<!X\n" + hidden + ">\n"},
+		{name: "CDATA section", body: "<![CDATA[\n" + hidden + "]]>\n"},
+		{name: "attribute value", body: "<div title=\"\n" + hidden + "\"></div>\n"},
+		{name: "element without a blank line", body: "<details>\n" + hidden + "</details>\n"},
+		{name: "closing tag without a blank line", body: "</div>\n" + hidden},
+		{name: "preformatted element across blank lines", body: "<pre>\n\n" + hidden + "\n</pre>\n"},
+		{name: "hidden block is not validated", body: "<!--\n```umlgen\n--unknown example\n```\n-->\n"},
+		{name: "two hidden blocks", body: "<!--\n" + hidden + hidden + "-->\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			requireSuccess(t, h.run(t, prEvent(tc.body), "27", "out", ""), tc.body, "workflow-defaults", 27, "out", nil, nil)
+		})
+	}
+}
+
+func TestWorkflowFilterHonoursFencesOutsideRawHTML(t *testing.T) {
+	h := loadWorkflow(t)
+	const visible = "```umlgen\n--depth 3\n```\n"
+	for _, tc := range []struct{ name, body string }{
+		{name: "after a one-line comment", body: "<!-- Describe the change. -->\n" + visible},
+		{name: "after a closed comment", body: "<!--\nTemplate hint.\n-->\n" + visible},
+		{name: "after a commented example", body: "<!--\n```umlgen\n--depth 0\n```\n-->\n\n" + visible},
+		{name: "before a comment", body: visible + "<!--\n-->\n"},
+		{name: "after a one-line declaration", body: "<!DOCTYPE html>\n" + visible},
+		{name: "after an element and a blank line", body: "<div align=\"center\">Scope</div>\n\n" + visible},
+		{name: "in a details element after a blank line", body: "<details>\n<summary>Scope</summary>\n\n" + visible + "\n</details>\n"},
+		{name: "after an autolink", body: "<https://example.com/review>\n" + visible},
+		{name: "after comment markers in a foreign fence", body: "```html\n<!--\n```\n" + visible},
+		{name: "after a comment marker in running text", body: "Removed the `<!--` handling.\n" + visible},
+		{name: "after a comparison", body: "a < b and c\n" + visible},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			requireSuccess(t, h.run(t, prEvent(tc.body), "27", "out", ""), tc.body, "pr-body", 3, "out", nil, nil)
+		})
+	}
+}
+
+func TestWorkflowFilterBodyFiltersInput(t *testing.T) {
+	h := loadWorkflow(t)
+	h.bodyFilters = "false"
+	for _, tc := range []struct{ name, body string }{
+		{name: "valid block", body: fenced("--depth 0 --include com.review")},
+		{name: "invalid block", body: fenced("--unknown example")},
+		{name: "two blocks", body: fenced("--depth 1") + fenced("--depth 2")},
+		{name: "unclosed block", body: "```umlgen\n--depth 1\n"},
+		{name: "oversized body", body: strings.Repeat("a", 256*1024+1)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			requireSuccess(t, h.run(t, prEvent(tc.body), "27", "out", ""), tc.body, "workflow-defaults", 27, "out", nil, nil)
+		})
+	}
+	for _, value := range []string{"", "TRUE", "1", "yes"} {
+		t.Run("rejects "+strconv.Quote(value), func(t *testing.T) {
+			h.bodyFilters = value
+			requireFailure(t, h.run(t, prEvent(fenced("--depth 0")), "1", "both", ""))
+		})
+	}
 }

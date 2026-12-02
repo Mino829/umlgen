@@ -13,6 +13,7 @@ import (
 	"github.com/Mino829/umlgen/internal/config"
 	"github.com/Mino829/umlgen/internal/fsidentity"
 	"github.com/Mino829/umlgen/internal/renderer"
+	"github.com/Mino829/umlgen/internal/textsafe"
 )
 
 // validateOutputPath rejects output values that cannot name a diagram file
@@ -143,15 +144,15 @@ func renderDiagram(format, path string, cfg renderer.Config, quiet bool, stdout,
 		return exitOK, nil
 	}
 	if cfg.Type == renderer.TypeServer && !quiet {
-		fmt.Fprintln(stdout, "Note: the PlantUML server receives the generated PlantUML, which may include private identifiers. The default renderer keeps it local.")
+		fmt.Fprintf(stdout, "Note: the PlantUML server %s receives the generated PlantUML, which may include private identifiers. The default renderer keeps it local.\n", cfg.ServerHost())
 	}
 	image, err := renderer.Render(format, path, cfg)
 	if err != nil {
-		fmt.Fprintf(stderr, "Warning: PlantUML file was generated, but %s rendering failed: %v\n", strings.ToUpper(format), err)
+		fmt.Fprintf(stderr, "Warning: PlantUML file was generated, but %s rendering failed: %s\n", strings.ToUpper(format), textsafe.Block(err.Error()))
 		return exitRender, nil
 	}
 	if !quiet {
-		fmt.Fprintf(stdout, "Generated %s\n", image)
+		textsafe.Fprintf(stdout, "Generated %s\n", image)
 	}
 	return exitOK, nil
 }
@@ -174,7 +175,8 @@ func finishDiagram(cfg config.Config, render renderer.Config, quiet bool, result
 		return exitOutput, err
 	}
 	if !quiet {
-		fmt.Fprintf(stdout, "%sGenerated %s\n", result.summary, path)
+		fmt.Fprint(stdout, result.summary)
+		textsafe.Fprintf(stdout, "Generated %s\n", path)
 	}
 	fmt.Fprint(stdout, result.explanation)
 	code, err := renderDiagram(cfg.Output.Format, path, render, quiet, stdout, stderr)

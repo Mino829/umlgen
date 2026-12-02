@@ -63,13 +63,22 @@ type ComponentDiagramConfig struct {
 }
 
 type Config struct {
+	// Implicit reports a configuration discovered as ./.umlgen.yaml instead of
+	// being named with --config. Such a file may belong to a checkout the user
+	// does not trust, so the CLI keeps its paths inside the repository and
+	// does not let it select a rendering server.
+	Implicit bool     `yaml:"-"`
 	Language string   `yaml:"language"`
 	Source   []string `yaml:"source"`
 	Exclude  []string `yaml:"exclude"`
 	Output   struct {
 		File    string `yaml:"file"`
 		FileSet bool   `yaml:"-"`
-		Format  string `yaml:"format"`
+		// Within, when set, is the physical directory the output must stay
+		// inside because the user named neither the path nor, with --config,
+		// the file that sets it.
+		Within string `yaml:"-"`
+		Format string `yaml:"format"`
 	} `yaml:"output"`
 	Visibility struct {
 		Public         bool `yaml:"public"`
@@ -145,12 +154,18 @@ func Load(path string, explicit bool) (Config, string, error) {
 	if path == "" {
 		path = DefaultFile
 	}
-	data, err := os.ReadFile(path)
+	var data []byte
+	var err error
+	if explicit {
+		data, err = os.ReadFile(path)
+	} else {
+		data, c.Output.Within, err = ReadImplicit(path)
+	}
 	if err != nil {
-		if os.IsNotExist(err) && !explicit {
-			return c, "", nil
-		}
 		return c, "", fmt.Errorf("cannot read configuration %s: %w", path, err)
+	}
+	if !explicit && data == nil {
+		return c, "", nil
 	}
 
 	var document yaml.Node
@@ -188,6 +203,7 @@ func Load(path string, explicit bool) (Config, string, error) {
 	if c.Language != "auto" && langspec.ByName(c.Language) == nil {
 		return c, path, fmt.Errorf("invalid configuration in %s: unsupported language %q", path, c.Language)
 	}
+	c.Implicit = !explicit
 	return c, path, nil
 }
 
@@ -262,31 +278,75 @@ func validatePackageDiagram(node *yaml.Node) error {
 	return nil
 }
 
+// Keys of the settings that name analysis inputs on disk.
+const (
+	KeySource             = "source"
+	KeyStateConfig        = "diagrams.state.state_config"
+	KeyComponentBoundary  = "diagrams.component.boundary_config"
+	KeyDeploymentManifest = "diagrams.deployment.manifest"
+	KeyDeploymentBoundary = "diagrams.deployment.boundary_config"
+	KeyDeploymentMapping  = "diagrams.deployment.mapping_config"
+)
+
+// InputPaths visits every configurable input path, sources first. Values
+// can be rewritten to keep validation and later file access in agreement.
+func (c *Config) InputPaths(yield func(key string, path *string) bool) {
+	for i := range c.Source {
+		if !yield(KeySource, &c.Source[i]) {
+			return
+		}
+	}
+	for _, input := range [...]struct {
+		key  string
+		path *string
+	}{
+		{KeyStateConfig, &c.Diagrams.State.StateConfig},
+		{KeyComponentBoundary, &c.Diagrams.Component.BoundaryConfig},
+		{KeyDeploymentManifest, &c.Diagrams.Deployment.Manifest},
+		{KeyDeploymentBoundary, &c.Diagrams.Deployment.BoundaryConfig},
+		{KeyDeploymentMapping, &c.Diagrams.Deployment.MappingConfig},
+	} {
+		if *input.path != "" && !yield(input.key, input.path) {
+			return
+		}
+	}
+}
+
 func ResolvePaths(c *Config, configPath string) {
 	if configPath == "" {
 		return
 	}
 	base := filepath.Dir(configPath)
-	resolveDeploymentPaths(&c.Diagrams.Deployment, base)
-	for i, source := range c.Source {
-		if !filepath.IsAbs(source) {
-			c.Source[i] = filepath.Join(base, source)
-		}
+	for _, path := range c.InputPaths {
+		*path = resolveConfiguredPath(base, *path, c.Implicit)
 	}
-	if file := c.Output.File; file != "" && !filepath.IsAbs(file) {
-		c.Output.File = filepath.Join(base, file)
-		// Join drops a trailing separator; keep it so the CLI still rejects a
+	if file := c.Output.File; file != "" {
+		c.Output.File = resolveConfiguredPath(base, file, c.Implicit)
+		// Keep a trailing separator so the CLI still rejects a
 		// directory-like output instead of writing a sibling ".puml" file.
-		if os.IsPathSeparator(file[len(file)-1]) {
+		if os.IsPathSeparator(file[len(file)-1]) && !os.IsPathSeparator(c.Output.File[len(c.Output.File)-1]) {
 			c.Output.File += string(filepath.Separator)
 		}
 	}
-	if path := c.Diagrams.State.StateConfig; path != "" && !filepath.IsAbs(path) {
-		c.Diagrams.State.StateConfig = filepath.Join(base, path)
+}
+
+func resolveConfiguredPath(base, path string, implicit bool) string {
+	if !implicit {
+		if filepath.IsAbs(path) {
+			return path
+		}
+		return filepath.Join(base, path)
 	}
-	if path := c.Diagrams.Component.BoundaryConfig; path != "" && !filepath.IsAbs(path) {
-		c.Diagrams.Component.BoundaryConfig = filepath.Join(base, path)
+	path = filepath.FromSlash(path)
+	if path == "" {
+		return base
 	}
+	if base == "." || filepath.VolumeName(path) != "" || os.IsPathSeparator(path[0]) {
+		return path
+	}
+	// Preserve parent traversal until symlink resolution. Joining with
+	// filepath.Join would remove link/.. before checking what link targets.
+	return base + string(filepath.Separator) + path
 }
 
 const Template = `language: auto

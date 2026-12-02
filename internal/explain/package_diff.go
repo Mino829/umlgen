@@ -10,6 +10,7 @@ import (
 	"github.com/Mino829/umlgen/internal/packagediff"
 	"github.com/Mino829/umlgen/internal/packagegraph"
 	"github.com/Mino829/umlgen/internal/relations"
+	"github.com/Mino829/umlgen/internal/textsafe"
 )
 
 // PackageDiffReport retains each immutable side's captured sources and analysis
@@ -25,7 +26,7 @@ func FormatPackageDiff(report PackageDiffReport) string {
 	var out strings.Builder
 	diff := report.Diff
 	fmt.Fprintln(&out, "Package dependency changes:")
-	fmt.Fprintf(&out, "Before Git commit: %q (complete=%t)\nAfter Git commit: %q (complete=%t)\n", diff.Before.Revision, diff.Before.Complete, diff.After.Revision, diff.After.Complete)
+	textsafe.Fprintf(&out, "Before Git commit: %q (complete=%t)\nAfter Git commit: %q (complete=%t)\n", diff.Before.Revision, diff.Before.Complete, diff.After.Revision, diff.After.Complete)
 	fmt.Fprintln(&out, "Immutable Git trees only: dirty, staged and untracked content is excluded. Current invocation configuration is applied identically to both snapshots.")
 	fmt.Fprintln(&out, "Comparison precedes external/cycle-only display hiding; hidden evidence does not become a removed dependency. Unchanged dependencies are context.")
 	fmt.Fprintln(&out, "Semantic evidence changes ignore content hashes, byte spans and line shifts; source-file identity and declaration meaning are retained. A modified edge remains an edge, not a removal/addition.")
@@ -34,9 +35,9 @@ func FormatPackageDiff(report PackageDiffReport) string {
 	}
 	// Compare/Project already supply deterministic change and proof ordering.
 	packages := diff.Packages
-	fmt.Fprintf(&out, "\nVisible before/after union: %d packages, %d dependencies.\n", len(packages), len(diff.Dependencies))
+	textsafe.Fprintf(&out, "\nVisible before/after union: %d packages, %d dependencies.\n", len(packages), len(diff.Dependencies))
 	for _, change := range packages {
-		fmt.Fprintf(&out, "  %s [%s]; before=%t; after=%t\n", packageIdentity(change.ID), diffExplanationStatus(change.Kind, false), change.Before != nil, change.After != nil)
+		textsafe.Fprintf(&out, "  %s [%s]; before=%t; after=%t\n", packageIdentity(change.ID), diffExplanationStatus(change.Kind, false), change.Before != nil, change.After != nil)
 		if change.Before != nil && change.Before.Kind == packagegraph.ExternalPackage || change.After != nil && change.After.Kind == packagegraph.ExternalPackage {
 			fmt.Fprintln(&out, "    External import-path identity only; availability and build compatibility are unverified.")
 		}
@@ -46,7 +47,7 @@ func FormatPackageDiff(report PackageDiffReport) string {
 	afterRenderer := sourceRenderer{sources: after.Sources, lines: make(map[string][]string)}
 	beforeFiles, afterFiles := packageDiffFiles(before), packageDiffFiles(after)
 	for _, change := range diff.Dependencies {
-		fmt.Fprintf(&out, "\n%s -> %s [%s]\n", packageIdentity(change.From), packageIdentity(change.To), diffExplanationStatus(change.Kind, true))
+		textsafe.Fprintf(&out, "\n%s -> %s [%s]\n", packageIdentity(change.From), packageIdentity(change.To), diffExplanationStatus(change.Kind, true))
 		beforeTypes, beforeImports, afterTypes, afterImports := 0, 0, 0, 0
 		if change.Before != nil {
 			beforeTypes, beforeImports = len(change.Before.TypeRelations), len(change.Before.Imports)
@@ -54,7 +55,7 @@ func FormatPackageDiff(report PackageDiffReport) string {
 		if change.After != nil {
 			afterTypes, afterImports = len(change.After.TypeRelations), len(change.After.Imports)
 		}
-		fmt.Fprintf(&out, "  Before: type relations=%d; import declarations=%d. After: type relations=%d; import declarations=%d.\n", beforeTypes, beforeImports, afterTypes, afterImports)
+		textsafe.Fprintf(&out, "  Before: type relations=%d; import declarations=%d. After: type relations=%d; import declarations=%d.\n", beforeTypes, beforeImports, afterTypes, afterImports)
 		formatPackageDiffEvidence(&out, "Removed evidence (before Git snapshot)", change.RemovedEvidence, before, beforeFiles, &beforeRenderer)
 		formatPackageDiffEvidence(&out, "Added evidence (after Git snapshot)", change.AddedEvidence, after, afterFiles, &afterRenderer)
 	}
@@ -62,7 +63,7 @@ func FormatPackageDiff(report PackageDiffReport) string {
 	if diff.Before.View.Scope.Cycles == packagegraph.CyclesOff || diff.After.View.Scope.Cycles == packagegraph.CyclesOff {
 		fmt.Fprintln(&out, "  Cycle detection is off; no cycle comparison or acyclicity claim.")
 	} else {
-		fmt.Fprintf(&out, "  Before groups=%d; after groups=%d. SCC member sets are not traversal paths or compiler/build findings.\n", len(diff.Before.View.Cycles), len(diff.After.View.Cycles))
+		textsafe.Fprintf(&out, "  Before groups=%d; after groups=%d. SCC member sets are not traversal paths or compiler/build findings.\n", len(diff.Before.View.Cycles), len(diff.After.View.Cycles))
 		for _, change := range diff.Cycles {
 			cycle := change.After
 			if cycle == nil {
@@ -76,14 +77,14 @@ func FormatPackageDiff(report PackageDiffReport) string {
 			if kind != packagediff.Unchanged && (!diff.Before.Complete || !diff.After.Complete) {
 				kind = packagediff.Uncertain
 			}
-			fmt.Fprintf(&out, "  %s cycle group [%s]; observed before=%t; observed after=%t\n", cycle.Kind, diffExplanationStatus(kind, false), change.Before != nil, change.After != nil)
+			textsafe.Fprintf(&out, "  %s cycle group [%s]; observed before=%t; observed after=%t\n", cycle.Kind, diffExplanationStatus(kind, false), change.Before != nil, change.After != nil)
 			members := cycle.Packages
 			if !slices.IsSortedFunc(members, compareDiffPackageID) {
 				members = slices.Clone(members)
 				slices.SortFunc(members, compareDiffPackageID)
 			}
 			for _, id := range members {
-				fmt.Fprintf(&out, "    %s\n", packageIdentity(id))
+				textsafe.Fprintf(&out, "    %s\n", packageIdentity(id))
 			}
 		}
 	}
@@ -142,17 +143,17 @@ func formatPackageDiffEvidence(out *strings.Builder, heading string, evidence []
 	if len(evidence) == 0 {
 		return
 	}
-	fmt.Fprintf(out, "  %s: %d\n", heading, len(evidence))
+	textsafe.Fprintf(out, "  %s: %d\n", heading, len(evidence))
 	for _, item := range evidence {
 		if item.Import != nil && item.Relation == nil {
 			declaration := item.Import
-			fmt.Fprintf(out, "    Import %q; alias=%q; static=%t; wildcard=%t at ", declaration.Import.Name, declaration.Import.Alias, declaration.Import.Static, declaration.Import.Wildcard)
+			textsafe.Fprintf(out, "    Import %q; alias=%q; static=%t; wildcard=%t at ", declaration.Import.Name, declaration.Import.Alias, declaration.Import.Static, declaration.Import.Wildcard)
 			packageSource(out, declaration.File, declaration.Import.Span, 0, report.Sources)
 			fmt.Fprintln(out)
 			renderer.snippet(out, relations.Evidence{Source: declaration.File.Path, Line: declaration.Import.Span.Start.Line})
 		} else if item.Relation != nil && item.Import == nil {
 			relation := *item.Relation
-			fmt.Fprintf(out, "    Type relation %s -> %s [%s]; label=%q; multiplicity=%q\n", relation.From, relation.To, relation.Kind, relation.Label, relation.Multiplicity)
+			textsafe.Fprintf(out, "    Type relation %s -> %s [%s]; label=%q; multiplicity=%q\n", relation.From, relation.To, relation.Kind, relation.Label, relation.Multiplicity)
 			if len(relation.Evidence) == 0 {
 				fmt.Fprintln(out, "      Declaration evidence location was not supplied.")
 			}
@@ -161,7 +162,7 @@ func formatPackageDiffEvidence(out *strings.Builder, heading string, evidence []
 				file := files[location.Source]
 				file.Path = location.Source
 				packageSource(out, file, model.SourceSpan{}, location.Line, report.Sources)
-				fmt.Fprintf(out, ": %s\n", reason(relation, location))
+				textsafe.Fprintf(out, ": %s\n", reason(relation, location))
 				renderer.snippet(out, location)
 			}
 		} else {

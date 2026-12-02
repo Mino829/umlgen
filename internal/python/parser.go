@@ -5,7 +5,6 @@ package python
 
 import (
 	"fmt"
-	"os"
 	"sort"
 	"strings"
 	"unicode"
@@ -15,6 +14,7 @@ import (
 
 	"github.com/Mino829/umlgen/internal/language/langspec"
 	"github.com/Mino829/umlgen/internal/model"
+	"github.com/Mino829/umlgen/internal/scanner"
 )
 
 // SchemaVersion identifies the persisted Python source-unit syntax model.
@@ -22,7 +22,7 @@ const SchemaVersion = "python-tree-sitter-v1"
 
 // ParseFile parses one Python file.
 func ParseFile(path string) (*model.SourceUnit, error) {
-	source, err := os.ReadFile(path)
+	source, err := scanner.ReadSource(path)
 	if err != nil {
 		return nil, err
 	}
