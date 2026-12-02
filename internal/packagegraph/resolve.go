@@ -3,6 +3,7 @@ package packagegraph
 import (
 	"cmp"
 	"slices"
+	"strings"
 
 	"github.com/Mino829/umlgen/internal/language/langspec"
 	"github.com/Mino829/umlgen/internal/model"
@@ -20,6 +21,13 @@ type resolverIndex struct {
 	aliases      map[Target]struct{}
 	// javaInherits memoizes javaSupertypesMayBeAnalyzed per declaration.
 	javaInherits map[javaScope]bool
+	// kinds and namespacePrefixes index Namespaces languages only: the kind
+	// of each declaration and every proper prefix of an analysed namespace.
+	kinds             map[Target]model.TypeKind
+	namespacePrefixes map[string]bool
+	// unappliedImports reports a C# global using directive, which may bind
+	// any unresolved name.
+	unappliedImports bool
 }
 
 type javaScope struct {
@@ -41,6 +49,9 @@ type resolutionResult struct {
 type languageResolver struct {
 	resolveImport func(*resolverIndex, Source, model.Import) resolutionResult
 	resolveType   func(index *resolverIndex, source Source, owner model.Type, reference string, inferred bool) resolutionResult
+	// prepareTypes, when set, returns a source's types as relations should
+	// see them; it must not modify the source unit.
+	prepareTypes func(*resolverIndex, Source, []model.Type) []model.Type
 }
 
 var resolvers = map[string]languageResolver{
@@ -55,6 +66,13 @@ var resolvers = map[string]languageResolver{
 		resolveType: func(index *resolverIndex, source Source, _ model.Type, reference string, inferred bool) resolutionResult {
 			return index.resolveGoType(source, reference, inferred)
 		},
+	},
+	langspec.CSharp.Name: {
+		resolveImport: (*resolverIndex).resolveCSharpImport,
+		resolveType: func(index *resolverIndex, source Source, owner model.Type, reference string, _ bool) resolutionResult {
+			return index.resolveCSharpType(source, owner, reference)
+		},
+		prepareTypes: (*resolverIndex).csharpClassifyBases,
 	},
 }
 
@@ -72,10 +90,24 @@ func newResolverIndex(sources []Source) *resolverIndex {
 		packageNames: make(map[PackageID][]string),
 	}
 	for _, source := range sources {
+		for _, diagnostic := range source.Unit.Diagnostics {
+			index.unappliedImports = index.unappliedImports || diagnostic.Code == csharpGlobalUsing
+		}
 		if !hasPackage(source.Unit) {
 			continue
 		}
 		id := packageID(source)
+		spec := langspec.ByName(id.Language)
+		namespaces := spec != nil && spec.Namespaces
+		if namespaces {
+			if index.namespacePrefixes == nil {
+				index.namespacePrefixes = make(map[string]bool)
+			}
+			for prefix := id.Name; strings.Contains(prefix, "."); {
+				prefix = prefix[:strings.LastIndexByte(prefix, '.')]
+				index.namespacePrefixes[prefix] = true
+			}
+		}
 		key := qualifiedName{Language: id.Language, Name: id.Name}
 		if !slices.Contains(index.packages[key], id) {
 			index.packages[key] = append(index.packages[key], id)
@@ -101,6 +133,12 @@ func newResolverIndex(sources []Source) *resolverIndex {
 			if !slices.Contains(index.types[key], target) {
 				index.types[key] = append(index.types[key], target)
 			}
+			if namespaces {
+				if index.kinds == nil {
+					index.kinds = make(map[Target]model.TypeKind)
+				}
+				index.kinds[target] = typ.Kind
+			}
 		}
 	}
 	return index
@@ -118,7 +156,16 @@ func hasPackage(unit *model.SourceUnit) bool {
 	}
 	// A modular compilation unit declares no package or type. Retain those a
 	// malformed unit declares beside its module rather than hide them.
-	return !modular || unit.Package.Name != "" || len(unit.Types) != 0
+	if modular {
+		return unit.Package.Name != "" || len(unit.Types) != 0
+	}
+	// A C# file without a namespace declaration, type or applied using
+	// directive, such as one holding only global using directives or assembly
+	// attributes, declares nothing in the global namespace.
+	if spec := langspec.ByName(unit.Language); spec != nil && spec.Namespaces {
+		return unit.Package.Name != "" || len(unit.Types) != 0 || len(unit.Imports) != 0
+	}
+	return true
 }
 
 func (i *resolverIndex) localTypes(source Source, name string) []Target {

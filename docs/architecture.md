@@ -31,11 +31,12 @@ flowchart TD
 
 ### 構文・宣言の共通部分
 
-- [language.Parser](../internal/language/language.go)は両言語とも`*model.SourceUnit`を返す。JavaはTree-sitter、Goは標準`go/parser`を使い、構文エラー時はそのファイルを失敗として扱う。クラス図・package図ではプロジェクトをコンパイルしない。
-- [langspec.Spec](../internal/language/langspec/langspec.go)は言語ごとの静的な事実（名前、表示名、拡張子と除外接尾辞、project marker、module file、package区切り、構造的なinterface実装の有無、組み込み型と多重度の型名）を持つ。parserを持たない関係解析・package graph・component・PlantUML・Git／watchの入力選択・設定は、言語名や拡張子を直接比較せずこれを参照する。JavaとGoは互換性のため組み込み型と多重度の表を共有している。
+- [language.Parser](../internal/language/language.go)は全言語とも`*model.SourceUnit`を返す。Java・C#はTree-sitter、Goは標準`go/parser`を使い、構文エラー時はそのファイルを失敗として扱う。クラス図・package図ではプロジェクトをコンパイルしない。
+- [langspec.Spec](../internal/language/langspec/langspec.go)は言語ごとの静的な事実（名前、表示名、拡張子と除外接尾辞、project marker、module file、package区切り、構造的なinterface実装の有無、C#型namespaceの有無、nullable接尾辞、組み込み型と多重度の型名）を持つ。parserを持たない関係解析・package graph・component・PlantUML・Git／watchの入力選択・設定は、言語名や拡張子を直接比較せずこれを参照する。JavaとGoは互換性のため組み込み型と多重度の表を共有している。
 - [model.SourceUnit](../internal/model/source.go)は言語、内容SHA-256、ファイル範囲、package節、ファイルごとのimport、型、構文上の診断を保持する。型0件のファイルも残る。AST・ソース本文は保存しない。`SourceSpan`は物理UTF-8バイト位置の半開区間で、行・byte列は1始まり。型・メンバーは開始ファイル／行が中心で、完全な宣言終端spanはまだない。
 - [model.Type / Project](../internal/model/model.go)はGo・Java共通のクラス図向け宣言表現。型、入れ子、メンバー、型パラメーターのスコープ、import、親参照とその推定フラグを保持する。Goの自由関数・式・呼び出し・制御フローはこのモデルへ追加しない。
 - Javaのfinalizeは安定順序を整える。Goは別ファイルのレシーバーメソッドを型宣言へ統合し、構文的メソッド集合の照合からinterface実装候補を加える。説明時のみ一致に使ったメソッドの位置も保持する。alias宣言は`model.Alias`として残し、クラスや参照先への展開と混同しない。
+- C#（`Spec.Namespaces`）は型ごとに宣言namespaceを`Type.Package`に持ち、1ファイルが複数namespaceを宣言できる。usingは`Import.Scope`（宣言したnamespace宣言の名前）の範囲で[relations.NamespaceLookup](../internal/relations/namespaces.go)が解決し、package graphはunitをnamespaceごとに分割する。finalizeは`Type.Partial`の部分を統合し、base list先頭が解析済みinterfaceに解決する場合だけ実装へ移す（package graphでも同じ分類）。`global using`・csprojの`ImplicitUsings`・`extern alias`は適用しない。
 
 ### 関係・投影・出力の変更
 

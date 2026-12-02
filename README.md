@@ -2,9 +2,9 @@
 
 # umlgen
 
-**Java／Goのソースコードから各種UML図、Compose／Kubernetesの宣言から配置図を生成するCLIツール**
+**Java／Go／C#のソースコードから各種UML図、Compose／Kubernetesの宣言から配置図を生成するCLIツール**
 
-umlgenは、JavaとGoのソースコードや対応する配置manifestを解析して、編集可能なPlantUMLを生成します。解析はローカルで行います。明示的にserverレンダラーを選んだ場合のみ、生成済みPlantUMLを外部送信します。配置図は環境変数・Secret／ConfigMapの値を取り込みません。
+umlgenは、Java・Go・C#のソースコードや対応する配置manifestを解析して、編集可能なPlantUMLを生成します。解析はローカルで行います。明示的にserverレンダラーを選んだ場合のみ、生成済みPlantUMLを外部送信します。配置図は環境変数・Secret／ConfigMapの値を取り込みません。
 
 最新安定版は[v0.7.2](https://github.com/Mino829/umlgen/releases/tag/v0.7.2)です。Java／Goのクラス関係を2つのGitコミット間で比較でき、クラス差分の省略リビジョンと大文字・混在拡張子の扱いも修正しました。[変更点](docs/next-steps.md#v072公開安定版)を参照してください。
 
@@ -14,6 +14,9 @@ umlgen class ./src/main/java
 
 # Goプロジェクトのクラス図を生成
 umlgen class . --language go
+
+# C#プロジェクトのクラス図を生成（.NET SDK不要）
+umlgen class ./src --language csharp
 ```
 
 ## 🎬 紹介動画
@@ -89,6 +92,7 @@ umlgen class ./src --include com.example.service
 ### 📊 多言語対応
 - **Java**: class／packageはTree-sitter、sequence／activity／stateはJDKコンパイラーによる意味解析
 - **Go**: class／packageは標準AST、sequence／activity／stateは選択済みローカルソースの`go/types`による意味解析
+- **C#**: class／package／componentはTree-sitterによる構文解析（.NET SDK・プロジェクト設定は不要、読まない）。sequence／activity／stateは未対応
 
 ### 🎨 柔軟な出力
 - PlantUML（編集可能）
@@ -249,6 +253,9 @@ umlgen class .
 # 言語を明示
 umlgen class . --language go
 
+# .csproj／.sln／.slnxからC#プロジェクトを自動判定
+umlgen class ./src
+
 # 出力先を指定
 umlgen class ./src/main/java -o docs/domain.puml
 
@@ -371,6 +378,9 @@ umlgen package ./src/main/java
 
 # Goの型関係とimportを別々に数え、外部import pathも表示
 umlgen package . --language go --dependency-source both --external show --explain
+
+# C#のnamespace単位で型関係とusingを数える
+umlgen package ./src --language csharp --dependency-source both
 
 # package近傍を2hopまで表示。配置方向とは別の指定
 umlgen package ./src --focus com.example.service --depth 2 --direction out \
@@ -561,9 +571,9 @@ components:
     provides: [Storage]
 ```
 
-- 各selectorは必須`language: go|java`と、1つ以上の制約を持ちます。行内はAND、同じcomponent内の複数行はOR。`package_prefix`はGoの`/`・Javaの`.`の区切り単位で一致し、`api`は`api2`を含みません。glob・正規表現ではありません。
+- 各selectorは必須`language: go|java|csharp`と、1つ以上の制約を持ちます。行内はAND、同じcomponent内の複数行はOR。`package_prefix`はGoの`/`・Java／C#の`.`の区切り単位で一致し、`api`は`api2`を含みません。glob・正規表現ではありません。C#の`package_prefix`はnamespaceの接頭辞です。
 - `go_module`は取得した`go.mod`のmoduleパスとの完全一致で、Go専用です。Java module・Maven／Gradle・`go.work`・依存ライブラリ一覧は解析しません。
-- `source_root`は境界YAMLからの相対パスまたは絶対パスで、**解析文脈の物理rootとの完全一致**です。Goはmodule root（moduleなしはpackage directory）、Javaは選択targetのroot（単一ファイルなら親directory）。任意のサブdirectory配下を選ぶ条件ではありません。symlink・同一filesystem上の大小文字aliasを同じ物理rootとして扱い、空白・角括弧等は文字どおりのパスです。存在しない通常の将来rootは未使用診断になります。
+- `source_root`は境界YAMLからの相対パスまたは絶対パスで、**解析文脈の物理rootとの完全一致**です。Goはmodule root（moduleなしはpackage directory）、Java／C#は選択targetのroot（単一ファイルなら親directory）。任意のサブdirectory配下を選ぶ条件ではありません。symlink・同一filesystem上の大小文字aliasを同じ物理rootとして扱い、空白・角括弧等は文字どおりのパスです。存在しない通常の将来rootは未使用診断になります。
 - 複数componentに所属するpackageは終了コード2で旧図を保持します。境界YAMLの欠落・読み込み失敗は終了コード1、内容の不正は2です。先勝ち・最長prefix優先はありません。同じcomponentの複数selectorに一致することは許容します。未割当packageは文脈別の独立ノード、未使用境界は空ノードと診断で残します。外部packageをcomponentへ所属させません。
 - component内依存は根拠を保持して自己矢印を描かず、境界間の辺には元package／型関係／importを保持します。`--dependency-source declared-types|imports|both`の既定は`both`。型関係レコード数とimport宣言数は別単位で、実行回数ではありません。`--external hide|show`の既定は`hide`で、非表示にしても元根拠は説明に残します。未解決／曖昧参照から架空の端点を作りません。
 - `provides`／`requires`は表示用の明示契約です。**同名でもproviderへ自動接続しません。** ソースから公開API・呼び出し・配線を推定せず、設定値・コード・build tool・processor・scriptを実行しません。
@@ -643,7 +653,7 @@ diagrams:
 
 ## 保存に追従するwatch
 
-`watch`はJava／Goの**class／package図**を継続再生成します。既定はclass。既存の解析キャッシュ・設定・図別flagを再利用し、ソースや任意のhook／buildを実行しません。
+`watch`はJava／Go／C#の**class／package図**を継続再生成します。既定はclass。既存の解析キャッシュ・設定・図別flagを再利用し、ソースや任意のhook／buildを実行しません。
 
 ```bash
 # classは省略可能。設定変更・追加・削除・renameにも追従
@@ -671,7 +681,7 @@ umlgen watch class ./src --interval 1s --debounce 300ms --verbose
 
 ## 解析キャッシュ
 
-class／package／componentのJava／Go構文解析結果はOSのユーザーキャッシュ領域へ保存され、変更のない2回目以降の実行で再利用されます。キャッシュキーはファイル内容、umlgenバージョン、言語別解析スキーマだけで決まります。解析対象・exclude・出力先・表示設定は構文解析の結果に影響しないためキーに含めず、それらを変えた場合や`watch`でも同じエントリーを再利用します。componentの境界・module情報は実行ごとに現在の入力へ適用します。sequence／activity／stateはこのキャッシュを使用せず、取得した現在の入力から毎回意味解析します。
+class／package／componentのJava／Go／C#構文解析結果はOSのユーザーキャッシュ領域へ保存され、変更のない2回目以降の実行で再利用されます。キャッシュキーはファイル内容、umlgenバージョン、言語別解析スキーマだけで決まります。解析対象・exclude・出力先・表示設定は構文解析の結果に影響しないためキーに含めず、それらを変えた場合や`watch`でも同じエントリーを再利用します。componentの境界・module情報は実行ごとに現在の入力へ適用します。sequence／activity／stateはこのキャッシュを使用せず、取得した現在の入力から毎回意味解析します。
 
 Goではpackage節などの構文情報だけを再利用し、packageパスは各実行で現在の`go.mod`とソースの配置から決定します。同じソースを別moduleへ置いた場合や、`go.mod`のmodule名・配置ディレクトリを変更した場合も、以前のpackageパスを引き継ぎません。祖先に`go.mod`がなければpackage節の名前を使います。解析スキーマが変わった場合、旧エントリーは自動的にmissになります。
 
@@ -724,7 +734,7 @@ umlgen class ./src \
 
 ### 関係線の根拠を確認する
 
-`--explain`は、生成した関係線の種類・意味、解決先、根拠となった型・メンバー、ソースファイルと1始まりの宣言行番号に加え、宣言のソース抜粋と解析状況を標準出力へ表示します。Java／Goに対応し、通常の`.puml`や画像の内容は変更しません。
+`--explain`は、生成した関係線の種類・意味、解決先、根拠となった型・メンバー、ソースファイルと1始まりの宣言行番号に加え、宣言のソース抜粋と解析状況を標準出力へ表示します。Java／Go／C#に対応し、通常の`.puml`や画像の内容は変更しません。
 
 ```bash
 # 図を生成しながら、関係線の理由も読む
@@ -772,7 +782,7 @@ go run ./cmd/umlgen class ./src --focus UserService --depth 0 --explain --quiet
 
 ## Git差分からクラス図を生成
 
-変更されたJava／Go型と、その周辺の型だけを生成します。
+変更されたJava／Go／C#型と、その周辺の型だけを生成します。
 
 ```bash
 # 直前の状態との差分
@@ -793,7 +803,7 @@ umlgen diff main...HEAD --report relationships --language go --explain
 
 `--report relationships`は、2つのGitコミット間のクラス関係の追加・削除・根拠の変更・不確定を標準出力へテキストで出力します。作業ツリーは使わず、`--diagram`や画像・出力先・focus・探索系のflagとは併用できません。
 
-差分図では追加を緑、変更を黄色、削除を赤で表示します。削除されたJava／GoファイルもGit履歴から読み込んで図に含めます。デフォルト出力先は`change-diagram.puml`です。
+差分図では追加を緑、変更を黄色、削除を赤で表示します。削除されたJava／Go／C#ファイルもGit履歴から読み込んで図に含めます。デフォルト出力先は`change-diagram.puml`です。
 
 大文字小文字を区別しないcheckout（Gitの`core.ignorecase`が有効。Windowsや既定のmacOS）では、対象パスや作業ディレクトリの表記がGitのパスと大文字小文字だけ異なっても、Gitの表記に合わせて照合します（class差分・package差分・関係レポート共通）。完全一致がなく、大文字小文字だけ異なるGitパスが複数ある対象はエラーです。
 
@@ -908,7 +918,7 @@ diagrams:
     mapping_config: ""
 ```
 
-`language`は`auto`、`java`、`go`から選択できます。`auto`は対象ファイルと`go.mod`、`pom.xml`、Gradle設定から判定します。JavaとGoが混在して判定できない場合は、`--language`または設定ファイルで明示してください。
+`language`は`auto`、`java`、`go`、`csharp`から選択できます。`auto`は対象ファイルと`go.mod`、`pom.xml`、Gradle設定、`*.csproj`／`*.sln`／`*.slnx`から判定します。複数の言語が混在して判定できない場合は、`--language`または設定ファイルで明示してください。
 
 優先順位は、コマンドライン、設定ファイル、デフォルト値の順です。設定ファイルはカレントディレクトリの`.umlgen.yaml`で、`--config`を指定した場合はそのファイルだけを読みます（`.umlgen.yaml`とは併用しません）。`--config`で指定したファイルが存在しない場合はエラーです。コマンドラインで明示した値は空文字でも設定より優先します（例: `--language ""`は`auto`）。`--format`、`--language`、`--renderer`は前後の空白と大文字・小文字を区別しません。全コマンドとwatchで同じ規則と同じエラー文を使います。
 
@@ -1030,6 +1040,40 @@ Goの宣言構文は標準ライブラリの`go/parser`から取得します。`
 - 関数本体からの依存関係推論
 
 互換性は、複数package、import、embedding、暗黙interface実装を含むGo fixtureで継続的に確認します。
+
+### C#
+
+C#の宣言構文は公式Tree-sitter C#文法の構文木から取得します（`--language csharp`、拡張子`.cs`）。ソースの内容だけを読み、`.csproj`のプロパティ、NuGetパッケージ、.NET SDK、参照アセンブリは読まず、ビルドも実行しません。`auto`では`.cs`ファイル、または`*.csproj`／`*.sln`／`*.slnx`からC#を判定します。
+
+- class／struct／interface／enumに加え、recordを`<<record>>`、record structを`<<record,struct>>`、static classを`<<static>>`、delegateを`Invoke`メソッドを持つ`<<delegate>>`のclassとして表示する。`sealed`は`<<sealed>>`、`abstract`は抽象classとして表示する
+- フィールドに加え、プロパティ・イベントをフィールドとして表示する。positional recordの引数はpublicプロパティ、class／structのprimary constructorの引数はコンストラクターの引数として扱う。メソッド・コンストラクター・演算子・変換演算子・インデクサー（`this`）を表示し、明示的インターフェース実装は`IDisposable.Dispose`のように表示する
+- アクセス修飾子のない型はnamespace直下で`internal`（`~`）、入れ子で`private`、interface内で`public`。`protected internal`／`private protected`は`protected`として表示する
+- 型・メソッドの型パラメーターは同名の実型へ解決しない。入れ子型は外側の型パラメーターを引き継ぐ。`in`／`out`の変性は型名に表示する
+- `partial`型は複数ファイルにまたがっても1つの型に統合する。各メンバーと基底型は宣言したファイル・行を根拠として保持する。`partial`でない同名の宣言は統合しない
+- file-scoped namespace（`namespace Shop.Domain;`）とブロックnamespace（入れ子を含む）をpackageとして扱う。1ファイルに複数のnamespaceがあれば、package図ではnamespaceごとに分けて数える
+- 型名は、自身と外側の型の入れ子型、内側から外側へのnamespace、そのnamespace宣言内の`using X;`（namespace）・`using static X.Y;`（入れ子型）・`using A = X.Y;`（alias）の順に解決する。usingは宣言したnamespace宣言の範囲だけに適用する。同じ段階の複数のusingで候補が複数あれば曖昧として関係線を引かない
+- base listの先頭は基底classかinterfaceのどちらかです。解析したinterface宣言に解決した場合だけ実装関係、それ以外は継承関係として扱い、`I`接頭辞では判定しない。2番目以降はinterfaceとして実装関係、structの基底はすべて実装関係、interfaceの基底は継承関係として表示する。enumの基底型（`: byte`）は関係にしない
+- `T?`と`Nullable<T>`を多重度`0..1`、配列（`T[]`・`T[,]`）、`List<T>`・`IEnumerable<T>`・`IReadOnlyList<T>`・`Dictionary<K, V>`・`HashSet<T>`などのコレクションを多重度`*`として表示する。`List<T>?`は`*`のまま
+- tuple要素名と`global::`修飾は型表記から除く
+- 生成コードの`*.g.cs`・`*.g.i.cs`・`*.Designer.cs`・`*.AssemblyInfo.cs`・`*.AssemblyAttributes.cs`は既定で解析対象から除外する。`bin`・`obj`は既定の除外ディレクトリではないため、対象に含まれる場合は`--exclude bin --exclude obj`を指定する
+
+次の構文はビルド設定に依存するため適用せず、診断として残します。これらに依存する名前は未解決のままで、存在しない関係線を推測しません。
+
+- `global using`（`unsupported-global-using`診断）。package差分では、global usingがあると未解決参照が解析済みpackageを指す可能性を除外しない
+- csprojの`ImplicitUsings`（csprojを読まないため、`System`などの暗黙usingで解決する名前も未解決）
+- `extern alias`（`unsupported-extern-alias`診断）
+- `#if`／`#elif`／`#else`（シンボルを評価せず、全分岐の宣言を残して`unevaluated-preprocessor-conditional`診断を付ける）
+
+現在、次の要素はC#の解析対象外です。
+
+- sequence／activity／state図（終了コード2の引数エラー）
+- 基底classから継承した入れ子型の名前解決
+- 同名で型パラメーター数だけ異なる型（`Result`と`Result<T>`）の区別
+- 型名と同名のnamespaceの区別。また、usingの範囲はnamespace名で判定するため、同じファイルで入れ子ではない`namespace A { using X; }`と`namespace A.B { }`が並ぶと、`A.B`にも`X`を適用する
+- partial型の各部分のusingは統合後の型全体に適用する（Goのreceiver統合と同じ）
+- 属性の意味、source generatorの出力、リフレクション、メソッド本体からの依存関係推論
+
+互換性は、partial型、複数namespaceファイル、using alias／static、record struct、global usingを含むC# fixture（`testdata/csharp/compatibility`）のclass図・package図goldenで継続的に確認します。
 
 ## 🔧 トラブルシューティング
 

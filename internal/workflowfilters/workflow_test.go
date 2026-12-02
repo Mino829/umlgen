@@ -311,6 +311,20 @@ func TestWorkflowFilterGoImportPath(t *testing.T) {
 	requireFailure(t, h.run(t, prEvent(""), "1", "both", ""))
 }
 
+func TestWorkflowFilterCSharpNamespace(t *testing.T) {
+	h := loadWorkflow(t)
+	h.language = "csharp"
+	const include = "Contoso.Ordering.Domäne"
+	body := fenced("--include " + include + " --depth 2")
+	requireSuccess(t, h.run(t, prEvent(body), "1", "both", ""), body, "pr-body", 2, "both", text(include), nil)
+
+	for _, value := range []string{"Contoso..Ordering", "Contoso/Ordering", "Contoso.*", "app.$Model", "1Contoso", "Contoso.Ordering,Other"} {
+		t.Run(value, func(t *testing.T) {
+			requireFailure(t, h.run(t, prEvent(fenced("--include "+value)), "1", "both", ""))
+		})
+	}
+}
+
 func TestWorkflowFilterRejectedSyntax(t *testing.T) {
 	h := loadWorkflow(t)
 	cases := []struct {

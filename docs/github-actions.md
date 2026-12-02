@@ -31,6 +31,8 @@ jobs:
 
 Goプロジェクトでは、Goに対応したworkflowを参照し、呼び出し側の`with`に`language: go`を指定します。`source`はGoソースの場所に合わせます（リポジトリ全体なら`.`）。
 
+C#プロジェクトでは`language: csharp`を指定し、`umlgen-version`にC#対応のリリースタグを指定します（v0.7.2以前はC#に対応しません）。`*.g.cs`・`*.g.i.cs`・`*.Designer.cs`・`*.AssemblyInfo.cs`・`*.AssemblyAttributes.cs`だけの変更はソース変更として扱いません。
+
 実行後、Actionsのrun summaryに適用条件・比較commit・本文hashを表示し、Artifactsから`umlgen-pr-diff`をダウンロードする。既定の内容は次の5ファイル。
 
 ```text
@@ -48,7 +50,7 @@ review-scope.json
 | Input | Default | 説明 |
 | --- | --- | --- |
 | `source` | `.` | リポジトリ相対のソースパス |
-| `language` | `java` | `java`または`go`。自動判定しない |
+| `language` | `java` | `java`、`go`、`csharp`のいずれか。自動判定しない |
 | `depth` | `1` | 変更型から含める関係の深さ |
 | `direction` | `both` | 関係の探索方向：`in`、`out`、`both` |
 | `umlgen-version` | `v0.7.2` | ダウンロードするumlgenのリリースタグ（mainのworkflowの既定値。古いworkflow refでは明示指定） |
@@ -77,7 +79,7 @@ review-scope.json
 
 | 引数 | 受理する値 |
 | --- | --- |
-| `--include` | Javaのpackage prefix（Unicode可）またはGoのimport path prefixを1つ。Goの各要素はASCII英数字・`_`・`~`で始まり、以降は`.`・`+`・`-`も可。UTF-8で1024 bytes以下。CSV・glob・相対パスは不可 |
+| `--include` | Javaのpackage prefix（Unicode可）、Goのimport path prefix、またはC#のnamespace prefix（Unicode可）を1つ。Goの各要素はASCII英数字・`_`・`~`で始まり、以降は`.`・`+`・`-`も可。UTF-8で1024 bytes以下。CSV・glob・相対パスは不可 |
 | `--relations` | `inheritance,implementation,field,parameter,return`の一意な部分集合、または`all`単独 |
 | `--depth` | `0`〜`10`の整数。符号・小数・指数・先頭0は禁止。`0`は変更型のみ |
 | `--direction` | `in`／`out`／`both` |
@@ -121,7 +123,7 @@ smokeは自身または差分・フィルタ用の再利用ワークフローが
 
 - `artifact-url`: 差分図と変更後の全体図を収めたartifactのURL
 - `no-source-changes`: 選択パスに選択言語のソース変更がなければ`true`。プレースホルダの有無とは別
-- `no-java-changes`: Javaの場合は`no-source-changes`と同じ。Goの場合は空
+- `no-java-changes`: Javaの場合は`no-source-changes`と同じ。Go／C#の場合は空
 
 呼び出し側で後続jobから参照する場合は、呼び出しjobへ`id`を付けるか、job outputとして引き継ぐ。
 

@@ -316,6 +316,7 @@ func typeDeclaration(t model.Type) (string, string) {
 	if t.NonSealed {
 		stereotypes = append(stereotypes, "non-sealed")
 	}
+	stereotypes = append(stereotypes, t.Stereotypes...)
 	if len(stereotypes) == 0 {
 		return declaration, ""
 	}

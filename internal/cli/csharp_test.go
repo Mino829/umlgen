@@ -1,0 +1,204 @@
+package cli
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const csharpFixture = "../../testdata/csharp/compatibility"
+
+func csharpGolden(t *testing.T, got, name string) {
+	t.Helper()
+	want, err := os.ReadFile(filepath.Join(csharpFixture, "expected", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != strings.ReplaceAll(string(want), "\r\n", "\n") {
+		t.Fatalf("%s does not match golden file\n--- got ---\n%s\n--- want ---\n%s", name, got, want)
+	}
+}
+
+func TestCSharpFixtureGoldenDiagrams(t *testing.T) {
+	t.Setenv("UMLGEN_CACHE_DIR", filepath.Join(t.TempDir(), "cache"))
+	project := filepath.Join(csharpFixture, "project")
+	work := t.TempDir()
+	classOutput := filepath.Join(work, "class.puml")
+	// The csproj marker and .cs sources both select C#; the cache is cold
+	// on the first run and warm on the second.
+	for _, run := range []string{"cold", "warm"} {
+		result := packageCLISuccess(t, "class", project, "--show-relation-labels", "-o", classOutput)
+		if !strings.Contains(result.stdout, "Found 13 C# files") || !strings.Contains(result.stdout, "Detected 14 classes and 4 interfaces") {
+			t.Fatalf("%s stdout = %s", run, result.stdout)
+		}
+		csharpGolden(t, packageCLIRead(t, classOutput), "class-diagram.puml")
+	}
+	packageOutput := filepath.Join(work, "package.puml")
+	packageCLISuccess(t, "package", project, "--language", "csharp", "--dependency-source=both", "--cycles=off", "--no-cache", "-o", packageOutput)
+	csharpGolden(t, packageCLIRead(t, packageOutput), "package-diagram.puml")
+}
+
+func TestCSharpClassExplainAndFocus(t *testing.T) {
+	project := filepath.Join(csharpFixture, "project")
+	output := filepath.Join(t.TempDir(), "focus.puml")
+	result := packageCLISuccess(t, "class", project, "--no-cache", "--focus", "Shop.Domain.Order", "--depth", "1", "--explain", "-o", output)
+	diagram := packageCLIRead(t, output)
+	for _, want := range []string{`class "Order" as T_Shop_Domain_Order`, `T_Shop_Domain_Entity <|-- T_Shop_Domain_Order`, `T_Shop_Domain_IAggregateRoot <|.. T_Shop_Domain_Order`} {
+		if !strings.Contains(diagram, want) {
+			t.Errorf("focus diagram lacks %q:\n%s", want, diagram)
+		}
+	}
+	if strings.Contains(diagram, "SqlOrderRepository") {
+		t.Errorf("focus kept a type outside depth 1:\n%s", diagram)
+	}
+	for _, want := range []string{
+		"C# class inheritance: Shop.Domain.Order derives from base class Entity",
+		"Explicit implementation: Shop.Domain.Order declares that it implements IAggregateRoot.",
+		filepath.Join("Domain", "Order.Totals.cs") + ":5",
+	} {
+		if !strings.Contains(result.stdout, want) {
+			t.Errorf("explanation lacks %q:\n%s", want, result.stdout)
+		}
+	}
+}
+
+func TestCSharpComponentDiagram(t *testing.T) {
+	output := filepath.Join(t.TempDir(), "components.puml")
+	packageCLISuccess(t, "component", filepath.Join(csharpFixture, "project"), "--boundary-config", "../../testdata/component/csharp/architecture.yaml", "--no-cache", "-o", output)
+	diagram := packageCLIRead(t, output)
+	for _, want := range []string{
+		`component "Application\n2 source packages" as C0`,
+		`component "Domain\n2 source packages" as C1`,
+		"C0 --> C1 : source package dependencies\\ntype records 4; import declarations 3",
+		"C2 --> C0 : source package dependencies\\ntype records 1; import declarations 1",
+		"unsupported<U+002D>global<U+002D>using",
+	} {
+		if !strings.Contains(diagram, want) {
+			t.Errorf("component diagram lacks %q:\n%s", want, diagram)
+		}
+	}
+}
+
+func TestCSharpDiffCommandsMergePartialTypes(t *testing.T) {
+	root := packageDiffRepo(t, "csharp")
+	packageCLIWrite(t, filepath.Join(root, "App.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\" />\n")
+	packageCLIWrite(t, filepath.Join(root, "Order.cs"), "namespace Shop.Orders;\npublic partial class Order { Line line; }\npublic class Line { }\n")
+	parts := filepath.Join(root, "Order.Pricing.cs")
+	packageCLIWrite(t, parts, "using Shop.Pricing;\nnamespace Shop.Orders;\npublic partial class Order { Money total; }\n")
+	packageCLIWrite(t, filepath.Join(root, "Pricing.cs"), "namespace Shop.Pricing { public class Money { } public class Tax { } }\nnamespace Shop.Audit { public class Entry { } }\n")
+	base := packageDiffCommit(t, root, "base")
+	packageCLIWrite(t, parts, "using Shop.Pricing;\nnamespace Shop.Orders;\npublic partial class Order { Tax tax; }\n")
+	head := packageDiffCommit(t, root, "change a partial part")
+
+	output := filepath.Join(root, "class-diff.puml")
+	packageCLISuccess(t, "diff", base+".."+head, "-o", output)
+	diagram := packageCLIRead(t, output)
+	if !strings.Contains(diagram, `class "Order" as T_Shop_Orders_Order #lightyellow`) || strings.Count(diagram, `class "Order"`) != 1 {
+		t.Fatalf("partial type was not one modified class:\n%s", diagram)
+	}
+
+	code, err, report, stderr := runRelationshipCLI("diff", base+".."+head, "--report", "relationships", "--language", "csharp")
+	if code != exitOK || err != nil {
+		t.Fatalf("partial parts treated as duplicates: code %d, error %v\n%s", code, err, stderr)
+	}
+	for _, want := range []string{
+		"removed Shop.Orders.Order -> Shop.Pricing.Money [field]",
+		"added Shop.Orders.Order -> Shop.Pricing.Tax [field]",
+	} {
+		if !strings.Contains(report, want) {
+			t.Errorf("relationship report lacks %q:\n%s", want, report)
+		}
+	}
+	if strings.Contains(report, "Shop.Orders.Line") {
+		t.Errorf("unchanged relationship reported:\n%s", report)
+	}
+	// --include selects declarations by namespace even when one file
+	// declares several.
+	code, err, report, _ = runRelationshipCLI("diff", base+".."+head, "--report", "relationships", "--include", "Shop.Audit")
+	if code != exitOK || err != nil || strings.Contains(report, "Shop.Orders.Order ->") {
+		t.Fatalf("include did not scope by namespace: code %d, error %v\n%s", code, err, report)
+	}
+
+	packageOutput := filepath.Join(root, "package-diff.puml")
+	packageCLISuccess(t, "diff", base+".."+head, "--diagram", "package", "-o", packageOutput)
+	if diagram := packageCLIRead(t, packageOutput); !strings.Contains(diagram, "Shop<U+002E>Orders") || !strings.Contains(diagram, "Shop<U+002E>Pricing") {
+		t.Fatalf("package diff lacks namespaces:\n%s", diagram)
+	}
+}
+
+func TestCSharpSemanticDiagramsAreUnsupported(t *testing.T) {
+	root := t.TempDir()
+	packageCLIWrite(t, filepath.Join(root, "Flow.cs"), "namespace App; public class Flow { public void Run() { } }\n")
+	definition := filepath.Join(root, "machine.yaml")
+	packageCLIWrite(t, definition, "version: 1\ntype: Connection\nfield: phase\ninitial: closed\nstates:\n  - name: closed\n    value: CLOSED\n  - name: open\n    value: OPEN\ntransitions:\n  - from: closed\n    to: open\n    event: Connect\n")
+	output := filepath.Join(t.TempDir(), "out.puml")
+	for _, args := range [][]string{
+		{"sequence", root, "--entry=Run"},
+		{"activity", root, "--function=Run"},
+		{"state", root, "--state-config", definition},
+	} {
+		result := packageCLIRun(append(args, "-o", output)...)
+		want := args[0] + " diagrams do not support C# sources; supported languages: java and go"
+		if result.code != exitArgs || result.err == nil || result.err.Error() != want {
+			t.Errorf("%s: code=%d err=%v, want exit %d and %q", args[0], result.code, result.err, exitArgs, want)
+		}
+	}
+}
+
+func TestCSharpProjectMarkerSelectsLanguage(t *testing.T) {
+	root := t.TempDir()
+	packageCLIWrite(t, filepath.Join(root, "src", "App.cs"), "namespace App; public class App { }\n")
+	packageCLIWrite(t, filepath.Join(root, "src", "Tool.java"), "class Tool { }\n")
+	output := filepath.Join(t.TempDir(), "class.puml")
+	if result := packageCLIRun("class", filepath.Join(root, "src"), "--no-cache", "-o", output); result.err == nil || !strings.Contains(result.err.Error(), "--language java or --language csharp") {
+		t.Fatalf("mixed sources without a marker: %+v", result)
+	}
+	packageCLIWrite(t, filepath.Join(root, "App.csproj"), "<Project />\n")
+	packageCLISuccess(t, "class", filepath.Join(root, "src"), "--no-cache", "-o", output)
+	if diagram := packageCLIRead(t, output); !strings.Contains(diagram, `class "App" as T_App_App`) {
+		t.Fatalf("csproj marker did not select C#:\n%s", diagram)
+	}
+}
+
+func TestWatchCSharpScopeIgnoresGeneratedFiles(t *testing.T) {
+	root := watchTestRoot(t)
+	t.Chdir(root)
+	packageCLIWrite(t, "src/Order.cs", "namespace Shop; class Order { }")
+	req := watchTestRequest(t, "src")
+	plan := watchTestPlan(t, req)
+	if _, exists := plan.snapshot[filepath.Join(root, "src/Order.cs")]; !exists {
+		t.Fatalf("C# source not observed: %v", plan.snapshot)
+	}
+	for _, generated := range []string{"src/Order.g.cs", "src/Form1.Designer.cs", "src/obj/App.AssemblyInfo.cs", "src/View.g.i.cs"} {
+		packageCLIWrite(t, generated, "namespace Shop; partial class Order { }")
+	}
+	after := watchTestPlan(t, req)
+	if len(after.snapshot) != len(plan.snapshot) {
+		t.Fatalf("generated C# files changed the observed scope: %v", after.snapshot)
+	}
+	packageCLIWrite(t, "src/Customer.cs", "namespace Shop; class Customer { }")
+	if _, exists := watchTestPlan(t, req).snapshot[filepath.Join(root, "src/Customer.cs")]; !exists {
+		t.Fatal("new C# source not observed")
+	}
+}
+
+func TestWatchObservesCSharpProjectMarkerPatterns(t *testing.T) {
+	root := watchTestRoot(t)
+	t.Chdir(root)
+	packageCLIWrite(t, "src/Order.cs", "namespace Shop; class Order { }")
+	req := watchTestRequest(t, "src")
+	before := watchTestPlan(t, req)
+	packageCLIWrite(t, "src/Shop.csproj", "<Project />\n")
+	after := watchTestPlan(t, req)
+	key := filepath.Join(root, "src", "*.csproj")
+	if after.snapshot[key] == before.snapshot[key] {
+		t.Fatal("adding a .csproj marker did not change the watch observation")
+	}
+	if err := os.Remove(filepath.Join(root, "src", "Shop.csproj")); err != nil {
+		t.Fatal(err)
+	}
+	if removed := watchTestPlan(t, req); removed.snapshot[key] != before.snapshot[key] {
+		t.Fatal("removing the .csproj marker was not observed")
+	}
+}

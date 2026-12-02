@@ -2,9 +2,9 @@ English | [日本語](README.md)
 
 # umlgen
 
-**Generate editable PlantUML diagrams from Java and Go source code, and deployment diagrams from Compose/Kubernetes manifests.**
+**Generate editable PlantUML diagrams from Java, Go, and C# source code, and deployment diagrams from Compose/Kubernetes manifests.**
 
-umlgen is a command-line tool that analyzes Java and Go projects locally and writes PlantUML class, package, sequence, activity, state, component, and deployment diagrams, optionally rendered to SVG or PNG. Analysis never executes, builds, or downloads your code. Generated PlantUML leaves your machine only if you explicitly select the `server` renderer, and deployment diagrams never read environment, Secret, or ConfigMap values. It can also diff diagrams between Git commits and publish them from a reusable GitHub Actions workflow.
+umlgen is a command-line tool that analyzes Java, Go, and C# projects locally and writes PlantUML class, package, sequence, activity, state, component, and deployment diagrams, optionally rendered to SVG or PNG. Analysis never executes, builds, or downloads your code. Generated PlantUML leaves your machine only if you explicitly select the `server` renderer, and deployment diagrams never read environment, Secret, or ConfigMap values. It can also diff diagrams between Git commits and publish them from a reusable GitHub Actions workflow.
 
 The latest stable release is [v0.7.2](https://github.com/Mino829/umlgen/releases/tag/v0.7.2). This English README is a concise overview; the [Japanese README](README.md) is the complete reference.
 
@@ -14,6 +14,9 @@ umlgen class ./src/main/java
 
 # Class diagram of a Go project
 umlgen class . --language go
+
+# Class diagram of a C# project (no .NET SDK needed)
+umlgen class ./src --language csharp
 ```
 
 ## Demo
@@ -26,15 +29,15 @@ The demo (recorded with v0.6.0 on a Go sample) shows class diagram generation, n
 
 ## Supported languages and diagrams
 
-| Diagram | Command | Java | Go | Extra input |
-| --- | --- | --- | --- | --- |
-| Class | `class` | Tree-sitter syntax analysis, no JDK | Standard `go/ast` | — |
-| Package dependencies | `package` | Tree-sitter, no JDK | Standard `go/ast` | — |
-| Static sequence | `sequence` | javac semantic analysis, **JDK 17+** | `go/types` over selected local sources | `--entry` |
-| Single-function activity | `activity` | javac, **JDK 17+** | `go/types` | `--function` |
-| Explicit state machine | `state` | javac, **JDK 17+** | `go/types` | `version: 1` machine YAML |
-| Explicit components | `component` | Tree-sitter, no JDK | Standard `go/ast` | `version: 1` boundary YAML |
-| Declared deployment | `deployment` | — | — | Compose or Kubernetes manifest (no source scan) |
+| Diagram | Command | Java | Go | C# | Extra input |
+| --- | --- | --- | --- | --- | --- |
+| Class | `class` | Tree-sitter syntax analysis, no JDK | Standard `go/ast` | Tree-sitter, no .NET SDK | — |
+| Package dependencies | `package` | Tree-sitter, no JDK | Standard `go/ast` | Tree-sitter (namespaces) | — |
+| Static sequence | `sequence` | javac semantic analysis, **JDK 17+** | `go/types` over selected local sources | — | `--entry` |
+| Single-function activity | `activity` | javac, **JDK 17+** | `go/types` | — | `--function` |
+| Explicit state machine | `state` | javac, **JDK 17+** | `go/types` | — | `version: 1` machine YAML |
+| Explicit components | `component` | Tree-sitter, no JDK | Standard `go/ast` | Tree-sitter | `version: 1` boundary YAML |
+| Declared deployment | `deployment` | — | — | — | Compose or Kubernetes manifest (no source scan) |
 
 Requirements beyond the umlgen binary:
 
@@ -43,6 +46,17 @@ Requirements beyond the umlgen binary:
 - **SVG / PNG output** needs a local PlantUML renderer: the `plantuml` command, or `PLANTUML_JAR` pointing to `plantuml.jar` (PlantUML has its own Java requirement, separate from the analysis JDK). PlantUML uses Graphviz for most diagram layouts, so install Graphviz too (CI installs `plantuml graphviz`).
 - **Git diffs** need `git` on `PATH`.
 - Prebuilt binaries: Linux amd64 (glibc 2.35+), macOS arm64/amd64, Windows amd64.
+
+### C# notes
+
+C# support (`--language csharp`, files `*.cs`) reads source syntax only: no `.csproj` property, NuGet package, SDK, or referenced assembly is consulted, and nothing is built.
+
+- Classes, structs, interfaces, records (`<<record>>`, record structs `<<record,struct>>`), enums, and delegates (`<<delegate>>` with an `Invoke` method) are drawn; properties and events appear as fields. `T?` and `Nullable<T>` have multiplicity `0..1`; arrays, `List<T>`, `IEnumerable<T>`, dictionaries, and other collection types `*`.
+- Partial types are merged across files. File-scoped and block namespaces become packages; one file may declare several. Names resolve through enclosing types and namespaces and through `using`, `using static`, and `using Alias = ...` directives within their namespace declaration.
+- A base list's first entry is a base class or an interface. It is drawn as implementation only when it names an analyzed interface, otherwise as inheritance; the `I` prefix is never used as evidence. Later entries are interfaces.
+- `global using` directives and the project's `ImplicitUsings` are not applied, since they depend on build configuration. Names they would bind stay unresolved (`--explain` lists them; `global using` is also an `unsupported-global-using` diagnostic). Declarations in every `#if` branch are kept with an `unevaluated-preprocessor-conditional` diagnostic.
+- Generated `*.g.cs`, `*.g.i.cs`, `*.Designer.cs`, `*.AssemblyInfo.cs`, and `*.AssemblyAttributes.cs` files are skipped. Exclude build output such as `bin` and `obj` with `--exclude bin --exclude obj` when it lies inside the target.
+- `sequence`, `activity`, and `state` do not support C# yet and exit with 2.
 
 ## Installation
 
@@ -120,7 +134,7 @@ mv umlgen ~/.local/bin/
 ## Quick start
 
 ```bash
-# Language is detected from go.mod, pom.xml, Gradle files, or the sources
+# Language is detected from go.mod, pom.xml, Gradle files, *.csproj/*.sln, or the sources
 umlgen class ./src/main/java -o diagram.puml
 
 # Also render SVG (writes diagram.puml and diagram.svg; needs PlantUML)
@@ -310,7 +324,7 @@ jobs:
       source: src/main/java
 ```
 
-Inputs include `source`, `language` (`java` or `go`, default `java`), `depth`, `direction`, `umlgen-version`, and `relationship-report`. Pin a release tag or commit SHA instead of `@main` in production. A fenced `umlgen` block in the PR description can narrow the diff with `--include`, `--relations`, `--depth`, and `--direction`. See the [GitHub Actions guide](docs/github-actions.md) (Japanese) for inputs, outputs, and fork security notes.
+Inputs include `source`, `language` (`java`, `go`, or `csharp`, default `java`), `depth`, `direction`, `umlgen-version`, and `relationship-report`. Pin a release tag or commit SHA instead of `@main` in production. A fenced `umlgen` block in the PR description can narrow the diff with `--include`, `--relations`, `--depth`, and `--direction`. See the [GitHub Actions guide](docs/github-actions.md) (Japanese) for inputs, outputs, and fork security notes.
 
 ## Configuration
 

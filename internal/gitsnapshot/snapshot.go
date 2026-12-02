@@ -564,8 +564,12 @@ func (s Snapshot) BindContext(unit *model.SourceUnit) {
 			}
 		}
 	}
-	for i := range unit.Types {
-		unit.Types[i].Package = unit.PackagePath
+	// Every type takes the bound package, except in languages whose files
+	// may declare several namespaces, where each type keeps its own.
+	if spec := langspec.ByName(unit.Language); spec == nil || !spec.Namespaces {
+		for i := range unit.Types {
+			unit.Types[i].Package = unit.PackagePath
+		}
 	}
 }
 

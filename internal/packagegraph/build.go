@@ -61,6 +61,11 @@ func Build(sources []Source, mode DependencySource) (Graph, error) {
 	if err != nil {
 		return Graph{}, err
 	}
+	if len(ordered) != 0 {
+		if spec := langspec.ByName(ordered[0].Unit.Language); spec != nil && spec.Namespaces {
+			ordered = splitNamespaces(ordered)
+		}
+	}
 	builder := graphBuilder{
 		graph: Graph{Source: mode}, packages: make(map[PackageID]int),
 		edges: make(map[edgeKey]*dependencyBuilder), diagnostics: make(map[diagnosticIdentity]int),
@@ -237,6 +242,9 @@ func (b *graphBuilder) addTypes(index *resolverIndex, source Source) {
 			}
 		}
 		break
+	}
+	if prepare := resolvers[source.Unit.Language].prepareTypes; prepare != nil {
+		types = prepare(index, source, types)
 	}
 	analysis := relations.AnalyzeWithResolver(types, resolve)
 	from, file := packageID(source), sourceFile(source)

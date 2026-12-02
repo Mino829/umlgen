@@ -9,7 +9,7 @@ on:
         default: .
         type: string
       language:
-        description: Source language (java or go)
+        description: Source language (java, go, or csharp)
         required: false
         default: java
         type: string
@@ -174,10 +174,11 @@ jobs:
           set -euo pipefail
           # A language name is not a file extension. Add one row per workflow
           # language, matching umlgen's --language value, and allow it in
-          # umlgen-review-filters.yml.
+          # umlgen-review-filters.yml. Excluded suffixes are space-separated.
           case "$LANGUAGE" in
-            java) display_name=Java extension=.java excluded_suffix= ;;
-            go) display_name=Go extension=.go excluded_suffix=_test.go ;;
+            java) display_name=Java extension=.java excluded_suffixes= ;;
+            go) display_name=Go extension=.go excluded_suffixes=_test.go ;;
+            csharp) display_name=C# extension=.cs excluded_suffixes=".g.cs .g.i.cs .designer.cs .assemblyinfo.cs .assemblyattributes.cs" ;;
             *)
               echo "::error::Unsupported workflow language: $LANGUAGE"
               exit 1
@@ -186,7 +187,7 @@ jobs:
           {
             echo "display-name=$display_name"
             echo "extension=$extension"
-            echo "excluded-suffix=$excluded_suffix"
+            echo "excluded-suffixes=$excluded_suffixes"
           } >> "$GITHUB_OUTPUT"
 
       - name: Detect changed and current source paths
@@ -198,17 +199,20 @@ jobs:
           SOURCE: ${{ inputs.source }}
           LANGUAGE: ${{ inputs.language }}
           EXTENSION: ${{ steps.language.outputs.extension }}
-          EXCLUDED_SUFFIX: ${{ steps.language.outputs.excluded-suffix }}
+          EXCLUDED_SUFFIXES: ${{ steps.language.outputs.excluded-suffixes }}
         run: |
           set -euo pipefail
           shopt -s nocasematch
           candidates="$RUNNER_TEMP/umlgen-source-paths"
+          read -r -a excluded_suffixes <<< "$EXCLUDED_SUFFIXES"
           has_source() {
-            local path
+            local path suffix
             while IFS= read -r -d '' path; do
-              if [[ -n "$EXCLUDED_SUFFIX" && "$path" == *"$EXCLUDED_SUFFIX" ]]; then
-                continue
-              fi
+              for suffix in ${excluded_suffixes[@]+"${excluded_suffixes[@]}"}; do
+                if [[ "$path" == *"$suffix" ]]; then
+                  continue 2
+                fi
+              done
               if [[ "$path" == *"$EXTENSION" ]]; then
                 return 0
               fi

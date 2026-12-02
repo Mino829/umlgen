@@ -232,6 +232,17 @@ func TestReplacementObjectsCannotRewritePinnedSnapshots(t *testing.T) {
 	}
 }
 
+func TestBindContextKeepsCSharpTypeNamespaces(t *testing.T) {
+	unit := &model.SourceUnit{
+		Language: "csharp", Path: "Ports.cs", Package: model.PackageDeclaration{Name: "Shop.Ports"},
+		Types: []model.Type{{Package: "Shop.Ports", Name: "IStore"}, {Package: "Shop.App", Name: "Service"}},
+	}
+	gitsnapshot.Snapshot{}.BindContext(unit)
+	if unit.PackagePath != "Shop.Ports" || unit.Types[0].Package != "Shop.Ports" || unit.Types[1].Package != "Shop.App" {
+		t.Fatalf("C# namespaces were rebound: %+v", unit)
+	}
+}
+
 func TestTargetsDeletedAndAbsentOnOneSide(t *testing.T) {
 	root := repository(t)
 	put(t, root, "old/Only.java", "package old; class Only {}")
