@@ -1,0 +1,502 @@
+package python
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/Mino829/umlgen/internal/language/langspec"
+	"github.com/Mino829/umlgen/internal/model"
+	"github.com/Mino829/umlgen/internal/relations"
+)
+
+func parse(t *testing.T, source string) *model.SourceUnit {
+	t.Helper()
+	unit, err := ParseSource("/src/app/models.py", []byte(source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return unit
+}
+
+func typeNamed(t *testing.T, unit *model.SourceUnit, name string) model.Type {
+	t.Helper()
+	for _, typ := range unit.Types {
+		if strings.Join(append(append([]string(nil), typ.Enclosing...), typ.Name), ".") == name {
+			return typ
+		}
+	}
+	t.Fatalf("type %s not found in %+v", name, unit.Types)
+	return model.Type{}
+}
+
+func fieldNamed(t *testing.T, typ model.Type, name string) model.Field {
+	t.Helper()
+	for _, field := range typ.Fields {
+		if field.Name == name {
+			return field
+		}
+	}
+	t.Fatalf("field %s not found in %s: %+v", name, typ.Name, typ.Fields)
+	return model.Field{}
+}
+
+func methodNamed(t *testing.T, typ model.Type, name string) model.Method {
+	t.Helper()
+	for _, method := range typ.Methods {
+		if method.Name == name {
+			return method
+		}
+	}
+	t.Fatalf("method %s not found in %s: %+v", name, typ.Name, typ.Methods)
+	return model.Method{}
+}
+
+func TestParseClassKindsAndBases(t *testing.T) {
+	unit := parse(t, `
+from abc import ABC, ABCMeta, abstractmethod
+from enum import Enum
+from typing import Generic, Protocol, TypeVar, final
+import typing
+
+T = TypeVar("T")
+
+class Base: pass
+
+class Child(Base, typing.Generic[T]): pass
+
+class Reader(Protocol[T]):
+    def read(self) -> T: ...
+
+class Closer(Reader[T], Protocol): pass
+
+class Shape(ABC):
+    @abstractmethod
+    def area(self) -> float: ...
+
+class Legacy(metaclass=ABCMeta): pass
+
+class Color(Enum):
+    RED = 1
+    GREEN: int = 2
+    _ignore_ = ["x"]
+    def label(self) -> str: ...
+
+@final
+class Box[U](Base):
+    item: U
+
+class Plain(object): pass
+`)
+	if got := typeNamed(t, unit, "Child"); got.Kind != model.Class || len(got.Extends) != 1 || got.Extends[0].Name != "Base" || got.TypeParameters != "[T]" {
+		t.Errorf("Child = %+v", got)
+	}
+	if got := typeNamed(t, unit, "Reader"); got.Kind != model.Interface || len(got.Extends) != 0 || got.TypeParameters != "[T]" {
+		t.Errorf("Reader = %+v", got)
+	}
+	if got := typeNamed(t, unit, "Closer"); got.Kind != model.Interface || len(got.Extends) != 1 || got.Extends[0].Name != "Reader[T]" {
+		t.Errorf("Closer = %+v", got)
+	}
+	shape := typeNamed(t, unit, "Shape")
+	if shape.Kind != model.Class || !shape.Abstract || len(shape.Extends) != 0 || !methodNamed(t, shape, "area").Abstract {
+		t.Errorf("Shape = %+v", shape)
+	}
+	if got := typeNamed(t, unit, "Legacy"); !got.Abstract {
+		t.Errorf("Legacy = %+v", got)
+	}
+	color := typeNamed(t, unit, "Color")
+	if color.Kind != model.Enum || !reflect.DeepEqual(color.EnumValues, []string{"RED", "GREEN"}) || len(color.Extends) != 0 || len(color.Methods) != 1 {
+		t.Errorf("Color = %+v", color)
+	}
+	box := typeNamed(t, unit, "Box")
+	if !box.Final || box.TypeParameters != "[U]" || !reflect.DeepEqual(box.TypeParameterNames, []string{"T", "U"}) {
+		t.Errorf("Box = %+v", box)
+	}
+	if got := typeNamed(t, unit, "Plain"); len(got.Extends) != 0 {
+		t.Errorf("Plain = %+v", got)
+	}
+	if len(unit.Imports) != 9 {
+		t.Errorf("imports = %+v", unit.Imports)
+	}
+}
+
+func TestParseFieldsAndAttributes(t *testing.T) {
+	unit := parse(t, `
+from dataclasses import InitVar, KW_ONLY, dataclass, field
+from typing import ClassVar, Final, Optional
+
+@dataclass
+class Order:
+    id: int
+    items: list["Item"] = field(default_factory=list)
+    note: str | None = None
+    total: ClassVar[int] = 0
+    secret: InitVar[str] = ""
+    _: KW_ONLY
+    limit: Final[int] = 3
+    __slots__ = ("a",)
+    registry = Registry()
+    plain = 1
+
+class Service:
+    def __init__(self, repo: "Repository", clock, name: str = "x") -> None:
+        self.repo = repo
+        self.clock = clock
+        self._cache: dict[str, Order] = {}
+        self.__notifier = mail.Notifier()
+        self.mixed = Alpha()
+        self.factory = make_thing()
+        self.later = None
+        self.a = self.b = Beta()
+
+    def reset(self) -> None:
+        self.mixed = Gamma()
+        self.later = Delta()
+        self._cache = {}
+
+        def inner(self):
+            self.hidden = Hidden()
+
+    @staticmethod
+    def build() -> None:
+        self.ignored = Ignored()
+`)
+	order := typeNamed(t, unit, "Order")
+	var names []string
+	for _, field := range order.Fields {
+		names = append(names, field.Name)
+	}
+	if want := []string{"id", "items", "note", "total", "limit", "registry", "plain"}; !reflect.DeepEqual(names, want) {
+		t.Fatalf("Order fields = %v, want %v", names, want)
+	}
+	if got := fieldNamed(t, order, "items"); got.Type != "list[Item]" || got.Static || got.Visibility != model.Public {
+		t.Errorf("items = %+v", got)
+	}
+	if got := fieldNamed(t, order, "note"); got.Type != "str | None" {
+		t.Errorf("note = %+v", got)
+	}
+	if got := fieldNamed(t, order, "total"); got.Type != "int" || !got.Static {
+		t.Errorf("total = %+v", got)
+	}
+	if got := fieldNamed(t, order, "limit"); got.Type != "int" || got.Static {
+		t.Errorf("limit = %+v", got)
+	}
+	if got := fieldNamed(t, order, "registry"); got.Type != "Registry" || !got.Static || !got.Inferred {
+		t.Errorf("registry = %+v", got)
+	}
+	if got := fieldNamed(t, order, "plain"); got.Type != "" || !got.Static || got.Inferred {
+		t.Errorf("plain = %+v", got)
+	}
+
+	service := typeNamed(t, unit, "Service")
+	want := map[string]model.Field{
+		"repo":       {Type: "Repository", Inferred: true, Visibility: model.Public, Line: 20},
+		"clock":      {Visibility: model.Public, Line: 21},
+		"_cache":     {Type: "dict[str, Order]", Visibility: model.Protected, Line: 22},
+		"__notifier": {Type: "mail.Notifier", Inferred: true, Visibility: model.Private, Line: 23},
+		"mixed":      {Visibility: model.Public, Line: 24},
+		"factory":    {Visibility: model.Public, Line: 25},
+		"later":      {Type: "Delta", Inferred: true, Visibility: model.Public, Line: 31},
+		"a":          {Type: "Beta", Inferred: true, Visibility: model.Public, Line: 27},
+		"b":          {Type: "Beta", Inferred: true, Visibility: model.Public, Line: 27},
+	}
+	if len(service.Fields) != len(want) {
+		t.Fatalf("Service fields = %+v", service.Fields)
+	}
+	for name, expected := range want {
+		got := fieldNamed(t, service, name)
+		got.Name, got.Source = "", ""
+		if got != expected {
+			t.Errorf("%s = %+v, want %+v", name, got, expected)
+		}
+	}
+}
+
+func TestParseMethods(t *testing.T) {
+	unit := parse(t, `
+from typing import overload
+
+class Repo:
+    def __init__(self, url: str) -> None: ...
+
+    @staticmethod
+    def create(*args: str, **options: int) -> "Repo": ...
+
+    @classmethod
+    def load(cls, path, /, *, strict: bool = False) -> list['Repo']: ...
+
+    @property
+    def size(self) -> int: ...
+
+    @size.setter
+    def size(self, value: int) -> None: ...
+
+    @overload
+    def get(self, key: int) -> int: ...
+    def get(self, key):
+        return key
+
+    async def _fetch[K](self, key: K) -> K | None: ...
+
+    def __len__(self) -> int: ...
+
+    def __private(self): ...
+`)
+	repo := typeNamed(t, unit, "Repo")
+	var names []string
+	for _, method := range repo.Methods {
+		names = append(names, method.Name)
+	}
+	if want := []string{"__init__", "create", "load", "get", "_fetch", "__len__", "__private"}; !reflect.DeepEqual(names, want) {
+		t.Fatalf("methods = %v, want %v", names, want)
+	}
+	if got := methodNamed(t, repo, "__init__"); !got.Constructor || len(got.Parameters) != 1 || got.Parameters[0] != (model.Parameter{Name: "url", Type: "str", Line: 5}) {
+		t.Errorf("__init__ = %+v", got)
+	}
+	create := methodNamed(t, repo, "create")
+	if !create.Static || create.ReturnType != "Repo" || !reflect.DeepEqual(create.Parameters, []model.Parameter{{Name: "*args", Type: "str", Line: 8}, {Name: "**options", Type: "int", Line: 8}}) {
+		t.Errorf("create = %+v", create)
+	}
+	load := methodNamed(t, repo, "load")
+	if !load.Static || load.ReturnType != "list[Repo]" || !reflect.DeepEqual(load.Parameters, []model.Parameter{{Name: "path", Line: 11}, {Name: "strict", Type: "bool", Line: 11}}) {
+		t.Errorf("load = %+v", load)
+	}
+	if got := fieldNamed(t, repo, "size"); got.Type != "int" || got.Static {
+		t.Errorf("size = %+v", got)
+	}
+	if got := methodNamed(t, repo, "get"); len(got.Parameters) != 1 || got.Parameters[0].Type != "" {
+		t.Errorf("get = %+v", got)
+	}
+	fetch := methodNamed(t, repo, "_fetch")
+	if fetch.Visibility != model.Protected || fetch.ReturnType != "K | None" || !reflect.DeepEqual(fetch.TypeParameterNames, []string{"K"}) {
+		t.Errorf("_fetch = %+v", fetch)
+	}
+	if got := methodNamed(t, repo, "__len__"); got.Visibility != model.Public {
+		t.Errorf("__len__ = %+v", got)
+	}
+	if got := methodNamed(t, repo, "__private"); got.Visibility != model.Private {
+		t.Errorf("__private = %+v", got)
+	}
+}
+
+func TestParseTypeText(t *testing.T) {
+	unit := parse(t, `
+class Holder:
+    a: Optional[  "Item" ]
+    b: typing.Optional[x.Item]
+    c: Callable[[int], "Item"]
+    d: Annotated[Item, Field(gt=0)]
+    e: Literal["Item", "b"]
+    f: "list[Item] | None"
+    g: "not a type()"
+    h: tuple[Item, ...]
+    i: dict[str,
+            list[Item]]
+`)
+	holder := typeNamed(t, unit, "Holder")
+	for name, want := range map[string]string{
+		"a": "Optional[Item]", "b": "typing.Optional[x.Item]", "c": "Callable[[int], Item]",
+		"d": "Item", "e": `Literal["Item", "b"]`, "f": "list[Item] | None", "g": `"not a type()"`,
+		"h": "tuple[Item, ...]", "i": "dict[str, list[Item]]",
+	} {
+		if got := fieldNamed(t, holder, name).Type; got != want {
+			t.Errorf("%s type = %q, want %q", name, got, want)
+		}
+	}
+}
+
+func TestMultiplicity(t *testing.T) {
+	for text, want := range map[string]string{
+		"Item": "1", "Optional[Item]": "0..1", "Item | None": "0..1", "None | Item": "0..1",
+		"list[Item]": "*", "List[Item]": "*", "Sequence[Item]": "*", "dict[str, Item]": "*",
+		"list[Item] | None": "*", "Item | Other": "1", "Item | Other | None": "0..1",
+		"typing.Optional[Item]": "0..1", "tuple[Item, ...]": "*",
+	} {
+		if got := relations.Multiplicity(langspec.Python, text); got != want {
+			t.Errorf("Multiplicity(%q) = %s, want %s", text, got, want)
+		}
+	}
+}
+
+func TestParseNestedClassesAndImports(t *testing.T) {
+	unit := parse(t, `
+from __future__ import annotations
+import os.path, json as j
+from . import sibling
+from ..core.base import Base as CoreBase, Mixin
+from .helpers import *
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    from app.repo import Repository
+try:
+    import ujson
+except ImportError:
+    ujson = None
+
+def function():
+    import hidden
+
+class Outer:
+    class Inner:
+        class Leaf: pass
+`)
+	var got []string
+	for _, imported := range unit.Imports {
+		text := imported.Name
+		if imported.Alias != "" {
+			text += " as " + imported.Alias
+		}
+		if imported.Wildcard {
+			text += ".*"
+		}
+		got = append(got, text)
+	}
+	want := []string{"os.path", "json as j", ".sibling", "..core.base.Base as CoreBase", "..core.base.Mixin", ".helpers.*", "typing.TYPE_CHECKING", "app.repo.Repository", "ujson"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("imports = %v, want %v", got, want)
+	}
+	if leaf := typeNamed(t, unit, "Outer.Inner.Leaf"); !reflect.DeepEqual(leaf.Enclosing, []string{"Outer", "Inner"}) {
+		t.Errorf("Leaf = %+v", leaf)
+	}
+	if len(unit.Types) != 3 {
+		t.Errorf("types = %+v", unit.Types)
+	}
+}
+
+func TestParseSyntaxError(t *testing.T) {
+	unit, err := ParseSource("broken.py", []byte("class Broken(:\n    pass\n"))
+	if err == nil || !strings.HasPrefix(err.Error(), "Python syntax error at line 1") {
+		t.Fatalf("err = %v", err)
+	}
+	if len(unit.Diagnostics) != 1 || unit.Diagnostics[0].Code != "syntax-error" {
+		t.Fatalf("diagnostics = %+v", unit.Diagnostics)
+	}
+}
+
+func write(t *testing.T, root string, files ...string) {
+	t.Helper()
+	for _, name := range files {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestModuleNames(t *testing.T) {
+	root := t.TempDir()
+	write(t, root,
+		"regular/proj/app/__init__.py", "regular/proj/app/models/__init__.py", "regular/proj/app/models/user.py",
+		"marked/pyproject.toml", "marked/ns/sub/mod.py", "marked/main.py", "marked/pkg/__init__.py", "marked/pkg/core.py",
+		"layout/setup.cfg", "layout/src/ns/tool.py",
+		"loose/scripts/run.py",
+	)
+	for path, want := range map[string]string{
+		"regular/proj/app/models/user.py":     "app.models.user",
+		"regular/proj/app/models/__init__.py": "app.models",
+		"regular/proj/app/__init__.py":        "app",
+		"marked/ns/sub/mod.py":                "ns.sub.mod",
+		"marked/main.py":                      "main",
+		"marked/pkg/core.py":                  "pkg.core",
+		"layout/src/ns/tool.py":               "ns.tool",
+		"loose/scripts/run.py":                "run",
+	} {
+		unit, err := ParseSource(filepath.Join(root, filepath.FromSlash(path)), []byte("class A: pass\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		BindContext(unit)
+		if unit.Package.Name != want || unit.PackagePath != want || unit.Types[0].Package != want {
+			t.Errorf("%s: module = %q, want %q", path, unit.Package.Name, want)
+		}
+	}
+	if got := DeclaredName("a/b/__init__.py"); got != "b" {
+		t.Errorf("DeclaredName(__init__.py) = %q", got)
+	}
+	if got := DeclaredName("a/b/c.py"); got != "c" {
+		t.Errorf("DeclaredName(c.py) = %q", got)
+	}
+}
+
+func TestBindResolvesRelativeImports(t *testing.T) {
+	exists := func(path string) bool {
+		return strings.HasSuffix(path, filepath.Join("app", "__init__.py")) || strings.HasSuffix(path, filepath.Join("app", "models", "__init__.py"))
+	}
+	source := []byte("from . import x\nfrom .. import y\nfrom ..core import Base\nfrom ... import beyond\nclass A: pass\n")
+	for path, want := range map[string][]string{
+		filepath.FromSlash("/r/app/models/user.py"):     {"app.models.x", "app.y", "app.core.Base", "...beyond"},
+		filepath.FromSlash("/r/app/models/__init__.py"): {"app.models.x", "app.y", "app.core.Base", "...beyond"},
+	} {
+		unit, err := ParseSource(path, source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		Bind(unit, exists, "")
+		var got []string
+		for _, imported := range unit.Imports {
+			got = append(got, imported.Name)
+		}
+		if !reflect.DeepEqual(got, want) || !reflect.DeepEqual(unit.Types[0].Imports, unit.Imports) {
+			t.Errorf("%s imports = %v, want %v", path, got, want)
+		}
+	}
+}
+
+func TestClassRelationsResolveModules(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "pyproject.toml", "shop/__init__.py", "shop/domain.py", "shop/service.py")
+	sources := map[string]string{
+		"shop/domain.py": "class Item: pass\nclass Order:\n    items: list[Item]\n    class Line: pass\n",
+		"shop/service.py": `from .domain import Order as O
+from shop import domain
+import shop.domain
+from external.lib import Thing
+
+class Service:
+    def __init__(self, order: O | None) -> None:
+        self.order = order
+        self.line = domain.Order.Line()
+        self.thing = Thing()
+
+    def items(self) -> list[shop.domain.Item]: ...
+`,
+	}
+	var types []model.Type
+	for name, source := range sources {
+		unit, err := ParseSource(filepath.Join(root, filepath.FromSlash(name)), []byte(source))
+		if err != nil {
+			t.Fatal(err)
+		}
+		BindContext(unit)
+		types = append(types, unit.Types...)
+	}
+	SortTypes(types)
+	analysis := relations.Analyze(relations.Input{Types: types}, true)
+	var got []string
+	for _, relation := range analysis.Relations {
+		inferred := relation.Evidence[0].Inferred
+		got = append(got, strings.Join([]string{relation.From, relation.To, string(relation.Kind), relation.Label, relation.Multiplicity}, " ")+map[bool]string{true: " inferred"}[inferred])
+	}
+	want := []string{
+		"shop.domain.Order shop.domain.Item field items *",
+		"shop.service.Service shop.domain.Item return items *",
+		"shop.service.Service shop.domain.Order field order 0..1 inferred",
+		"shop.service.Service shop.domain.Order parameter __init__(order) 0..1",
+		"shop.service.Service shop.domain.Order.Line field line 1 inferred",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("relations =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	var unresolved []string
+	for _, diagnostic := range analysis.Diagnostics {
+		unresolved = append(unresolved, diagnostic.Reference)
+	}
+	if !reflect.DeepEqual(unresolved, []string{"Thing"}) {
+		t.Errorf("diagnostics = %v", unresolved)
+	}
+}

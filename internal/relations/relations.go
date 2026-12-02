@@ -183,7 +183,8 @@ func (i *Index) Resolve(owner model.Type, reference string) (string, bool) {
 		head, _, dotted := strings.Cut(reference, ".")
 		bound := imported.Name == head || strings.HasSuffix(imported.Name, "."+head)
 		if renamesDeclaration(owner, imported) {
-			// Kotlin's `import a.B as C` binds only C to a.B.
+			// Kotlin's `import a.B as C` and Python's `from a import B as C`
+			// bind only C to a.B.
 			bound = imported.Alias == head
 		}
 		if bound {
@@ -430,7 +431,7 @@ func build(types, known []model.Type, explain bool, resolve func(model.Type, str
 		}
 		for _, field := range t.Fields {
 			add(t, language, field.Type, Field, field.Name, Multiplicity(language, field.Type), Evidence{
-				Member: field.Name, Type: field.Type, Source: field.Source, Line: field.Line,
+				Member: field.Name, Type: field.Type, Source: field.Source, Line: field.Line, Inferred: field.Inferred,
 			})
 		}
 		for _, method := range t.Methods {
@@ -561,8 +562,8 @@ normalized:
 }
 
 // Multiplicity derives a relation's multiplicity from a declared type; the
-// collection and optional names come from language (any registered language
-// when nil).
+// collection, optional and null names come from language (any registered
+// language when nil).
 func Multiplicity(language *langspec.Spec, text string) string {
 	trimmed := strings.TrimSpace(text)
 	if members, nullable := nullableUnion(language, trimmed); nullable {

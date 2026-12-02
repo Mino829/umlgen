@@ -15,6 +15,7 @@ import (
 	"github.com/Mino829/umlgen/internal/golang"
 	"github.com/Mino829/umlgen/internal/javacache"
 	"github.com/Mino829/umlgen/internal/model"
+	"github.com/Mino829/umlgen/internal/python"
 	"github.com/Mino829/umlgen/internal/scanner"
 )
 
@@ -602,5 +603,40 @@ func TestCaseInsensitiveCheckoutsAcceptInvocationDirectorySpelling(t *testing.T)
 		if got := files(pair.After); len(got) != 1 || got[want] == "" {
 			t.Fatalf("targets %q did not select %s: %#v", targets, want, got)
 		}
+	}
+}
+
+// Python module names come from the committed tree's __init__.py and project
+// markers, never from the working tree.
+func TestPythonModulesBindFromSnapshotTree(t *testing.T) {
+	root := repository(t)
+	put(t, root, "pyproject.toml", "[project]\nname = \"shop\"\n")
+	put(t, root, "src/shop/__init__.py", "")
+	put(t, root, "src/shop/order.py", "from .item import Item\nclass Order:\n    item: Item\n")
+	put(t, root, "src/ns/tool.py", "class Tool: pass\n")
+	before := commit(t, root, "python")
+	if err := os.Remove(filepath.Join(root, "src", "shop", "__init__.py")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(root, "pyproject.toml")); err != nil {
+		t.Fatal(err)
+	}
+	pair := load(t, before+".."+before, []string{"src"}, nil)
+	modules := map[string]string{}
+	for _, file := range pair.After.Files {
+		unit, err := python.ParseSource(file.Path, file.Content)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pair.After.BindContext(unit)
+		relative, _ := filepath.Rel(root, file.Path)
+		modules[filepath.ToSlash(relative)] = unit.PackagePath
+		if relative == filepath.Join("src", "shop", "order.py") && unit.Imports[0].Name != "shop.item.Item" {
+			t.Errorf("relative import = %q", unit.Imports[0].Name)
+		}
+	}
+	want := map[string]string{"src/shop/__init__.py": "shop", "src/shop/order.py": "shop.order", "src/ns/tool.py": "ns.tool"}
+	if !reflect.DeepEqual(modules, want) {
+		t.Fatalf("modules = %v, want %v", modules, want)
 	}
 }

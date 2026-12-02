@@ -2,9 +2,9 @@
 
 # umlgen
 
-**Java／Go／C#／TypeScript／Kotlinのソースコードから各種UML図、Compose／Kubernetesの宣言から配置図を生成するCLIツール**
+**Java／Go／C#／TypeScript／Kotlin／Pythonのソースコードから各種UML図、Compose／Kubernetesの宣言から配置図を生成するCLIツール**
 
-umlgenは、Java・Go・C#・TypeScript・Kotlinのソースコードや対応する配置manifestを解析して、編集可能なPlantUMLを生成します。C#・TypeScript・Kotlinはクラス図・パッケージ依存図・コンポーネント図（Git差分・watchを含む）に対応し、シーケンス図・アクティビティ図・状態遷移図はJava／Goのみです。解析はローカルで行います。明示的にserverレンダラーを選んだ場合のみ、生成済みPlantUMLを外部送信します。配置図は環境変数・Secret／ConfigMapの値を取り込みません。
+umlgenは、Java・Go・C#・TypeScript・Kotlin・Pythonのソースコードや対応する配置manifestを解析して、編集可能なPlantUMLを生成します。C#・TypeScript・Kotlin・Pythonはクラス図・パッケージ依存図・コンポーネント図（Git差分・watchを含む）に対応し、シーケンス図・アクティビティ図・状態遷移図はJava／Goのみです。解析はローカルで行い、対象コードをimport・ビルド・実行しません。明示的にserverレンダラーを選んだ場合のみ、生成済みPlantUMLを外部送信します。配置図は環境変数・Secret／ConfigMapの値を取り込みません。
 
 最新安定版は[v0.7.2](https://github.com/Mino829/umlgen/releases/tag/v0.7.2)です。Java／Goのクラス関係を2つのGitコミット間で比較でき、クラス差分の省略リビジョンと大文字・混在拡張子の扱いも修正しました。[変更点](docs/next-steps.md#v072公開安定版)を参照してください。
 
@@ -23,6 +23,9 @@ umlgen class . --language typescript
 
 # Kotlinプロジェクトのクラス図を生成
 umlgen class ./src/main/kotlin --language kotlin
+
+# Pythonプロジェクトのクラス図を生成
+umlgen class . --language python
 ```
 
 ## 🎬 紹介動画
@@ -101,6 +104,7 @@ umlgen class ./src --include com.example.service
 - **C#**: class／package／componentはTree-sitterによる構文解析（.NET SDK・プロジェクト設定は不要、読まない）。sequence／activity／stateは未対応
 - **TypeScript**: class／package／componentはTree-sitterのTypeScript／TSX文法。import・barrel・`tsconfig.json`の`paths`をたどってファイル単位で型を解決。sequence／activity／stateは未対応
 - **Kotlin**: class／package／componentはTree-sitter（`.kt`のみ。`*.kts`のビルドスクリプトは対象外）。sequence／activity／stateは未対応
+- **Python**: class／package／componentはTree-sitter。型注釈から関係を作り、対象コードをimport・実行しない。sequence／activity／stateは未対応
 
 ### 🎨 柔軟な出力
 - PlantUML（編集可能）
@@ -134,6 +138,7 @@ umlgen class ./src --include com.example.service
 
 - Tree-sitter JavaによるAST解析
 - Go標準ASTによるGoソース解析
+- Tree-sitter PythonによるPythonソース解析（Protocol、ABC、Enum、dataclass、型注釈、相対import）
 - class、interface、annotation、enum、recordの抽出
 - Goのstruct、interface、field、methodの抽出
 - Goのembeddingと暗黙的なinterface実装の関係生成
@@ -273,6 +278,9 @@ umlgen class ./web --language typescript
 # Kotlin（.ktがあれば自動判定。Javaと混在する場合は明示）
 umlgen class ./src/main/kotlin --language kotlin
 
+# pyproject.toml・setup.py・setup.cfgやソースからPythonを自動判定。言語の明示も可能
+umlgen class . --language python
+
 # 出力先を指定
 umlgen class ./src/main/java -o docs/domain.puml
 
@@ -302,7 +310,7 @@ umlgen class ./src --exclude test --exclude generated
 
 `--exclude`のパスは対象パスからの相対で照合し、どの深さのパス成分の並びにも一致します。`./gen`・`gen/`・Windowsの`\`区切りは`gen`と同じに正規化します。現在のディレクトリから見た対象の表記で始めることもでき（`umlgen class src --exclude src/generated`）、この場合も対象より下の成分まで一致したときだけ除外します。対象自身・その親ディレクトリ名・現在のディレクトリより上には照合しません。絶対パスはその場所と配下だけを除外します。対象ディレクトリ自体がsymlinkならリンク先を走査し、出力パスと除外は指定した対象の表記（例: `srclink`）を基準にします。対象より下のsymlinkはたどりません。
 
-既定で`.git`・`.idea`・`.vscode`・`node_modules`・`vendor`をどの深さでも除外します。ビルド出力の`build`・`out`・`target`もどの深さでも除外しますが、上位に`src`ディレクトリがあれば（`src/main/java/com/acme/adapter/out`など）残します。`src`の有無はGitリポジトリ内ならリポジトリのroot、外なら現在のディレクトリ（その外では絶対パス）から下で判定します。`src`の外にあるGoの`internal/out`などは既定で除外されるため、必要ならそのディレクトリを対象に指定します。Goのソースは、Goのツールチェーンと同じく`testdata`ディレクトリの配下と、対象より下で`_`または`.`で始まるディレクトリ・ファイルも除外します（このリポジトリの`testdata/state/go`など）。
+既定で`.git`・`.idea`・`.vscode`・`node_modules`・`vendor`をどの深さでも除外します。ビルド出力の`build`・`out`・`target`もどの深さでも除外しますが、上位に`src`ディレクトリがあれば（`src/main/java/com/acme/adapter/out`など）残します。`src`の有無はGitリポジトリ内ならリポジトリのroot、外なら現在のディレクトリ（その外では絶対パス）から下で判定します。`src`の外にあるGoの`internal/out`などは既定で除外されるため、必要ならそのディレクトリを対象に指定します。Goのソースは、Goのツールチェーンと同じく`testdata`ディレクトリの配下と、対象より下で`_`または`.`で始まるディレクトリ・ファイルも除外します（このリポジトリの`testdata/state/go`など）。Pythonのソースは、どの深さでも`__pycache__`・`.venv`・`venv`・`site-packages`の配下を除外します。この除外はPythonのファイルだけに適用し、同じ名前のディレクトリにあるJava／Goのソースは残します。
 
 `--title`は表示用のリテラルです。改行・制御文字は空白にし、PlantUMLの指令・Creole／HTML・プリプロセッサー関数として解釈される文字はエスケープします。生成PlantUMLの表記が変わっても、画像には入力した記号を表示します。
 
@@ -596,7 +604,7 @@ components:
     provides: [Storage]
 ```
 
-- 各selectorは必須`language: go|java|csharp|typescript|kotlin`と、1つ以上の制約を持ちます。行内はAND、同じcomponent内の複数行はOR。`package_prefix`はGo・TypeScriptの`/`・Java／C#／Kotlinの`.`の区切り単位で一致し、`api`は`api2`を含みません。glob・正規表現ではありません。C#の`package_prefix`はnamespaceの接頭辞です。TypeScriptのpackage名は`shop/src/domain`のようなディレクトリpackageです（[TypeScript](#typescript)）。
+- 各selectorは必須`language: go|java|csharp|typescript|kotlin|python`と、1つ以上の制約を持ちます。行内はAND、同じcomponent内の複数行はOR。`package_prefix`はGo・TypeScriptの`/`・Java／C#／Kotlin／Pythonの`.`の区切り単位で一致し、`api`は`api2`を含みません。glob・正規表現ではありません。C#の`package_prefix`はnamespaceの接頭辞です。TypeScriptのpackage名は`shop/src/domain`のようなディレクトリpackageです（[TypeScript](#typescript)）。
 - `go_module`は取得した`go.mod`のmoduleパスとの完全一致で、Go専用です。Java module・Maven／Gradle・`go.work`・依存ライブラリ一覧は解析しません。
 - `source_root`は境界YAMLからの相対パスまたは絶対パスで、**解析文脈の物理rootとの完全一致**です。Goはmodule root（moduleなしはpackage directory）、Java／C#／Kotlinは選択targetのroot（単一ファイルなら親directory）。任意のサブdirectory配下を選ぶ条件ではありません。symlink・同一filesystem上の大小文字aliasを同じ物理rootとして扱い、空白・角括弧等は文字どおりのパスです。存在しない通常の将来rootは未使用診断になります。
 - 複数componentに所属するpackageは終了コード2で旧図を保持します。境界YAMLの欠落・読み込み失敗は終了コード1、内容の不正は2です。先勝ち・最長prefix優先はありません。同じcomponentの複数selectorに一致することは許容します。未割当packageは文脈別の独立ノード、未使用境界は空ノードと診断で残します。外部packageをcomponentへ所属させません。
@@ -678,7 +686,7 @@ diagrams:
 
 ## 保存に追従するwatch
 
-`watch`はJava／Go／C#／TypeScript／Kotlinの**class／package図**を継続再生成します。既定はclass。既存の解析キャッシュ・設定・図別flagを再利用し、ソースや任意のhook／buildを実行しません。TypeScriptでは祖先の`package.json`・`tsconfig.json`の変更にも追従します（`extends`先の別名の設定ファイルは監視しません）。
+`watch`はJava／Go／C#／TypeScript／Kotlin／Pythonの**class／package図**を継続再生成します。既定はclass。既存の解析キャッシュ・設定・図別flagを再利用し、ソースや任意のhook／buildを実行しません。TypeScriptでは祖先の`package.json`・`tsconfig.json`の変更にも追従します（`extends`先の別名の設定ファイルは監視しません）。
 
 ```bash
 # classは省略可能。設定変更・追加・削除・renameにも追従
@@ -706,7 +714,7 @@ umlgen watch class ./src --interval 1s --debounce 300ms --verbose
 
 ## 解析キャッシュ
 
-class／package／componentのJava／Go／C#／TypeScript／Kotlin構文解析結果はOSのユーザーキャッシュ領域へ保存され、変更のない2回目以降の実行で再利用されます。キャッシュキーはファイル内容、umlgenバージョン、言語別解析スキーマだけで決まります。解析対象・exclude・出力先・表示設定は構文解析の結果に影響しないためキーに含めず、それらを変えた場合や`watch`でも同じエントリーを再利用します。componentの境界・module情報は実行ごとに現在の入力へ適用します。sequence／activity／stateはこのキャッシュを使用せず、取得した現在の入力から毎回意味解析します。
+class／package／componentのJava／Go／C#／TypeScript／Kotlin／Python構文解析結果はOSのユーザーキャッシュ領域へ保存され、変更のない2回目以降の実行で再利用されます。キャッシュキーはファイル内容、umlgenバージョン、言語別解析スキーマだけで決まります。解析対象・exclude・出力先・表示設定は構文解析の結果に影響しないためキーに含めず、それらを変えた場合や`watch`でも同じエントリーを再利用します。componentの境界・module情報は実行ごとに現在の入力へ適用します。sequence／activity／stateはこのキャッシュを使用せず、取得した現在の入力から毎回意味解析します。
 
 Goではpackage節などの構文情報だけを再利用し、packageパスは各実行で現在の`go.mod`とソースの配置から決定します。同じソースを別moduleへ置いた場合や、`go.mod`のmodule名・配置ディレクトリを変更した場合も、以前のpackageパスを引き継ぎません。祖先に`go.mod`がなければpackage節の名前を使います。TypeScriptも同様に、packageとimport先のファイルは各実行で現在の`package.json`・`tsconfig.json`とファイル配置から決定します。解析スキーマが変わった場合、旧エントリーは自動的にmissになります。
 
@@ -755,11 +763,11 @@ umlgen class ./src \
 - `return`
 - `all`
 
-`List<User>`、`User[]`、Goの`[]User`や`map[string]User`は`*`、`Optional<User>`は`0..1`として関係線へ出力されます。
+`List<User>`、`User[]`、Goの`[]User`や`map[string]User`、Pythonの`list[User]`は`*`、`Optional<User>`、Pythonの`Optional[User]`や`User | None`は`0..1`として関係線へ出力されます。
 
 ### 関係線の根拠を確認する
 
-`--explain`は、生成した関係線の種類・意味、解決先、根拠となった型・メンバー、ソースファイルと1始まりの宣言行番号に加え、宣言のソース抜粋と解析状況を標準出力へ表示します。Java／Go／C#／TypeScript／Kotlinに対応し、通常の`.puml`や画像の内容は変更しません。
+`--explain`は、生成した関係線の種類・意味、解決先、根拠となった型・メンバー、ソースファイルと1始まりの宣言行番号に加え、宣言のソース抜粋と解析状況を標準出力へ表示します。Java／Go／C#／TypeScript／Kotlin／Pythonに対応し、通常の`.puml`や画像の内容は変更しません。Pythonの`self.x = Foo()`などからの推定属性は、注釈による宣言と区別して表示します。
 
 ```bash
 # 図を生成しながら、関係線の理由も読む
@@ -807,7 +815,7 @@ go run ./cmd/umlgen class ./src --focus UserService --depth 0 --explain --quiet
 
 ## Git差分からクラス図を生成
 
-変更されたJava／Go／C#／TypeScript／Kotlin型と、その周辺の型だけを生成します。
+変更されたJava／Go／C#／TypeScript／Kotlin／Python型と、その周辺の型だけを生成します。
 
 ```bash
 # 直前の状態との差分
@@ -828,7 +836,7 @@ umlgen diff main...HEAD --report relationships --language go --explain
 
 `--report relationships`は、2つのGitコミット間のクラス関係の追加・削除・根拠の変更・不確定を標準出力へテキストで出力します。作業ツリーは使わず、`--diagram`や画像・出力先・focus・探索系のflagとは併用できません。
 
-差分図では追加を緑、変更を黄色、削除を赤で表示します。削除されたJava／Go／C#／TypeScript／KotlinファイルもGit履歴から読み込んで図に含めます。TypeScriptの型はファイル単位で識別するため、別ファイルへ移動した型は削除と追加として表示します。デフォルト出力先は`change-diagram.puml`です。
+差分図では追加を緑、変更を黄色、削除を赤で表示します。削除されたJava／Go／C#／TypeScript／Kotlin／PythonファイルもGit履歴から読み込んで図に含めます。TypeScriptの型はファイル単位で識別するため、別ファイルへ移動した型は削除と追加として表示します。デフォルト出力先は`change-diagram.puml`です。
 
 大文字小文字を区別しないcheckout（Gitの`core.ignorecase`が有効。Windowsや既定のmacOS）では、対象パスや作業ディレクトリの表記がGitのパスと大文字小文字だけ異なっても、Gitの表記に合わせて照合します（class差分・package差分・関係レポート共通）。完全一致がなく、大文字小文字だけ異なるGitパスが複数ある対象はエラーです。
 
@@ -943,7 +951,7 @@ diagrams:
     mapping_config: ""
 ```
 
-`language`は`auto`、`java`、`go`、`csharp`、`typescript`、`kotlin`から選択できます。`auto`は対象ファイルと`go.mod`、`pom.xml`、Gradle設定、`*.csproj`／`*.sln`／`*.slnx`、`tsconfig.json`、`package.json`から判定します。複数の言語が混在して判定できない場合は、`--language`または設定ファイルで明示してください。
+`language`は`auto`、`java`、`go`、`csharp`、`typescript`、`kotlin`、`python`から選択できます。`auto`は対象ファイルと`go.mod`、`pom.xml`、Gradle設定、`*.csproj`／`*.sln`／`*.slnx`、`tsconfig.json`、`package.json`、`pyproject.toml`／`setup.py`／`setup.cfg`から判定します。複数の言語が混在して判定できない場合は、`--language`または設定ファイルで明示してください。
 
 優先順位は、コマンドライン、設定ファイル、デフォルト値の順です。設定ファイルはカレントディレクトリの`.umlgen.yaml`で、`--config`を指定した場合はそのファイルだけを読みます（`.umlgen.yaml`とは併用しません）。`--config`で指定したファイルが存在しない場合はエラーです。コマンドラインで明示した値は空文字でも設定より優先します（例: `--language ""`は`auto`）。`--format`、`--language`、`--renderer`は前後の空白と大文字・小文字を区別しません。全コマンドとwatchで同じ規則と同じエラー文を使います。
 
@@ -1153,6 +1161,40 @@ JavaとKotlinが混在するリポジトリでも、1回の実行で解析する
 
 互換性は、Gradleで一般的な`src/main/kotlin`構成を模した複数モジュールfixtureと、生成PlantUML（class図・package図）のgolden testで継続的に確認します。
 
+### Python
+
+Pythonの宣言構文はTree-sitter Pythonの構文木から取得します。対象コードをimport・実行せず、依存パッケージもダウンロードしません。関係線は型注釈から作るため、注釈の無いコードでは関係線が出ません（関係が無い証拠ではありません）。対象は`.py`ファイルで、`.pyi`スタブは解析しません。`--language auto`では`.py`ファイル、または`pyproject.toml`・`setup.py`・`setup.cfg`からPythonを選びます。
+
+```bash
+# クラス図とmodule依存図
+umlgen class . --language python --show-relation-labels
+umlgen package . --language python --dependency-source both --external show
+
+# 型注釈と代入からの推定を根拠付きで確認
+umlgen class . --language python --focus shop.service.orders.OrderService --explain
+```
+
+- module名はファイルの場所から決めます。`__init__.py`のあるディレクトリ（通常のpackage）にあるファイルは、最も外側のpackageの親を基準にします（pylint・mypyと同じ）。`__init__.py`の無いディレクトリ（namespace package）にあるファイルは、最も近い`pyproject.toml`・`setup.py`・`setup.cfg`のディレクトリ（ファイルがその`src`配下にあれば`src`）を基準にします。どちらにも当たらないファイルはファイル名だけのtop-level moduleです。Git差分ではcommit内の`__init__.py`とマーカーだけで判定します。
+- クラス図のpackageとpackage図のノードはmoduleです（`shop/domain/order.py`は`shop.domain.order`、`shop/domain/__init__.py`は`shop.domain`）。`--include shop.domain`はmodule名の接頭辞で絞り込みます。外部のimportは`os`・`requests`のようなtop-level名で表示します。
+- 相対import（`from . import x`、`from ..a import B`）はmodule名から絶対名に直します。top-level packageより上を指す相対importは未解決のまま残します。`import a.b as c`と`from m import A as B`の別名、`from m import *`、moduleの先頭にある`if TYPE_CHECKING:`・`try`ブロック内のimportも解決に使います。関数内のimportは使いません。
+- `class X(Protocol)`はinterface、`ABC`を継承するか`metaclass=ABCMeta`を指定したclassはabstract class、`Enum`・`IntEnum`・`StrEnum`・`Flag`などを継承するclassはenumとして表示します。`@final`はfinalです。`Generic[T]`・`Protocol[T]`・`class Box[T]`の型パラメーターは`Box[T]`と表示し、moduleの`TypeVar`・`ParamSpec`の名前を実型へ結び付けません。その他の基底classは継承関係です。
+- class本体の注釈付き属性（dataclassのfieldを含む）はインスタンス属性、`ClassVar[...]`と注釈の無いclass属性はstaticとして表示します。`Final[...]`は中の型を表示し、`InitVar`・`KW_ONLY`は属性にしません。
+- メソッド内の`self.x: Foo = ...`は注釈どおりの属性です。`self.x = Foo()`（大文字で始まるclassの呼び出し）と、注釈付きの引数をそのまま代入する`self.x = repo`は推定（Inferred）の属性として表示し、`--explain`・関係レポート・package図では推定として区別します。同じ属性へ異なる型を代入する場合と、`make_repo()`のような関数呼び出しは型を付けません。
+- `@staticmethod`・`@classmethod`はstaticメソッド（`self`／`cls`は引数に含めない）、`@property`・`@cached_property`は属性、`@abstractmethod`はabstractメソッドです。`@overload`の宣言とsetter／deleterは重ねて表示しません。`__init__`はコンストラクター、`_name`はprotected、`__name`（dunderを除く）はprivateです。
+- `Optional[X]`・`X | None`は多重度`0..1`、`list[X]`・`List[X]`・`Sequence[X]`・`set[X]`・`tuple[X, ...]`・`dict[K, X]`などは`*`です（`list[X] | None`は`*`）。`'Foo'`のような文字列の前方参照は引用符を外して解決し、`Annotated[X, ...]`は`X`として表示します。
+- 入れ子のclassは`Outer.Inner`として表示します。
+
+現在、次の要素はPythonの解析対象外です。
+
+- sequence／activity／state図（指定すると終了コード2の引数エラー）
+- `__init__.py`での再export（`from .order import Order`）を経由した`from shop.domain import Order`の追跡。未解決参照として`--explain`に表示し、推測で関係線を作りません
+- 型注釈の無い引数・戻り値・属性の型推論（上記の代入からの推定を除く）
+- 型エイリアス（`type X = ...`、`X: TypeAlias = ...`）の展開、関数内のローカルclass、デコレーター・メタクラス・フレームワークが生成するメンバー
+- 実行時の`sys.path`・`PYTHONPATH`・インストール済みパッケージ
+- watchでの`pyproject.toml`などのマーカー追加・削除の監視（ソースの変更時に新しいmodule名で再生成します）
+
+互換性は、通常package、相対import、Protocol、ABC、Enum、dataclass、推定属性を含むPython fixtureと、生成PlantUMLのgolden testで継続的に確認します。
+
 ## 🔧 トラブルシューティング
 
 ### `umlgen`コマンドが見つからない
@@ -1199,6 +1241,12 @@ umlgen class ./src --verbose
 
 - ポインタレシーバーのメソッドは、ポインタ型のみが実装と判定されます
 - 値型とポインタ型の両方で実装と判定したい場合は、値レシーバーを使用してください
+
+### Pythonの関係線が少ない
+
+- 関係線は型注釈から作ります。引数・戻り値・属性に注釈を付けると関係が表示されます
+- `--explain`で未解決の参照を確認できます。`__init__.py`で再exportした名前は、定義したmodule（`from shop.domain.order import Order`）からimportすると解決できます
+- `import`の名前がmodule名と一致しない場合は、[module名の決め方](#python)を確認してください
 
 ### キャッシュをクリアしたい
 

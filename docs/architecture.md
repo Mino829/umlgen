@@ -133,8 +133,8 @@ watchは安定した入力観測後に同じclass／package処理をステージ
 
 plugin基盤は作らず、次の登録箇所を明示的に追加する。Java／Goの出力とgoldenは変えない。
 
-1. [langspec](../internal/language/langspec/langspec.go)に`Spec`を定義して`registry`へ追加する。組み込み型と多重度の型名はその言語用に新しく宣言し、Java／Goの共有表を流用しない。これだけで設定のallow-list、`--language`のhelp／エラー文、自動検出、Git diffのpathspec、Git snapshot／watchの入力選択、構文cacheのディレクトリ、`Evidence.Language`、PlantUMLのpackage区切りが追従する。
-2. [language](../internal/language/language.go)に`Parser`を実装して`parsers`へ追加する。`ParseSource`は内容だけに依存させ（cacheの前提）、filesystem文脈は`BindContext`で与える。`RecoverDeclaredPackage`、`Link`（ファイル単位の名前空間を持つ言語だけが使う）、`Finalize`、`CacheSchema`も実装する。`TestEveryRegisteredLanguageHasParser`が登録漏れを検出する。`ModuleFile`を使う言語は、Git比較用の[gitsnapshot](../internal/gitsnapshot/snapshot.go)の`BindContext`（Go moduleとTypeScriptのproject marker／tsconfig）も拡張する。
+1. [langspec](../internal/language/langspec/langspec.go)に`Spec`を定義して`registry`へ追加する。組み込み型と多重度の型名はその言語用に新しく宣言し、Java／Goの共有表を流用しない。`A | None`のようなunionで多重度を`0..1`にする型名は`NullTypes`、その言語のファイルだけを除外するディレクトリ（Pythonの`.venv`など）は`ToolDirectories`に宣言する。これだけで設定のallow-list、`--language`のhelp／エラー文、自動検出、Git diffのpathspec、Git snapshot／watchの入力選択、構文cacheのディレクトリ、`Evidence.Language`、PlantUMLのpackage区切りが追従する。
+2. [language](../internal/language/language.go)に`Parser`を実装して`parsers`へ追加する。`ParseSource`は内容だけに依存させ（cacheの前提）、filesystem文脈は`BindContext`で与える。`RecoverDeclaredPackage`、`Link`（ファイル単位の名前空間を持つ言語だけが使う）、`Finalize`、`CacheSchema`も実装する。`TestEveryRegisteredLanguageHasParser`が登録漏れを検出する。`ModuleFile`を使う言語や、Pythonのmodule名のようにファイルの場所からpackageを決める言語は、Git比較用の[gitsnapshot](../internal/gitsnapshot/snapshot.go)の`BindContext`（Go module、TypeScriptのproject marker／tsconfig、Pythonの`__init__.py`／project marker）も拡張し、作業ツリーではなくcommit内のファイルだけで束縛する。
 3. package図・component図には[packagegraph](../internal/packagegraph/resolve.go)の`resolvers`へimportと型参照の解決を追加する。未登録の言語は`unsupported source language`で失敗する。
 4. sequence／activity／stateには[cli](../internal/cli/languages.go)の`semanticBackends`へ解析を追加する。未登録の言語は終了コード2の引数エラーになり、他言語のbackendへは流れない。
 5. 言語固有の説明文（`internal/explain`、sequence凡例）は必要な場合だけ追加する。

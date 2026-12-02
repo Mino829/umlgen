@@ -14,7 +14,7 @@ on:
         default: both
         type: string
       language:
-        description: Source language (java, go, csharp, typescript, or kotlin)
+        description: Source language (java, go, csharp, typescript, kotlin, or python)
         required: false
         default: java
         type: string
@@ -218,10 +218,15 @@ jobs:
                   pattern: /^[\p{ID_Start}_][\p{ID_Continue}_]*(?:\.[\p{ID_Start}_][\p{ID_Continue}_]*)*$/u,
                   description: 'one Kotlin package prefix',
                 }],
+                // Python modules are dotted names bound from file locations.
+                ['python', {
+                  pattern: /^[\p{ID_Start}_][\p{ID_Continue}]*(?:\.[\p{ID_Start}_][\p{ID_Continue}]*)*$/u,
+                  description: 'one Python module prefix',
+                }],
               ]);
               const language = process.env.INPUT_LANGUAGE;
               if (!includeSyntax.has(language)) {
-                fail('Workflow language must be java, go, csharp, typescript, or kotlin.');
+                fail('Workflow language must be java, go, csharp, typescript, kotlin, or python.');
               }
               const defaultDepthText = process.env.INPUT_DEPTH;
               const defaultDepth = Number(defaultDepthText);

@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/Mino829/umlgen/internal/language/langspec"
 )
 
 // Tool and dependency directories are skipped at any depth. Build output names
@@ -27,6 +29,7 @@ func SourceFiles(targets, excludes []string, extensions ...string) ([]string, er
 	for _, extension := range extensions {
 		supported[strings.ToLower(extension)] = true
 	}
+	languageTools := sharedToolDirectories(extensions)
 	var files []string
 	seen := map[string]bool{}
 	for _, target := range targets {
@@ -66,7 +69,7 @@ func SourceFiles(targets, excludes []string, extensions ...string) ([]string, er
 				return err
 			}
 			if entry.IsDir() {
-				if scope.ExcludedDirectory(relative) {
+				if languageTools[entry.Name()] || scope.ExcludedDirectory(relative) {
 					return filepath.SkipDir
 				}
 				return nil
@@ -88,6 +91,26 @@ func SourceFiles(targets, excludes []string, extensions ...string) ([]string, er
 	}
 	sort.Strings(files)
 	return files, nil
+}
+
+// sharedToolDirectories returns the language tool directories that hold no
+// input of any requested extension, so the walk need not descend into them.
+func sharedToolDirectories(extensions []string) map[string]bool {
+	var shared map[string]bool
+	for _, extension := range extensions {
+		spec := langspec.ForExtension("file" + extension)
+		if spec == nil {
+			return nil
+		}
+		names := make(map[string]bool, len(spec.ToolDirectories))
+		for _, name := range spec.ToolDirectories {
+			if shared == nil || shared[name] {
+				names[name] = true
+			}
+		}
+		shared = names
+	}
+	return shared
 }
 
 // WalkDir walks the directory target like filepath.WalkDir, but follows target
@@ -183,10 +206,27 @@ func (s Scope) ExcludedDirectory(relative string) bool {
 // ExcludedPath reports whether the source file relative, a path below the
 // target root, is excluded. Like the go tool, Go files are ignored below
 // testdata directories, and when they or a directory below the root start with
-// "_" or "."; other sources keep only the exclusion patterns.
+// "_" or "."; files below a tool directory of their language (such as a Python
+// virtualenv) are ignored too. Other sources keep only the exclusion patterns.
 func (s Scope) ExcludedPath(relative string) bool {
 	slash := filepath.ToSlash(relative)
-	return goIgnored(slash) || s.excludedPattern(slash)
+	return goIgnored(slash) || inToolDirectory(slash) || s.excludedPattern(slash)
+}
+
+// inToolDirectory reports whether a directory of slash is a tool directory of
+// the file's language.
+func inToolDirectory(slash string) bool {
+	spec := langspec.ForExtension(slash)
+	if spec == nil || len(spec.ToolDirectories) == 0 {
+		return false
+	}
+	components := strings.Split(slash, "/")
+	for _, component := range components[:len(components)-1] {
+		if spec.IsToolDirectory(component) {
+			return true
+		}
+	}
+	return false
 }
 
 // goIgnored reports whether the go tool ignores the Go file slash.

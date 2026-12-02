@@ -17,6 +17,7 @@ import (
 	"github.com/Mino829/umlgen/internal/kotlin"
 	"github.com/Mino829/umlgen/internal/language/langspec"
 	"github.com/Mino829/umlgen/internal/model"
+	"github.com/Mino829/umlgen/internal/python"
 	"github.com/Mino829/umlgen/internal/scanner"
 	"github.com/Mino829/umlgen/internal/typescript"
 )
@@ -51,6 +52,7 @@ type goParser struct{}
 type csharpParser struct{}
 type typeScriptParser struct{}
 type kotlinParser struct{}
+type pythonParser struct{}
 
 // parsers holds the parser of every langspec language.
 var parsers = map[string]Parser{
@@ -59,6 +61,7 @@ var parsers = map[string]Parser{
 	langspec.CSharp.Name:     csharpParser{},
 	langspec.TypeScript.Name: typeScriptParser{},
 	langspec.Kotlin.Name:     kotlinParser{},
+	langspec.Python.Name:     pythonParser{},
 }
 
 // Register adds p and its Spec to the registries until the returned function
@@ -381,4 +384,31 @@ func (kotlinParser) BindContext(unit *model.SourceUnit) {
 func (kotlinParser) Link([]*model.SourceUnit) {}
 func (kotlinParser) Finalize(types []model.Type, _ bool) []model.Type {
 	return kotlin.Finalize(types)
+}
+
+func (pythonParser) Spec() *langspec.Spec         { return langspec.Python }
+func (pythonParser) Name() string                 { return langspec.Python.Name }
+func (pythonParser) DisplayName() string          { return langspec.Python.DisplayName }
+func (pythonParser) Extensions() []string         { return langspec.Python.Extensions }
+func (pythonParser) MatchesPath(path string) bool { return langspec.Python.MatchesPath(path) }
+func (pythonParser) CacheSchema() string          { return python.SchemaVersion }
+func (pythonParser) ParseFile(path string) (*model.SourceUnit, error) {
+	return python.ParseFile(path)
+}
+func (pythonParser) ParseSource(path string, source []byte) (*model.SourceUnit, error) {
+	return python.ParseSource(path, source)
+}
+
+// RecoverDeclaredPackage names the module from its path, which Python
+// derives the module from even when the source does not parse.
+func (pythonParser) RecoverDeclaredPackage(path string, _ []byte) string {
+	return python.DeclaredName(path)
+}
+func (pythonParser) BindContext(unit *model.SourceUnit) {
+	python.BindContext(unit)
+}
+func (pythonParser) Link([]*model.SourceUnit) {}
+func (pythonParser) Finalize(types []model.Type, _ bool) []model.Type {
+	python.SortTypes(types)
+	return types
 }

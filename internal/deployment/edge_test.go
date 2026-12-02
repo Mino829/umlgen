@@ -152,9 +152,9 @@ func TestBoundaryDefinitionErrorsKeepDetail(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	boundary := deploymentInput(t, "architecture.yaml", "version: 1\ncomponents:\n  - name: api\n    match: [{language: python, package_prefix: app}]\n")
+	boundary := deploymentInput(t, "architecture.yaml", "version: 1\ncomponents:\n  - name: api\n    match: [{language: cobol, package_prefix: app}]\n")
 	_, err = BindComponents(source, boundary, "")
-	if !errors.Is(err, ErrInput) || !errors.Is(err, component.ErrBoundary) || !strings.Contains(err.Error(), `unsupported selector language "python"`) {
+	if !errors.Is(err, ErrInput) || !errors.Is(err, component.ErrBoundary) || !strings.Contains(err.Error(), `unsupported selector language "cobol"`) {
 		t.Fatalf("boundary error lost detail or classification: %v", err)
 	}
 }

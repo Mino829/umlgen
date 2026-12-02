@@ -19,6 +19,7 @@ import (
 	"github.com/Mino829/umlgen/internal/golang"
 	"github.com/Mino829/umlgen/internal/language/langspec"
 	"github.com/Mino829/umlgen/internal/model"
+	"github.com/Mino829/umlgen/internal/python"
 	"github.com/Mino829/umlgen/internal/scanner"
 	"github.com/Mino829/umlgen/internal/typescript"
 )
@@ -42,6 +43,9 @@ type Snapshot struct {
 	// resolution and the project markers and tsconfig files it reads.
 	tree    map[string]entry
 	configs map[string][]byte
+	// pythonPaths holds the absolute paths of the __init__.py and project
+	// marker files that name the snapshot's Python modules.
+	pythonPaths map[string]bool
 }
 
 type Pair struct {
@@ -59,9 +63,10 @@ type target struct {
 }
 
 type selection struct {
-	files   []File
-	oids    []string
-	modules map[string]string // absolute module directory to blob ID
+	files       []File
+	oids        []string
+	modules     map[string]string // absolute module directory to blob ID
+	pythonPaths map[string]bool
 	// configs maps absolute TypeScript marker and tsconfig paths to blob IDs;
 	// it is nil when no TypeScript source is selected.
 	configs map[string]string
@@ -173,7 +178,7 @@ func Load(rangeSpec string, targets, excludes []string) (Pair, error) {
 		}
 	}
 	makeSnapshot := func(revision string, selected selection) Snapshot {
-		snapshot := Snapshot{Revision: revision, Files: selected.files, root: root, modules: map[string]string{}}
+		snapshot := Snapshot{Revision: revision, Files: selected.files, root: root, modules: map[string]string{}, pythonPaths: selected.pythonPaths}
 		for i := range snapshot.Files {
 			snapshot.Files[i].Content = blobs[selected.oids[i]]
 		}
@@ -525,7 +530,7 @@ func selectFiles(root string, tree map[string]entry, targets []target, excludes 
 		paths = append(paths, path)
 	}
 	sort.Strings(paths)
-	result := selection{modules: map[string]string{}}
+	result := selection{modules: map[string]string{}, pythonPaths: map[string]bool{}}
 	for _, path := range paths {
 		absolute := filepath.Join(root, filepath.FromSlash(path))
 		context := filepath.Dir(absolute)
@@ -560,6 +565,22 @@ func selectFiles(root string, tree map[string]entry, targets []target, excludes 
 					markerPath := filepath.ToSlash(filepath.Join(directory, marker))
 					if file, ok := tree[markerPath]; ok && file.kind == "blob" && (file.mode == "100644" || file.mode == "100755") {
 						result.configs[filepath.Join(root, filepath.FromSlash(markerPath))] = file.oid
+					}
+				}
+				if directory == "." {
+					break
+				}
+			}
+		}
+		if langspec.ForExtension(path) == langspec.Python {
+			// Module names depend on which ancestors hold __init__.py or a
+			// project marker in this tree, never on the working tree.
+			names := append([]string{"__init__.py"}, langspec.Python.ProjectMarkers...)
+			for directory := filepath.Dir(filepath.FromSlash(path)); ; directory = filepath.Dir(directory) {
+				for _, name := range names {
+					candidate := filepath.Join(directory, name)
+					if item, ok := tree[filepath.ToSlash(candidate)]; ok && item.kind == "blob" {
+						result.pythonPaths[filepath.Join(root, candidate)] = true
 					}
 				}
 				if directory == "." {
@@ -658,12 +679,18 @@ func readBlobs(root string, needed map[string]bool) (map[string][]byte, error) {
 // BindContext applies snapshot module identities after parsing/cache retrieval.
 // It is pure: no disk reads, current go.mod probing, or temporary extraction.
 // An empty/malformed nearest module masks parent modules, like the Go parser.
+// Python modules are named from the snapshot's own __init__.py and project
+// marker files, searched up to the repository root.
 func (s Snapshot) BindContext(unit *model.SourceUnit) {
 	if unit == nil {
 		return
 	}
 	if unit.Language == langspec.TypeScript.Name {
 		typescript.BindContext(unit, snapshotFiles{root: s.root, tree: s.tree, configs: s.configs})
+		return
+	}
+	if unit.Language == langspec.Python.Name {
+		python.Bind(unit, func(path string) bool { return s.pythonPaths[path] }, s.root)
 		return
 	}
 	unit.PackagePath = unit.Package.Name

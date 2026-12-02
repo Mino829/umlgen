@@ -32,6 +32,8 @@ type resolverIndex struct {
 	files map[string]*model.SourceUnit
 	// filePackages holds the package of each indexed file.
 	filePackages map[*model.SourceUnit]PackageID
+	// pythonNamespaces memoizes the analyzed Python module name prefixes.
+	pythonNamespaces map[string]bool
 }
 
 type javaScope struct {
@@ -90,6 +92,12 @@ var resolvers = map[string]languageResolver{
 		resolveImport: (*resolverIndex).resolveTypeScriptImport,
 		resolveType: func(index *resolverIndex, source Source, owner model.Type, reference string, _ bool) resolutionResult {
 			return index.resolveTypeScriptType(source, owner, reference)
+		},
+	},
+	langspec.Python.Name: {
+		resolveImport: (*resolverIndex).resolvePythonImport,
+		resolveType: func(index *resolverIndex, source Source, owner model.Type, reference string, _ bool) resolutionResult {
+			return index.resolvePythonType(source, owner, reference)
 		},
 	},
 }

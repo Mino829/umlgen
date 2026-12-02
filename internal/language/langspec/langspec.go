@@ -72,6 +72,9 @@ type Spec struct {
 	// ImplicitImports are the on-demand namespaces every source file imports
 	// without a declaration, searched after explicit and on-demand imports.
 	ImplicitImports []string
+	// ToolDirectories are directory names whose files are never source inputs
+	// of this language, at any depth below a target, such as virtualenvs.
+	ToolDirectories []string
 }
 
 // Java and Go have always shared one builtin and multiplicity table, so each
@@ -106,6 +109,44 @@ var (
 		"Iterator", "AsyncIterator", "Generator", "AsyncGenerator", "Uppercase", "Lowercase",
 		"Capitalize", "Uncapitalize", "ThisType", "NoInfer",
 	))
+)
+
+// Python declares its own tables: builtin and typing names never resolve to a
+// declaration. Names that projects commonly declare themselves (Counter,
+// Match, Pattern, IO) stay resolvable; unresolved uses remain diagnostics.
+var (
+	pythonTypingNames = []string{
+		"Any", "Optional", "Union", "List", "Dict", "Set", "FrozenSet", "Tuple", "Type",
+		"Callable", "Iterable", "Iterator", "Sequence", "MutableSequence", "Mapping",
+		"MutableMapping", "Collection", "AbstractSet", "MutableSet", "Generator",
+		"AsyncGenerator", "AsyncIterable", "AsyncIterator", "Awaitable", "Coroutine",
+		"Literal", "Final", "ClassVar", "Annotated", "TypeVar", "ParamSpec", "TypeVarTuple",
+		"Generic", "Protocol", "NoReturn", "Never", "Self", "LiteralString", "TypeAlias",
+		"TypeGuard", "TypeIs", "Required", "NotRequired", "ReadOnly", "Unpack", "Concatenate",
+		"DefaultDict", "Deque", "OrderedDict", "Hashable", "Sized",
+	}
+	pythonAbstractCollections = []string{
+		"Iterable", "Iterator", "Sequence", "MutableSequence", "Mapping", "MutableMapping",
+		"Collection", "Set", "MutableSet", "Generator", "AsyncGenerator", "AsyncIterable",
+		"AsyncIterator", "Awaitable", "Coroutine", "Callable", "Hashable", "Sized",
+	}
+	pythonBuiltinNames = []string{
+		"int", "float", "complex", "str", "bytes", "bytearray", "bool", "object", "None",
+		"type", "memoryview", "range", "slice", "list", "dict", "set", "frozenset", "tuple",
+	}
+	pythonBuiltinTypes = union(
+		set(pythonBuiltinNames...), qualified("builtins.", pythonBuiltinNames),
+		set(pythonTypingNames...), qualified("typing.", pythonTypingNames),
+		qualified("typing_extensions.", pythonTypingNames),
+		qualified("collections.abc.", pythonAbstractCollections),
+		set("deque", "defaultdict", "collections.deque", "collections.defaultdict", "collections.OrderedDict"),
+	)
+	pythonCollectionTypes = set(
+		"list", "List", "set", "Set", "frozenset", "FrozenSet", "tuple", "Tuple", "dict", "Dict",
+		"Sequence", "MutableSequence", "Mapping", "MutableMapping", "Iterable", "Iterator",
+		"Collection", "AbstractSet", "MutableSet", "Generator", "AsyncIterable", "AsyncIterator",
+		"AsyncGenerator", "deque", "Deque", "defaultdict", "DefaultDict", "OrderedDict",
+	)
 )
 
 var (
@@ -209,10 +250,22 @@ var (
 			"kotlin.ranges", "kotlin.sequences", "kotlin.text", "kotlin.jvm", "java.lang",
 		},
 	}
+	Python = &Spec{
+		Name:             "python",
+		DisplayName:      "Python",
+		Extensions:       []string{".py"},
+		ProjectMarkers:   []string{"pyproject.toml", "setup.py", "setup.cfg"},
+		PackageSeparator: ".",
+		BuiltinTypes:     pythonBuiltinTypes,
+		CollectionTypes:  pythonCollectionTypes,
+		OptionalTypes:    set("Optional"),
+		NullTypes:        set("None"),
+		ToolDirectories:  []string{"__pycache__", ".venv", "venv", "site-packages"},
+	}
 )
 
 // registry orders languages in help, error text and detection.
-var registry = []*Spec{Java, Go, CSharp, TypeScript, Kotlin}
+var registry = []*Spec{Java, Go, CSharp, TypeScript, Kotlin, Python}
 
 // All returns the registered languages in registration order. Callers must
 // not modify the result.
@@ -310,6 +363,12 @@ func (s *Spec) IsNullType(name string) bool {
 	return s.has(name, func(l *Spec) map[string]bool { return l.NullTypes })
 }
 
+// IsToolDirectory reports whether files below a directory called name are
+// never source inputs of s.
+func (s *Spec) IsToolDirectory(name string) bool {
+	return slices.Contains(s.ToolDirectories, name)
+}
+
 func (s *Spec) has(name string, table func(*Spec) map[string]bool) bool {
 	if s != nil {
 		return table(s)[name]
@@ -336,6 +395,14 @@ func union(sets ...map[string]bool) map[string]bool {
 		for name := range names {
 			result[name] = true
 		}
+	}
+	return result
+}
+
+func qualified(prefix string, names []string) map[string]bool {
+	result := make(map[string]bool, len(names))
+	for _, name := range names {
+		result[prefix+name] = true
 	}
 	return result
 }

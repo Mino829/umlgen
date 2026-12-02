@@ -1,0 +1,58 @@
+@startuml
+
+package "abc\n[external import path]" as PKG_0 #E7EDF4 {
+}
+package "dataclasses\n[external import path]" as PKG_1 #E7EDF4 {
+}
+package "enum\n[external import path]" as PKG_2 #E7EDF4 {
+}
+package "logging\n[external import path]" as PKG_3 #E7EDF4 {
+}
+package "shop" as PKG_4 {
+}
+package "shop<U+002E>domain" as PKG_5 {
+}
+package "shop<U+002E>domain<U+002E>customer" as PKG_6 {
+}
+package "shop<U+002E>domain<U+002E>order" as PKG_7 {
+}
+package "shop<U+002E>ports" as PKG_8 {
+}
+package "shop<U+002E>service" as PKG_9 {
+}
+package "shop<U+002E>service<U+002E>audit" as PKG_10 {
+}
+package "shop<U+002E>service<U+002E>orders" as PKG_11 {
+}
+package "typing\n[external import path]" as PKG_12 #E7EDF4 {
+}
+PKG_6 --> PKG_1 : types=0; imports=1
+PKG_7 --> PKG_1 : types=0; imports=1
+PKG_7 --> PKG_2 : types=0; imports=1
+PKG_7 --> PKG_6 : types=1; imports=1
+PKG_7 --> PKG_12 : types=0; imports=1
+PKG_8 --> PKG_0 : types=0; imports=1
+PKG_8 --> PKG_7 : types=3; imports=1
+PKG_8 --> PKG_12 : types=0; imports=1
+PKG_11 --> PKG_3 : types=0; imports=1
+PKG_11 --> PKG_7 : types=2; imports=1
+PKG_11 --> PKG_8 : types=5; imports=1; inferred-only=1
+PKG_11 --> PKG_10 : types=1; imports=1; inferred-only=1
+
+legend bottom
+Dependencies: both; types = declaration relations, imports = source declarations
+Selected analysis scope: 13 packages, 12 dependencies
+Visible: 13 packages, 12 dependencies; hidden: 0 packages, 0 dependencies
+Type relation selection: all
+External import paths: shown; existence/types/build compatibility unverified
+Cycles in selected analysis scope: declared=0; candidate=0
+Cycle groups are SCC member sets, not ordered call paths
+Cycle analysis precedes focus/external hiding; omitted edges may hide the cycle
+Selected-scope diagnostics: unresolved=0; ambiguous=0; syntax failures=0; read failures=0; unsupported=0
+Incomplete/unresolved analysis is not evidence of absent dependencies
+Solid arrows have declaration/import proof; dashed arrows are inferred-only
+Source model only: not compilation, Go import-cycle validation, or runtime behavior
+Build tags/classpath and unselected sources are not evaluated
+endlegend
+
+@enduml

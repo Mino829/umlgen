@@ -140,6 +140,9 @@ func reason(relation relations.Relation, evidence relations.Evidence) string {
 			}
 			return fmt.Sprintf("Kotlin class inheritance: %s extends superclass %s.", relation.From, typeName)
 		}
+		if evidence.Language == "python" {
+			return fmt.Sprintf("Python base class: %s lists %s among its bases.", relation.From, typeName)
+		}
 		return fmt.Sprintf("%s declares %s as a parent type.", relation.From, typeName)
 	case relations.Implementation:
 		if evidence.Inferred {
@@ -150,6 +153,9 @@ func reason(relation relations.Relation, evidence relations.Evidence) string {
 		}
 		return fmt.Sprintf("Explicit implementation: %s declares that it implements %s.", relation.From, typeName)
 	case relations.Field:
+		if evidence.Inferred {
+			return fmt.Sprintf("Inferred attribute %s: assigned a %s value (a constructor call or an annotated parameter), referencing %s. This is syntactic inference from the assignment, not a declared annotation.", member, typeName, relation.To)
+		}
 		return fmt.Sprintf("Field %s holds a value of declared type %s, referencing %s.", member, typeName, relation.To)
 	case relations.Parameter:
 		return fmt.Sprintf("Parameter %s receives a value of declared type %s, referencing %s.", member, typeName, relation.To)

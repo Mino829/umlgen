@@ -152,6 +152,9 @@ type Field struct {
 	Static     bool
 	Source     string `json:"-"`
 	Line       int
+	// Inferred marks a type taken from an assigned value rather than declared,
+	// such as Python's self.x = Foo(); its relations keep Evidence.Inferred.
+	Inferred bool `json:",omitempty"`
 }
 
 type Method struct {
