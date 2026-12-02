@@ -6,7 +6,7 @@
 
 umlgenは、Java・Go・C#・TypeScript・Kotlin・Pythonのソースコードや対応する配置manifestを解析して、編集可能なPlantUMLを生成します。C#・TypeScript・Kotlin・Pythonはクラス図・パッケージ依存図・コンポーネント図（Git差分・watchを含む）に対応し、シーケンス図・アクティビティ図・状態遷移図はJava／Goのみです。解析はローカルで行い、対象コードをimport・ビルド・実行しません。明示的にserverレンダラーを選んだ場合のみ、生成済みPlantUMLを外部送信します。配置図は環境変数・Secret／ConfigMapの値を取り込みません。
 
-最新安定版は[v0.7.2](https://github.com/Mino829/umlgen/releases/tag/v0.7.2)です。Java／Goのクラス関係を2つのGitコミット間で比較でき、クラス差分の省略リビジョンと大文字・混在拡張子の扱いも修正しました。[変更点](docs/next-steps.md#v072公開安定版)を参照してください。
+最新安定版は[v0.8.0](https://github.com/Mino829/umlgen/releases/tag/v0.8.0)です。C#／TypeScript／Kotlin／Pythonに対応し、クラス図の描画と自動設定の読み込みを安全にしました。v0.7.2以前を使っている場合は更新し、未レビューのソースから作った`.puml`は更新後に再生成してください。
 
 ```bash
 # Javaプロジェクトのクラス図を生成
@@ -229,7 +229,7 @@ Go 1.25は[2025年8月公開のリリース版](https://go.dev/doc/go1.25)です
 go install github.com/Mino829/umlgen/cmd/umlgen@latest
 ```
 
-`umlgen version` は `go install` に指定したタグまたはGoの疑似バージョンを表示します。例えば`@v0.7.2`は`0.7.2`と表示します。ただし、v0.7.0だけは `go install` した場合に `0.7.0-dev` と表示されます（配布アーカイブは `0.7.0`）。
+`umlgen version` は `go install` に指定したタグまたはGoの疑似バージョンを表示します。例えば`@v0.8.0`は`0.8.0`と表示します。ただし、v0.7.0だけは `go install` した場合に `0.7.0-dev` と表示されます（配布アーカイブは `0.7.0`）。
 
 ### GitHub Releases
 
@@ -242,7 +242,7 @@ chmod +x umlgen
 mv umlgen ~/.local/bin/
 ```
 
-### v0.7.2の動作環境
+### v0.8.0の動作環境
 
 | 用途 | 要件 |
 | --- | --- |
@@ -254,7 +254,7 @@ mv umlgen ~/.local/bin/
 | SVG／PNG | ローカルPlantUML。server方式は明示選択時だけ送信。PlantUMLのJava要件は意味解析用JDKとは別 |
 | Git差分 | GitをPATHに設定 |
 
-公開版は[v0.7.2 Release](https://github.com/Mino829/umlgen/releases/tag/v0.7.2)から取得し、チェックサムを検証してください。公開前の候補を試す場合だけ、PRのCI artifact `release-assets`を利用します。[macOS](docs/macos-setup.md#公開前の候補版を試す)／[Windows](docs/windows-setup.md#公開前の候補版を試す)を参照してください。
+公開版は[v0.8.0 Release](https://github.com/Mino829/umlgen/releases/tag/v0.8.0)から取得し、チェックサムを検証してください。公開前の候補を試す場合だけ、PRのCI artifact `release-assets`を利用します。[macOS](docs/macos-setup.md#公開前の候補版を試す)／[Windows](docs/windows-setup.md#公開前の候補版を試す)を参照してください。
 
 ## 基本的な使い方
 
@@ -874,7 +874,7 @@ jobs:
       source: src/main/java
 ```
 
-`language`には`java`（既定）、`go`、`csharp`、`typescript`、`kotlin`、`python`を指定できます。既定のCLI v0.7.2はJavaとGoに対応します。ほかの言語は、対応するより新しい公開版を`umlgen-version`で指定してください。既定以外のCLIを使うときは`umlgen-sha256`でLinuxアーカイブのSHA-256も固定できます。本運用ではワークフローの`@main`を完全なcommit SHAなどに固定してください。
+`language`には`java`（既定）、`go`、`csharp`、`typescript`、`kotlin`、`python`を指定できます。`main`のworkflowの既定CLI v0.8.0は全6言語に対応します。`@v0.8.0`でworkflowを固定する場合は、そのタグ内の既定CLIが旧版なので`umlgen-version: v0.8.0`も指定してください。既定以外のCLIを使うときは`umlgen-sha256`でLinuxアーカイブのSHA-256も固定できます。本運用ではワークフローの`@main`を完全なcommit SHAなどに固定してください。
 
 導入方法、入力、Fork Pull Requestのセキュリティ上の注意は[`docs/github-actions.md`](docs/github-actions.md)を参照してください。
 
