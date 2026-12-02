@@ -20,6 +20,7 @@ import (
 	"github.com/Mino829/umlgen/internal/language/langspec"
 	"github.com/Mino829/umlgen/internal/model"
 	"github.com/Mino829/umlgen/internal/scanner"
+	"github.com/Mino829/umlgen/internal/typescript"
 )
 
 // File contains repository-stable absolute paths, not extraction paths. Content
@@ -37,6 +38,10 @@ type Snapshot struct {
 	Files    []File
 	root     string
 	modules  map[string]string
+	// tree and configs serve TypeScript binding: file existence for module
+	// resolution and the project markers and tsconfig files it reads.
+	tree    map[string]entry
+	configs map[string][]byte
 }
 
 type Pair struct {
@@ -57,6 +62,10 @@ type selection struct {
 	files   []File
 	oids    []string
 	modules map[string]string // absolute module directory to blob ID
+	// configs maps absolute TypeScript marker and tsconfig paths to blob IDs;
+	// it is nil when no TypeScript source is selected.
+	configs map[string]string
+	tree    map[string]entry
 }
 
 // Load interprets rev as rev..HEAD, A..B as explicit endpoints, and A...B as
@@ -150,10 +159,18 @@ func Load(rangeSpec string, targets, excludes []string) (Pair, error) {
 		for _, oid := range selected.modules {
 			needed[oid] = true
 		}
+		for _, oid := range selected.configs {
+			needed[oid] = true
+		}
 	}
 	blobs, err := readBlobs(root, needed)
 	if err != nil {
 		return Pair{}, err
+	}
+	for _, selected := range []selection{oldSelection, newSelection} {
+		if err := readTypeScriptConfigs(root, selected, blobs); err != nil {
+			return Pair{}, err
+		}
 	}
 	makeSnapshot := func(revision string, selected selection) Snapshot {
 		snapshot := Snapshot{Revision: revision, Files: selected.files, root: root, modules: map[string]string{}}
@@ -163,9 +180,73 @@ func Load(rangeSpec string, targets, excludes []string) (Pair, error) {
 		for directory, oid := range selected.modules {
 			snapshot.modules[directory] = golang.ModuleName(blobs[oid])
 		}
+		if selected.configs != nil {
+			snapshot.tree = selected.tree
+			snapshot.configs = make(map[string][]byte, len(selected.configs))
+			for path, oid := range selected.configs {
+				snapshot.configs[path] = blobs[oid]
+			}
+		}
 		return snapshot
 	}
 	return Pair{Root: root, Before: makeSnapshot(before, oldSelection), After: makeSnapshot(after, newSelection)}, nil
+}
+
+// readTypeScriptConfigs adds the tsconfig files that the selected ones extend
+// by path within the commit, reading further blobs until the chain closes.
+func readTypeScriptConfigs(root string, selected selection, blobs map[string][]byte) error {
+	if selected.configs == nil {
+		return nil
+	}
+	files := snapshotFiles{root: root, tree: selected.tree}
+	done := make(map[string]bool)
+	for {
+		pending := false
+		needed := map[string]bool{}
+		paths := make([]string, 0, len(selected.configs))
+		for path := range selected.configs {
+			if !done[path] {
+				paths = append(paths, path)
+			}
+		}
+		sort.Strings(paths)
+		for _, path := range paths {
+			if filepath.Base(path) == "package.json" {
+				done[path] = true
+				continue
+			}
+			content, read := blobs[selected.configs[path]]
+			if !read {
+				pending = true
+				continue
+			}
+			done[path] = true
+			for _, parent := range typescript.ConfigExtends(path, content, files) {
+				if _, known := selected.configs[parent]; known || !files.IsFile(parent) {
+					continue
+				}
+				relative, _ := within(root, parent)
+				oid := selected.tree[filepath.ToSlash(relative)].oid
+				selected.configs[parent] = oid
+				pending = true
+				if _, read := blobs[oid]; !read {
+					needed[oid] = true
+				}
+			}
+		}
+		if !pending {
+			return nil
+		}
+		if len(needed) != 0 {
+			more, err := readBlobs(root, needed)
+			if err != nil {
+				return err
+			}
+			for oid, content := range more {
+				blobs[oid] = content
+			}
+		}
+	}
 }
 
 func normalizeTargets(cwd, physicalCwd, root, physicalRoot string, targets []string, foldCase bool) ([]target, error) {
@@ -470,9 +551,49 @@ func selectFiles(root string, tree map[string]entry, targets []target, excludes 
 				}
 			}
 		}
+		if langspec.ForExtension(path) == langspec.TypeScript {
+			if result.configs == nil {
+				result.configs, result.tree = make(map[string]string), tree
+			}
+			for directory := filepath.Dir(filepath.FromSlash(path)); ; directory = filepath.Dir(directory) {
+				for _, marker := range langspec.TypeScript.ProjectMarkers {
+					markerPath := filepath.ToSlash(filepath.Join(directory, marker))
+					if file, ok := tree[markerPath]; ok && file.kind == "blob" && (file.mode == "100644" || file.mode == "100755") {
+						result.configs[filepath.Join(root, filepath.FromSlash(markerPath))] = file.oid
+					}
+				}
+				if directory == "." {
+					break
+				}
+			}
+		}
 	}
 	return result, nil
 }
+
+// snapshotFiles presents one commit's tree to TypeScript binding. Only the
+// collected project markers and tsconfig files have content.
+type snapshotFiles struct {
+	root    string
+	tree    map[string]entry
+	configs map[string][]byte
+}
+
+func (f snapshotFiles) IsFile(path string) bool {
+	relative, ok := within(f.root, path)
+	if !ok || relative == "." {
+		return false
+	}
+	file, exists := f.tree[filepath.ToSlash(relative)]
+	return exists && file.kind == "blob" && (file.mode == "100644" || file.mode == "100755")
+}
+
+func (f snapshotFiles) ReadFile(path string) ([]byte, bool) {
+	content, ok := f.configs[path]
+	return content, ok
+}
+
+func (f snapshotFiles) Boundary(string) string { return f.root }
 
 // readBlobs uses object IDs only, so newline/tab bytes in paths never enter the
 // line-oriented batch protocol. Both snapshots share a single Git process and
@@ -539,6 +660,10 @@ func readBlobs(root string, needed map[string]bool) (map[string][]byte, error) {
 // An empty/malformed nearest module masks parent modules, like the Go parser.
 func (s Snapshot) BindContext(unit *model.SourceUnit) {
 	if unit == nil {
+		return
+	}
+	if unit.Language == langspec.TypeScript.Name {
+		typescript.BindContext(unit, snapshotFiles{root: s.root, tree: s.tree, configs: s.configs})
 		return
 	}
 	unit.PackagePath = unit.Package.Name

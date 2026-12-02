@@ -1,0 +1,63 @@
+@startuml
+
+package "shop/src/domain" as P_1 {
+  interface "Address" as T_shop_src_domain_address_Address {
+  }
+  class "Customer" as T_shop_src_domain_customer_Customer {
+  }
+  enum "Tier" as T_shop_src_domain_customer_Tier {
+  }
+  class "Order" as T_shop_src_domain_order_Order {
+  }
+  interface "OrderLine" as T_shop_src_domain_order_OrderLine {
+  }
+  enum "OrderStatus" as T_shop_src_domain_order_OrderStatus {
+  }
+}
+
+package "shop/src/services" as P_2 {
+  class "OrderService" as T_shop_src_services_order_service_OrderService {
+  }
+  interface "Repository<T extends Entity>" as T_shop_src_services_repository_Repository {
+  }
+}
+
+package "shop/src/shared" as P_3 {
+  class "SystemClock" as T_shop_src_shared_clock_SystemClock {
+  }
+  interface "Auditable" as T_shop_src_shared_entity_Auditable {
+  }
+  abstract class "Entity<ID = string>" as T_shop_src_shared_entity_Entity {
+  }
+}
+
+package "shop/src/ui" as P_4 {
+  class "OrderView" as T_shop_src_ui_OrderView_OrderView {
+  }
+  interface "Props" as T_shop_src_ui_OrderView_Props {
+  }
+}
+
+  T_shop_src_domain_customer_Customer --> "*" T_shop_src_domain_address_Address : field addresses
+  T_shop_src_domain_customer_Customer --> "1" T_shop_src_domain_customer_Tier : field tier
+  T_shop_src_domain_customer_Customer ..> "1" T_shop_src_domain_customer_Tier : parameter Customer(tier)
+  T_shop_src_domain_order_Order --> "*" T_shop_src_domain_order_OrderLine : field lines
+  T_shop_src_domain_order_Order --> "1" T_shop_src_domain_customer_Customer : field customer
+  T_shop_src_domain_order_Order ..> "1" T_shop_src_domain_customer_Customer : parameter Order(customer)
+  T_shop_src_domain_order_Order ..> "1" T_shop_src_domain_order_OrderLine : parameter addLine(line)
+  T_shop_src_services_order_service_OrderService --> "1" T_shop_src_services_repository_Repository : field orders
+  T_shop_src_services_order_service_OrderService --> "1" T_shop_src_shared_clock_SystemClock : field clock
+  T_shop_src_services_order_service_OrderService ..> "*" T_shop_src_domain_order_OrderLine : parameter place(lines)
+  T_shop_src_services_order_service_OrderService ..> "1" T_shop_src_domain_customer_Customer : parameter place(customer)
+  T_shop_src_services_order_service_OrderService ..> "1" T_shop_src_domain_order_Order : parameter status(order)
+  T_shop_src_services_order_service_OrderService ..> "1" T_shop_src_domain_order_Order : returns place
+  T_shop_src_services_order_service_OrderService ..> "1" T_shop_src_domain_order_OrderStatus : returns status
+  T_shop_src_services_order_service_OrderService ..> "1" T_shop_src_services_repository_Repository : parameter OrderService(orders)
+  T_shop_src_services_order_service_OrderService ..> "1" T_shop_src_shared_clock_SystemClock : parameter OrderService(clock)
+  T_shop_src_shared_entity_Auditable <|.. T_shop_src_domain_customer_Customer
+  T_shop_src_shared_entity_Entity <|-- T_shop_src_domain_customer_Customer
+  T_shop_src_shared_entity_Entity <|-- T_shop_src_domain_order_Order
+  T_shop_src_ui_OrderView_Props --> "0..1" T_shop_src_services_order_service_OrderService : field service
+  T_shop_src_ui_OrderView_Props --> "1" T_shop_src_domain_order_Order : field order
+
+@enduml

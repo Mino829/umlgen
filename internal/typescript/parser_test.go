@@ -1,0 +1,279 @@
+package typescript
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/Mino829/umlgen/internal/model"
+)
+
+func parse(t *testing.T, path, source string) *model.SourceUnit {
+	t.Helper()
+	unit, err := ParseSource(path, []byte(source))
+	if err != nil {
+		t.Fatalf("ParseSource(%s): %v", path, err)
+	}
+	return unit
+}
+
+func typeNamed(t *testing.T, unit *model.SourceUnit, name string) model.Type {
+	t.Helper()
+	for _, typ := range unit.Types {
+		if strings.Join(append(append([]string(nil), typ.Enclosing...), typ.Name), ".") == name {
+			return typ
+		}
+	}
+	t.Fatalf("type %s not found in %+v", name, unit.Types)
+	return model.Type{}
+}
+
+func TestParseClassDeclarations(t *testing.T) {
+	unit := parse(t, "/p/src/user.ts", `
+import { Base } from './base';
+export abstract class Entity<ID = string> {
+  protected constructor(public readonly id: ID) {}
+  abstract validate(): boolean;
+  protected abstract audit(at: Date): void;
+}
+export class User<T extends Base> extends Entity<string> implements Named, ns.Auditable {
+  private readonly name: string;
+  address?: Address;
+  roles: Role[] = [];
+  static count = 0;
+  #secret = '';
+  handler = (e: Event) => {};
+  constructor(private repo: Repo, public readonly alias?: string, plain: number, override readonly kind: Kind) { super(''); }
+  get label(): string { return ''; }
+  load<K>(id: K, ...rest: Item[]): Promise<User<T> | undefined> { return null as any; }
+  find(id: string): User;
+  find(id: number): User;
+  find(id: any): User { return this; }
+  static create(): User<Base> { return new User(); }
+}
+class Hidden {}
+`)
+	entity := typeNamed(t, unit, "Entity")
+	if entity.Kind != model.Class || !entity.Abstract || entity.Visibility != model.Public || entity.TypeParameters != "<ID = string>" ||
+		!reflect.DeepEqual(entity.TypeParameterNames, []string{"ID"}) {
+		t.Fatalf("Entity = %+v", entity)
+	}
+	if len(entity.Methods) != 3 || !entity.Methods[0].Constructor || entity.Methods[0].Name != "Entity" ||
+		entity.Methods[0].Visibility != model.Protected || !entity.Methods[1].Abstract || entity.Methods[2].Visibility != model.Protected {
+		t.Fatalf("Entity methods = %+v", entity.Methods)
+	}
+	if len(entity.Fields) != 1 || entity.Fields[0] != (model.Field{Name: "id", Type: "ID", Visibility: model.Public, Source: "/p/src/user.ts", Line: 4}) {
+		t.Fatalf("Entity parameter property = %+v", entity.Fields)
+	}
+
+	user := typeNamed(t, unit, "User")
+	if len(user.Extends) != 1 || user.Extends[0].Name != "Entity<string>" || len(user.Implements) != 2 ||
+		user.Implements[0].Name != "Named" || user.Implements[1].Name != "ns.Auditable" {
+		t.Fatalf("User parents = %+v / %+v", user.Extends, user.Implements)
+	}
+	fields := map[string]model.Field{}
+	var order []string
+	for _, field := range user.Fields {
+		fields[field.Name] = field
+		order = append(order, field.Name)
+	}
+	wantOrder := []string{"name", "address", "roles", "count", "#secret", "handler", "repo", "alias", "kind"}
+	if !reflect.DeepEqual(order, wantOrder) {
+		t.Fatalf("User fields = %v, want %v", order, wantOrder)
+	}
+	for name, want := range map[string]struct {
+		typ        string
+		visibility model.Visibility
+		static     bool
+	}{
+		"name":    {"string", model.Private, false},
+		"address": {"Address | undefined", model.Public, false},
+		"roles":   {"Role[]", model.Public, false},
+		"count":   {"", model.Public, true},
+		"#secret": {"", model.Private, false},
+		"repo":    {"Repo", model.Private, false},
+		"alias":   {"string | undefined", model.Public, false},
+		"kind":    {"Kind", model.Public, false},
+	} {
+		if got := fields[name]; got.Type != want.typ || got.Visibility != want.visibility || got.Static != want.static {
+			t.Errorf("field %s = %+v, want %+v", name, got, want)
+		}
+	}
+	var methods []string
+	for _, method := range user.Methods {
+		var parameters []string
+		for _, parameter := range method.Parameters {
+			parameters = append(parameters, parameter.Name+":"+parameter.Type)
+		}
+		methods = append(methods, method.Name+"("+strings.Join(parameters, ",")+")"+method.ReturnType)
+	}
+	wantMethods := []string{
+		"User(repo:Repo,alias:string | undefined,plain:number,kind:Kind)",
+		"label()string",
+		"load(id:K,rest:Item[])Promise<User<T> | undefined>",
+		"find(id:string)User",
+		"find(id:number)User",
+		"create()User<Base>",
+	}
+	if !reflect.DeepEqual(methods, wantMethods) {
+		t.Fatalf("User methods = %q\nwant %q", methods, wantMethods)
+	}
+	load := user.Methods[2]
+	if !reflect.DeepEqual(load.TypeParameterNames, []string{"T", "K"}) || !user.Methods[5].Static {
+		t.Fatalf("method scopes/static = %+v", user.Methods)
+	}
+	if hidden := typeNamed(t, unit, "Hidden"); hidden.Visibility != model.Package {
+		t.Fatalf("non-exported class visibility = %s, want package", hidden.Visibility)
+	}
+}
+
+func TestParseInterfacesEnumsAliasesAndNamespaces(t *testing.T) {
+	unit := parse(t, "/p/types.ts", `
+export interface Repository<T> extends Reader<T>, Writer<T> {
+  readonly size: number;
+  owner?: User | undefined;
+  find(id: string): T;
+  [key: string]: unknown;
+}
+export enum Color { Red, Green = 2, "Blue" }
+export const enum Flag { On }
+type UserAlias = User;
+type Generic = Box<User>;
+type Shape = { id: string };
+type Either = A | B;
+namespace Outer.Inner { export class Deep {} interface Local {} }
+declare class Ambient { x: number }
+declare module 'augmented' { class Ignored {} }
+declare global { interface Window {} }
+export default class {}
+`)
+	repository := typeNamed(t, unit, "Repository")
+	if repository.Kind != model.Interface || len(repository.Extends) != 2 || repository.Extends[1].Name != "Writer<T>" {
+		t.Fatalf("Repository = %+v", repository)
+	}
+	if len(repository.Fields) != 2 || repository.Fields[1].Type != "User | undefined" || repository.Fields[0].Visibility != model.Public {
+		t.Fatalf("Repository fields = %+v", repository.Fields)
+	}
+	if len(repository.Methods) != 1 || !repository.Methods[0].Abstract || repository.Methods[0].Visibility != model.Public {
+		t.Fatalf("Repository methods = %+v", repository.Methods)
+	}
+	if color := typeNamed(t, unit, "Color"); color.Kind != model.Enum || !reflect.DeepEqual(color.EnumValues, []string{"Red", "Green", "Blue"}) {
+		t.Fatalf("Color = %+v", color)
+	}
+	typeNamed(t, unit, "Flag")
+	for name, target := range map[string]string{"UserAlias": "User", "Generic": "Box<User>", "Shape": "", "Either": ""} {
+		alias := typeNamed(t, unit, name)
+		got := ""
+		if len(alias.Extends) == 1 {
+			got = alias.Extends[0].Name
+		}
+		if alias.Kind != model.Alias || got != target {
+			t.Errorf("alias %s = %+v, want target %q", name, alias, target)
+		}
+	}
+	deep := typeNamed(t, unit, "Outer.Inner.Deep")
+	if deep.Visibility != model.Public || typeNamed(t, unit, "Outer.Inner.Local").Visibility != model.Package {
+		t.Fatalf("namespace members = %+v", unit.Types)
+	}
+	typeNamed(t, unit, "Ambient")
+	for _, typ := range unit.Types {
+		if typ.Name == "Ignored" || typ.Name == "Window" {
+			t.Fatalf("augmentation declaration %s was modelled", typ.Name)
+		}
+	}
+	var codes []string
+	for _, diagnostic := range unit.Diagnostics {
+		codes = append(codes, diagnostic.Code)
+	}
+	want := []string{"unsupported-module-augmentation", "unsupported-global-augmentation", "unsupported-anonymous-declaration"}
+	if !reflect.DeepEqual(codes, want) {
+		t.Fatalf("diagnostics = %v, want %v", codes, want)
+	}
+}
+
+func TestParseImportsAndExports(t *testing.T) {
+	unit := parse(t, "/p/index.ts", `
+import Def, { A, B as C, default as D } from './x';
+import * as ns from '../y';
+import type { T } from '@scope/pkg/sub';
+import './side';
+import fs = require('fs');
+export * from './z';
+export * as zz from './zz';
+export { E, F as G } from './e';
+export { Local as Other, H };
+export default Local;
+export class Local {}
+export default class Named {}
+`)
+	type entry struct {
+		Name, Alias, Symbol string
+		Wildcard, Export    bool
+	}
+	var got []entry
+	for _, imported := range unit.Imports {
+		got = append(got, entry{imported.Name, imported.Alias, imported.Symbol, imported.Wildcard, imported.Export})
+	}
+	want := []entry{
+		{"./x", "Def", "default", false, false},
+		{"./x", "A", "A", false, false},
+		{"./x", "C", "B", false, false},
+		{"./x", "D", "default", false, false},
+		{"../y", "ns", "", true, false},
+		{"@scope/pkg/sub", "T", "T", false, false},
+		{"./side", "", "", false, false},
+		{"fs", "fs", "", true, false},
+		{"./z", "", "", true, true},
+		{"./zz", "zz", "", true, true},
+		{"./e", "E", "E", false, true},
+		{"./e", "G", "F", false, true},
+		{"", "Other", "Local", false, true},
+		{"", "H", "H", false, true},
+		{"", "default", "Local", false, true},
+		{"", "default", "Named", false, true},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("imports =\n%+v\nwant\n%+v", got, want)
+	}
+	if unit.Imports[1].Span != unit.Imports[0].Span || unit.Imports[1].Span.Start.Line != 2 {
+		t.Fatalf("bindings of one declaration must share its span: %+v", unit.Imports[:2])
+	}
+	for _, typ := range unit.Types {
+		if len(typ.Imports) != len(unit.Imports) {
+			t.Fatalf("type %s does not share file imports", typ.Name)
+		}
+	}
+}
+
+func TestParseTSXAndSyntaxErrors(t *testing.T) {
+	unit := parse(t, "/p/App.tsx", `
+interface Props { title: string }
+export class App extends React.Component<Props> {
+  render() { return <div title={this.props.title}>{1}</div>; }
+}
+`)
+	app := typeNamed(t, unit, "App")
+	if len(app.Extends) != 1 || app.Extends[0].Name != "React.Component<Props>" {
+		t.Fatalf("App = %+v", app)
+	}
+	unit, err := ParseSource("/p/bad.ts", []byte("export class {\n"))
+	if err == nil || !strings.Contains(err.Error(), "TypeScript syntax error at line 1") ||
+		len(unit.Diagnostics) != 1 || unit.Diagnostics[0].Code != "syntax-error" {
+		t.Fatalf("syntax error = %v, diagnostics %+v", err, unit.Diagnostics)
+	}
+	if _, err := ParseSource("/p/generic.ts", []byte("const x = <T,>(v: T) => v;\n")); err != nil {
+		t.Fatalf(".ts arrow generic: %v", err)
+	}
+}
+
+func TestFinalizeDropsAliasesAndSorts(t *testing.T) {
+	types := []model.Type{
+		{Module: "p/b", Name: "B", Kind: model.Class},
+		{Module: "p/a", Name: "Alias", Kind: model.Alias},
+		{Module: "p/a", Name: "A", Kind: model.Interface},
+	}
+	got := Finalize(types)
+	if len(got) != 2 || got[0].Name != "A" || got[1].Name != "B" || types[1].Name != "Alias" {
+		t.Fatalf("Finalize = %+v (input %+v)", got, types)
+	}
+}

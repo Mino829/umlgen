@@ -301,11 +301,15 @@ func resolveWatchPlanInputs(req watchRequest) (watchPlan, error) {
 		markerDirectories = make(map[string]bool)
 	}
 	// Module files bind package identity (langspec.Spec.ModuleFile), so they are
-	// observed for every language the configuration can select.
+	// observed for every language the configuration can select, together with
+	// the project markers that also root packages (TypeScript's tsconfig.json).
 	moduleFiles := make(map[string]bool)
 	for _, spec := range langspec.All() {
 		if spec.ModuleFile != "" && (configured == "" || configured == "auto" || configured == spec.Name) {
 			moduleFiles[spec.ModuleFile] = true
+			for _, marker := range spec.ProjectMarkers {
+				moduleFiles[marker] = true
+			}
 		}
 	}
 	watchExcludes := cfg.Exclude

@@ -31,8 +31,9 @@ flowchart TD
 
 ### 構文・宣言の共通部分
 
-- [language.Parser](../internal/language/language.go)は全言語とも`*model.SourceUnit`を返す。Java・C#はTree-sitter、Goは標準`go/parser`を使い、構文エラー時はそのファイルを失敗として扱う。クラス図・package図ではプロジェクトをコンパイルしない。
-- [langspec.Spec](../internal/language/langspec/langspec.go)は言語ごとの静的な事実（名前、表示名、拡張子と除外接尾辞、project marker、module file、package区切り、構造的なinterface実装の有無、C#型namespaceの有無、nullable接尾辞、組み込み型と多重度の型名）を持つ。parserを持たない関係解析・package graph・component・PlantUML・Git／watchの入力選択・設定は、言語名や拡張子を直接比較せずこれを参照する。JavaとGoは互換性のため組み込み型と多重度の表を共有している。
+- [language.Parser](../internal/language/language.go)は全言語とも`*model.SourceUnit`を返す。Java・C#・TypeScriptはTree-sitter、Goは標準`go/parser`を使い、構文エラー時はそのファイルを失敗として扱う。クラス図・package図ではプロジェクトをコンパイルしない。
+- [langspec.Spec](../internal/language/langspec/langspec.go)は言語ごとの静的な事実（名前、表示名、拡張子と除外接尾辞、project marker、module file、package区切り、構造的なinterface実装の有無、C#型namespaceの有無、nullable接尾辞、ファイル単位の名前空間（`FileScopedNames`）、組み込み型と多重度・null許容unionの型名）を持つ。parserを持たない関係解析・package graph・component・PlantUML・Git／watchの入力選択・設定は、言語名や拡張子を直接比較せずこれを参照する。JavaとGoは互換性のため組み込み型と多重度の表を共有している。
+- TypeScriptはファイルがmoduleで、packageはディレクトリ。型の完全名は`Type.Module`（ファイル）を含み、同じディレクトリの同名型を区別する。`BindContext`がimport指定子を解析対象のファイルパス（`Import.Path`）へ束縛し、`Parser.Link`が同じsnapshotの全unitを使って再export・default export・namespace import・単純aliasをたどった名前の束縛を各型の`Imports`へ置く。クラスresolverとpackage graphはこの束縛と自ファイルの宣言だけを使い、同じディレクトリの宣言を暗黙に参照しない。
 - [model.SourceUnit](../internal/model/source.go)は言語、内容SHA-256、ファイル範囲、package節、ファイルごとのimport、型、構文上の診断を保持する。型0件のファイルも残る。AST・ソース本文は保存しない。`SourceSpan`は物理UTF-8バイト位置の半開区間で、行・byte列は1始まり。型・メンバーは開始ファイル／行が中心で、完全な宣言終端spanはまだない。
 - [model.Type / Project](../internal/model/model.go)はGo・Java共通のクラス図向け宣言表現。型、入れ子、メンバー、型パラメーターのスコープ、import、親参照とその推定フラグを保持する。Goの自由関数・式・呼び出し・制御フローはこのモデルへ追加しない。
 - Javaのfinalizeは安定順序を整える。Goは別ファイルのレシーバーメソッドを型宣言へ統合し、構文的メソッド集合の照合からinterface実装候補を加える。説明時のみ一致に使ったメソッドの位置も保持する。alias宣言は`model.Alias`として残し、クラスや参照先への展開と混同しない。
@@ -133,7 +134,7 @@ watchは安定した入力観測後に同じclass／package処理をステージ
 plugin基盤は作らず、次の登録箇所を明示的に追加する。Java／Goの出力とgoldenは変えない。
 
 1. [langspec](../internal/language/langspec/langspec.go)に`Spec`を定義して`registry`へ追加する。組み込み型と多重度の型名はその言語用に新しく宣言し、Java／Goの共有表を流用しない。これだけで設定のallow-list、`--language`のhelp／エラー文、自動検出、Git diffのpathspec、Git snapshot／watchの入力選択、構文cacheのディレクトリ、`Evidence.Language`、PlantUMLのpackage区切りが追従する。
-2. [language](../internal/language/language.go)に`Parser`を実装して`parsers`へ追加する。`ParseSource`は内容だけに依存させ（cacheの前提）、filesystem文脈は`BindContext`で与える。`RecoverDeclaredPackage`、`Finalize`、`CacheSchema`も実装する。`TestEveryRegisteredLanguageHasParser`が登録漏れを検出する。`ModuleFile`を使う言語は、Git比較用の[gitsnapshot](../internal/gitsnapshot/snapshot.go)の`BindContext`（現在はGo moduleのみ）も拡張する。
+2. [language](../internal/language/language.go)に`Parser`を実装して`parsers`へ追加する。`ParseSource`は内容だけに依存させ（cacheの前提）、filesystem文脈は`BindContext`で与える。`RecoverDeclaredPackage`、`Link`（ファイル単位の名前空間を持つ言語だけが使う）、`Finalize`、`CacheSchema`も実装する。`TestEveryRegisteredLanguageHasParser`が登録漏れを検出する。`ModuleFile`を使う言語は、Git比較用の[gitsnapshot](../internal/gitsnapshot/snapshot.go)の`BindContext`（Go moduleとTypeScriptのproject marker／tsconfig）も拡張する。
 3. package図・component図には[packagegraph](../internal/packagegraph/resolve.go)の`resolvers`へimportと型参照の解決を追加する。未登録の言語は`unsupported source language`で失敗する。
 4. sequence／activity／stateには[cli](../internal/cli/languages.go)の`semanticBackends`へ解析を追加する。未登録の言語は終了コード2の引数エラーになり、他言語のbackendへは流れない。
 5. 言語固有の説明文（`internal/explain`、sequence凡例）は必要な場合だけ追加する。

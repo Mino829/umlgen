@@ -192,6 +192,11 @@ func writeType(b *strings.Builder, t model.Type, alias, indent string, opts Opti
 				if strings.Contains(f.Name+typeText, "(") {
 					modifier = "{field} " + modifier
 				}
+				if typeText == "" {
+					// A TypeScript property may omit its type annotation.
+					fmt.Fprintf(b, "%s  %s%s%s\n", indent, modifier, visibilitySymbol(f.Visibility), f.Name)
+					continue
+				}
 				fmt.Fprintf(b, "%s  %s%s%s: %s\n", indent, modifier, visibilitySymbol(f.Visibility), f.Name, typeText)
 			}
 		}

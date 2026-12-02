@@ -135,6 +135,9 @@ func (i *Index) Resolve(owner model.Type, reference string) (string, bool) {
 		}
 		return "", false
 	}
+	if language != nil && language.FileScopedNames {
+		return i.resolveFileScoped(owner, reference)
+	}
 	// A dotless exact match is a default-package type, visible only from the
 	// default package and resolved there with same-package precedence below.
 	if strings.Contains(reference, ".") && i.has(reference) {
@@ -201,6 +204,31 @@ func (i *Index) Resolve(owner model.Type, reference string) (string, bool) {
 			continue
 		}
 		if candidate := imported.Name + "." + reference; i.has(candidate) {
+			return candidate, true
+		}
+	}
+	return "", false
+}
+
+// resolveFileScoped resolves a reference whose names are visible only in the
+// declaring file: a linked binding (an import, namespace member or plain type
+// alias) wins, then the enclosing namespaces and the file's top level. Same
+// directory declarations are never visible without an import.
+func (i *Index) resolveFileScoped(owner model.Type, reference string) (string, bool) {
+	for _, binding := range owner.Imports {
+		if binding.Alias == reference {
+			if binding.Path != "" && i.has(binding.Name) {
+				return binding.Name, true
+			}
+			return "", false
+		}
+	}
+	if owner.Module == "" {
+		return "", false
+	}
+	for depth := len(owner.Enclosing); depth >= 0; depth-- {
+		parts := append([]string{owner.Module}, owner.Enclosing[:depth]...)
+		if candidate := strings.Join(append(parts, reference), "."); i.has(candidate) {
 			return candidate, true
 		}
 	}
@@ -522,6 +550,12 @@ normalized:
 // when nil).
 func Multiplicity(language *langspec.Spec, text string) string {
 	trimmed := strings.TrimSpace(text)
+	if members, nullable := nullableUnion(language, trimmed); nullable {
+		if len(members) == 1 && Multiplicity(language, members[0]) == "*" {
+			return "*"
+		}
+		return "0..1"
+	}
 	// A trailing ",]" closes a C# multi-dimensional array rank such as [,].
 	if strings.HasSuffix(trimmed, "[]") || strings.HasSuffix(trimmed, "...") ||
 		strings.HasPrefix(trimmed, "[]") || strings.HasPrefix(trimmed, "map[") ||
@@ -546,6 +580,48 @@ func Multiplicity(language *langspec.Spec, text string) string {
 	default:
 		return "1"
 	}
+}
+
+// nullableUnion splits text at top-level "|" (outside <>, (), [] and {}) and
+// drops the members that are null types of language (any registered language
+// when nil). It reports nullable only for a union with a dropped member.
+func nullableUnion(language *langspec.Spec, text string) ([]string, bool) {
+	if !strings.Contains(text, "|") {
+		return nil, false
+	}
+	var members []string
+	depth, start := 0, 0
+	for position, r := range text {
+		switch r {
+		case '<', '(', '[', '{':
+			depth++
+		case '>', ')', ']', '}':
+			// "=>" in a function type closes nothing.
+			if r == '>' && position > 0 && text[position-1] == '=' {
+				continue
+			}
+			depth--
+		case '|':
+			if depth == 0 {
+				members = append(members, strings.TrimSpace(text[start:position]))
+				start = position + 1
+			}
+		}
+	}
+	members = append(members, strings.TrimSpace(text[start:]))
+	if len(members) < 2 {
+		return nil, false
+	}
+	kept, dropped := members[:0], false
+	for _, member := range members {
+		switch {
+		case language.IsNullType(member):
+			dropped = true
+		case member != "":
+			kept = append(kept, member)
+		}
+	}
+	return kept, dropped
 }
 
 func typeKeyword(language *langspec.Spec, name string) bool {

@@ -17,6 +17,7 @@ import (
 	"github.com/Mino829/umlgen/internal/language/langspec"
 	"github.com/Mino829/umlgen/internal/model"
 	"github.com/Mino829/umlgen/internal/scanner"
+	"github.com/Mino829/umlgen/internal/typescript"
 )
 
 // Parser parses one registered language. Name, DisplayName, Extensions and
@@ -37,18 +38,24 @@ type Parser interface {
 	// BindContext applies filesystem context to one file's syntax declarations.
 	// Call after cache storage and before filtering or Finalize.
 	BindContext(*model.SourceUnit)
+	// Link binds names across the bound units of one snapshot. Languages with
+	// FileScopedNames need it before types are filtered, copied or finalized;
+	// it does nothing for the others.
+	Link([]*model.SourceUnit)
 	Finalize([]model.Type, bool) []model.Type
 }
 
 type javaParser struct{}
 type goParser struct{}
 type csharpParser struct{}
+type typeScriptParser struct{}
 
 // parsers holds the parser of every langspec language.
 var parsers = map[string]Parser{
-	langspec.Java.Name:   javaParser{},
-	langspec.Go.Name:     goParser{},
-	langspec.CSharp.Name: csharpParser{},
+	langspec.Java.Name:       javaParser{},
+	langspec.Go.Name:         goParser{},
+	langspec.CSharp.Name:     csharpParser{},
+	langspec.TypeScript.Name: typeScriptParser{},
 }
 
 // Register adds p and its Spec to the registries until the returned function
@@ -321,4 +328,31 @@ func (csharpParser) BindContext(unit *model.SourceUnit) {
 }
 func (csharpParser) Finalize(types []model.Type, _ bool) []model.Type {
 	return csharp.Finalize(types)
+}
+
+func (javaParser) Link([]*model.SourceUnit)   {}
+func (goParser) Link([]*model.SourceUnit)     {}
+func (csharpParser) Link([]*model.SourceUnit) {}
+
+func (typeScriptParser) Spec() *langspec.Spec         { return langspec.TypeScript }
+func (typeScriptParser) Name() string                 { return langspec.TypeScript.Name }
+func (typeScriptParser) DisplayName() string          { return langspec.TypeScript.DisplayName }
+func (typeScriptParser) Extensions() []string         { return langspec.TypeScript.Extensions }
+func (typeScriptParser) MatchesPath(path string) bool { return langspec.TypeScript.MatchesPath(path) }
+func (typeScriptParser) CacheSchema() string          { return typescript.SchemaVersion }
+func (typeScriptParser) ParseFile(path string) (*model.SourceUnit, error) {
+	return typescript.ParseFile(path)
+}
+func (typeScriptParser) ParseSource(path string, source []byte) (*model.SourceUnit, error) {
+	return typescript.ParseSource(path, source)
+}
+
+// TypeScript has no package declaration; packages are directories.
+func (typeScriptParser) RecoverDeclaredPackage(string, []byte) string { return "" }
+func (typeScriptParser) BindContext(unit *model.SourceUnit) {
+	typescript.BindContext(unit, typescript.WorkingTree{})
+}
+func (typeScriptParser) Link(units []*model.SourceUnit) { typescript.Link(units) }
+func (typeScriptParser) Finalize(types []model.Type, _ bool) []model.Type {
+	return typescript.Finalize(types)
 }

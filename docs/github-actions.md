@@ -29,7 +29,7 @@ jobs:
 
 導入直後の試用では`@main`を利用できる。本運用では、内容が変化しないumlgenのリリースタグまたは完全なcommit SHAへ固定する。
 
-Goプロジェクトでは、Goに対応したworkflowを参照し、呼び出し側の`with`に`language: go`を指定します。`source`はGoソースの場所に合わせます（リポジトリ全体なら`.`）。
+Goプロジェクトでは、Goに対応したworkflowを参照し、呼び出し側の`with`に`language: go`を指定します。`source`はGoソースの場所に合わせます（リポジトリ全体なら`.`）。TypeScriptプロジェクトでは、TypeScriptに対応したworkflowを参照し、`language: typescript`を指定します。
 
 C#プロジェクトでは`language: csharp`を指定し、`umlgen-version`にC#対応のリリースタグを指定します（v0.7.2以前はC#に対応しません）。`*.g.cs`・`*.g.i.cs`・`*.Designer.cs`・`*.AssemblyInfo.cs`・`*.AssemblyAttributes.cs`だけの変更はソース変更として扱いません。
 
@@ -50,7 +50,7 @@ review-scope.json
 | Input | Default | 説明 |
 | --- | --- | --- |
 | `source` | `.` | リポジトリ相対のソースパス |
-| `language` | `java` | `java`、`go`、`csharp`のいずれか。自動判定しない |
+| `language` | `java` | `java`、`go`、`csharp`、`typescript`のいずれか。自動判定しない |
 | `depth` | `1` | 変更型から含める関係の深さ |
 | `direction` | `both` | 関係の探索方向：`in`、`out`、`both` |
 | `umlgen-version` | `v0.7.2` | ダウンロードするumlgenのリリースタグ（mainのworkflowの既定値。古いworkflow refでは明示指定） |
@@ -60,7 +60,7 @@ review-scope.json
 | `base-sha` | Pull Requestのbase | base commitの上書き |
 | `head-sha` | Pull Requestのhead | head commitの上書き |
 
-選択言語の変更がなければ、その旨を記載した差分図を保存し、全体図は通常どおり生成します。headですべて削除された場合は差分図に削除型を表示し、全体図に対象ソースなしと記載します。Goの`_test.go`はクラス図・変更検知の対象外です。
+選択言語の変更がなければ、その旨を記載した差分図を保存し、全体図は通常どおり生成します。headですべて削除された場合は差分図に削除型を表示し、全体図に対象ソースなしと記載します。Goの`_test.go`、TypeScriptの`.d.ts`・`.test.ts`・`.spec.ts`（`.tsx`も同様）はクラス図・変更検知の対象外です。
 
 ## PR本文でレビュー範囲を指定する
 
@@ -79,7 +79,7 @@ review-scope.json
 
 | 引数 | 受理する値 |
 | --- | --- |
-| `--include` | Javaのpackage prefix（Unicode可）、Goのimport path prefix、またはC#のnamespace prefix（Unicode可）を1つ。Goの各要素はASCII英数字・`_`・`~`で始まり、以降は`.`・`+`・`-`も可。UTF-8で1024 bytes以下。CSV・glob・相対パスは不可 |
+| `--include` | Javaのpackage prefix（Unicode可）、Goのimport path prefix、C#のnamespace prefix（Unicode可）、またはTypeScriptのディレクトリpackage prefix（`shop/src/domain`、`@acme/web/src`など）を1つ。Goの各要素はASCII英数字・`_`・`~`で始まり、以降は`.`・`+`・`-`も可。TypeScriptは先頭の`@`を許し、各要素はUnicode英数字・`_`・`~`・`$`で始まり、以降は`.`・`+`・`-`も可（`.`／`..`の要素は不可）。UTF-8で1024 bytes以下。CSV・glob・相対パスは不可 |
 | `--relations` | `inheritance,implementation,field,parameter,return`の一意な部分集合、または`all`単独 |
 | `--depth` | `0`〜`10`の整数。符号・小数・指数・先頭0は禁止。`0`は変更型のみ |
 | `--direction` | `in`／`out`／`both` |
@@ -95,7 +95,7 @@ review-scope.json
 
 全体図の`full-diagram`へ本文フィルタは適用しない。こちらは従来どおりheadの全体文脈で、repository設定は有効。差分図と全体図を同じレビュー条件の図として解釈しない。
 
-`review-scope.json`には、引数、本文／workflow既定の別、base・比較merge-base・headの完全SHA、source path、`language`、CLI版、本文のSHA-256、run ID／attempt、生成status、`no_source_changes`を記録します。互換用の`no_java_changes`はJavaの場合だけ真偽値、Goの場合は`null`です。本文そのものは保存せず、明示していないinclude／relationsの既定値までは解決しません。
+`review-scope.json`には、引数、本文／workflow既定の別、base・比較merge-base・headの完全SHA、source path、`language`、CLI版、本文のSHA-256、run ID／attempt、生成status、`no_source_changes`を記録します。互換用の`no_java_changes`はJavaの場合だけ真偽値、ほかの言語では`null`です。本文そのものは保存せず、明示していないinclude／relationsの既定値までは解決しません。
 
 同じrepository・caller workflow・PR・artifact名の新しいrunが古いrunを取り消す。異なる図を同時生成する場合は`artifact-name`を分ける。caller側で同名のconcurrency groupを重ねて設定しない。artifactとSummaryはrun・commit・本文hashに結び付き、以前のrunのartifactは履歴であって「常に最新」のURLではない。
 
@@ -107,7 +107,7 @@ review-scope.json
 
 比較は差分図と同じ比較merge-base／headの完全SHA、および同じ`source`と`language`を使います。PR本文からは`--include`と`--relations`だけを渡し、`--depth`／`--direction`は差分図にのみ適用します。include／relationsが未指定ならレポート側でもCLIとrepository設定の既定を維持します。
 
-レポートは両側のGit snapshotを比較するため、`no-source-changes`が`true`でも生成します。たとえばGoの`go.mod`だけの変更でも関係が変わることがあります。片側にだけ存在する対象は比較できますが、`source`が両側に存在しない場合はCLIエラーになり、「関係の変更なし」として扱いません。
+レポートは両側のGit snapshotを比較するため、`no-source-changes`が`true`でも生成します。たとえばGoの`go.mod`やTypeScriptの`tsconfig.json`・`package.json`だけの変更でも関係が変わることがあります。片側にだけ存在する対象は比較できますが、`source`が両側に存在しない場合はCLIエラーになり、「関係の変更なし」として扱いません。
 
 有効時だけ`review-scope.json`の`relationship_report_status`とSummaryに状態を記録します。CLI終了コード0は`complete`（未解決参照による`uncertain`を含む場合あり）、終了コード3でも比較可能な結果があれば`incomplete`として保存します。比較不能・空または不正な出力・ほかの終了コードは`failed`としてworkflowを失敗させ、artifactをuploadしません。先行stepで失敗してレポートを実行できなかった場合は`not-run`です。無効時は従来の5ファイルと出力のままです。
 
@@ -123,7 +123,7 @@ smokeは自身または差分・フィルタ用の再利用ワークフローが
 
 - `artifact-url`: 差分図と変更後の全体図を収めたartifactのURL
 - `no-source-changes`: 選択パスに選択言語のソース変更がなければ`true`。プレースホルダの有無とは別
-- `no-java-changes`: Javaの場合は`no-source-changes`と同じ。Go／C#の場合は空
+- `no-java-changes`: Javaの場合は`no-source-changes`と同じ。ほかの言語では空
 
 呼び出し側で後続jobから参照する場合は、呼び出しjobへ`id`を付けるか、job outputとして引き継ぐ。
 

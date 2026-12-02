@@ -1,0 +1,204 @@
+package cli
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func typeScriptFixture() string {
+	return filepath.Join("..", "..", "testdata", "typescript", "compatibility")
+}
+
+func TestTypeScriptFixtureGoldenDiagrams(t *testing.T) {
+	root := typeScriptFixture()
+	for _, test := range []struct {
+		golden string
+		args   []string
+		stdout []string
+	}{
+		{"class-diagram.puml", []string{"class", "--hide-fields", "--hide-methods", "--show-relation-labels"},
+			[]string{"Found 10 TypeScript files", "Detected 8 classes and 5 interfaces"}},
+		{"package-diagram.puml", []string{"package", "--dependency-source", "both"},
+			[]string{"Found 10 TypeScript files", "Selected 6 packages and 7 dependencies"}},
+	} {
+		t.Run(test.golden, func(t *testing.T) {
+			out := filepath.Join(t.TempDir(), test.golden)
+			result := packageCLISuccess(t, append(test.args, filepath.Join(root, "project"), "--no-cache", "-o", out)...)
+			if result.stderr != "" {
+				t.Fatalf("stderr = %s", result.stderr)
+			}
+			for _, want := range test.stdout {
+				if !strings.Contains(result.stdout, want) {
+					t.Fatalf("stdout lacks %q:\n%s", want, result.stdout)
+				}
+			}
+			want := strings.ReplaceAll(packageCLIRead(t, filepath.Join(root, "expected", test.golden)), "\r\n", "\n")
+			if got := packageCLIRead(t, out); got != want {
+				t.Fatalf("diagram does not match golden file\n--- got ---\n%s\n--- want ---\n%s", got, want)
+			}
+		})
+	}
+}
+
+func TestTypeScriptAutoDetectionAndExcludedFiles(t *testing.T) {
+	root := t.TempDir()
+	packageCLIWrite(t, filepath.Join(root, "tsconfig.json"), "{}")
+	packageCLIWrite(t, filepath.Join(root, "src", "a.ts"), "export class A {}")
+	packageCLIWrite(t, filepath.Join(root, "src", "b.tsx"), "export class B { a?: import('./a').A }")
+	packageCLIWrite(t, filepath.Join(root, "src", "types.d.ts"), "declare class Ambient {}")
+	packageCLIWrite(t, filepath.Join(root, "src", "a.test.ts"), "class ATest {}")
+	packageCLIWrite(t, filepath.Join(root, "src", "b.spec.tsx"), "class BSpec {}")
+	out := filepath.Join(t.TempDir(), "class.puml")
+	result := packageCLISuccess(t, "class", root, "--no-cache", "-o", out)
+	if !strings.Contains(result.stdout, "Found 2 TypeScript files") {
+		t.Fatalf("stdout = %s", result.stdout)
+	}
+	diagram := packageCLIRead(t, out)
+	for _, unwanted := range []string{"Ambient", "ATest", "BSpec"} {
+		if strings.Contains(diagram, unwanted) {
+			t.Fatalf("excluded declaration %s was drawn:\n%s", unwanted, diagram)
+		}
+	}
+	if !strings.Contains(diagram, `package "`+filepath.Base(root)+`/src"`) {
+		t.Fatalf("directory package missing:\n%s", diagram)
+	}
+}
+
+func TestTypeScriptComponentDiagram(t *testing.T) {
+	definition := filepath.Join(t.TempDir(), "architecture.yaml")
+	packageCLIWrite(t, definition, `version: 1
+components:
+  - name: Domain
+    match:
+      - language: typescript
+        package_prefix: shop/src/domain
+  - name: Application
+    match:
+      - language: typescript
+        package_prefix: shop/src/services
+  - name: Shared
+    match:
+      - language: typescript
+        package_prefix: shop/src/shared
+`)
+	out := filepath.Join(t.TempDir(), "component.puml")
+	result := packageCLISuccess(t, "component", filepath.Join(typeScriptFixture(), "project"), "--boundary-config", definition, "--no-cache", "-o", out)
+	if !strings.Contains(result.stdout, "Configured components: 3") {
+		t.Fatalf("stdout = %s", result.stdout)
+	}
+	diagram := packageCLIRead(t, out)
+	for _, want := range []string{
+		`component "Application\n1 source packages" as C0`,
+		`component "Domain\n1 source packages" as C1`,
+		`component "Shared\n1 source packages" as C2`,
+		"C0 --> C1 : source package dependencies\\ntype records 5; import declarations 2",
+		"C1 --> C2 : source package dependencies\\ntype records 3; import declarations 2",
+	} {
+		if !strings.Contains(diagram, want) {
+			t.Fatalf("component diagram lacks %q:\n%s", want, diagram)
+		}
+	}
+}
+
+func TestTypeScriptGitDiffs(t *testing.T) {
+	root := t.TempDir()
+	runGit(t, root, "init")
+	runGit(t, root, "config", "user.email", "umlgen@example.test")
+	runGit(t, root, "config", "user.name", "umlgen test")
+	packageCLIWrite(t, filepath.Join(root, "package.json"), `{"name": "app"}`)
+	// Snapshots read tsconfig.json and the configuration it extends from Git.
+	packageCLIWrite(t, filepath.Join(root, "tsconfig.json"), `{"extends": "./config/base"}`)
+	packageCLIWrite(t, filepath.Join(root, "config", "base.json"), `{"compilerOptions": {"paths": {"@model/*": ["../model/*"]}}}`)
+	packageCLIWrite(t, filepath.Join(root, "model", "user.ts"), "export class User {}")
+	packageCLIWrite(t, filepath.Join(root, "model", "legacy.ts"), "export class Legacy {}")
+	packageCLIWrite(t, filepath.Join(root, "model", "index.ts"), "export * from './user';\nexport * from './legacy';")
+	packageCLIWrite(t, filepath.Join(root, "service", "service.ts"), "import { User, Legacy } from '../model';\nexport class Service { user: User; legacy?: Legacy; }")
+	runGit(t, root, "add", ".")
+	runGit(t, root, "commit", "-m", "base")
+	if err := os.Remove(filepath.Join(root, "model", "legacy.ts")); err != nil {
+		t.Fatal(err)
+	}
+	packageCLIWrite(t, filepath.Join(root, "model", "index.ts"), "export * from './user';")
+	packageCLIWrite(t, filepath.Join(root, "model", "order.ts"), "import { User } from '@model/user';\nexport class Order { owner: User; }")
+	packageCLIWrite(t, filepath.Join(root, "service", "service.ts"), "import { User } from '../model';\nimport { Order } from '@model/order';\nexport class Service { user: User; orders: Order[]; }")
+	t.Chdir(root)
+
+	out := filepath.Join(root, "changes.puml")
+	packageCLISuccess(t, "diff", "HEAD", "--no-cache", "-o", out)
+	diagram := packageCLIRead(t, out)
+	for _, want := range []string{
+		`class "Legacy" as T_app_model_legacy_Legacy #lightcoral`,
+		`class "Order" as T_app_model_order_Order #palegreen`,
+		`class "Service" as T_app_service_service_Service #lightyellow`,
+		`T_app_model_order_Order --> "1" T_app_model_user_User`,
+		`T_app_service_service_Service --> "*" T_app_model_order_Order`,
+	} {
+		if !strings.Contains(diagram, want) {
+			t.Fatalf("class diff lacks %q:\n%s", want, diagram)
+		}
+	}
+
+	runGit(t, root, "add", ".")
+	runGit(t, root, "commit", "-m", "change")
+	packageOut := filepath.Join(root, "package-changes.puml")
+	packageCLISuccess(t, "diff", "HEAD~1", "--diagram", "package", "--dependency-source", "both", "--no-cache", "-o", packageOut)
+	if diagram := packageCLIRead(t, packageOut); !strings.Contains(diagram, `app<U+002F>service\n[unchanged context]`) ||
+		!strings.Contains(diagram, "[modified evidence; edge retained]") {
+		t.Fatalf("package diff:\n%s", diagram)
+	}
+	report := packageCLISuccess(t, "diff", "HEAD~1", "--report", "relationships", "--no-cache")
+	for _, want := range []string{
+		"Class relationship changes (TypeScript)",
+		"added app/model/order.Order -> app/model/user.User [field]",
+		"added app/service/service.Service -> app/model/order.Order [field]",
+		"removed app/service/service.Service -> app/model/legacy.Legacy [field]",
+	} {
+		if !strings.Contains(report.stdout, want) {
+			t.Fatalf("relationship report lacks %q:\n%s", want, report.stdout)
+		}
+	}
+}
+
+func TestTypeScriptSemanticDiagramsAreUnsupported(t *testing.T) {
+	root := t.TempDir()
+	packageCLIWrite(t, filepath.Join(root, "flow.ts"), "export function run() {}")
+	definition := filepath.Join(root, "machine.yaml")
+	packageCLIWrite(t, definition, "version: 1\ntype: Connection\nfield: phase\ninitial: closed\nstates:\n  - name: closed\n    value: CLOSED\n  - name: open\n    value: OPEN\ntransitions:\n  - from: closed\n    to: open\n    event: Connect\n")
+	for _, args := range [][]string{
+		{"sequence", root, "--entry=run"},
+		{"activity", root, "--function=run"},
+		{"state", root, "--state-config", definition},
+	} {
+		for _, selection := range []string{"--language=typescript", "--language=auto"} {
+			result := packageCLIRun(append(args, selection, "-o", filepath.Join(t.TempDir(), "out.puml"))...)
+			want := args[0] + " diagrams do not support TypeScript sources; supported languages: java and go"
+			if result.code != exitArgs || result.err == nil || result.err.Error() != want {
+				t.Fatalf("%s %s: code=%d err=%v, want exit %d and %q", args[0], selection, result.code, result.err, exitArgs, want)
+			}
+		}
+	}
+}
+
+func TestWatchTypeScriptScopeAndProjectFiles(t *testing.T) {
+	root := watchTestRoot(t)
+	t.Chdir(root)
+	packageCLIWrite(t, "src/a.ts", "export class A {}")
+	packageCLIWrite(t, "src/b.tsx", "export class B {}")
+	packageCLIWrite(t, "src/types.d.ts", "declare class Ambient {}")
+	packageCLIWrite(t, "src/a.test.ts", "class ATest {}")
+	plan := watchTestPlan(t, watchTestRequest(t, "src", "--language", "typescript"))
+	for path, want := range map[string]bool{
+		"src/a.ts": true, "src/b.tsx": true, "src/types.d.ts": false, "src/a.test.ts": false,
+		"tsconfig.json": true, "package.json": true, "src/tsconfig.json": true,
+	} {
+		if _, observed := plan.snapshot[filepath.Join(root, path)]; observed != want {
+			t.Errorf("watch observes %s = %v, want %v", path, observed, want)
+		}
+	}
+	packageCLIWrite(t, "tsconfig.json", `{"compilerOptions": {"baseUrl": "."}}`)
+	if changed := watchTestPlan(t, watchTestRequest(t, "src", "--language", "typescript")); changed.snapshot[filepath.Join(root, "tsconfig.json")] == plan.snapshot[filepath.Join(root, "tsconfig.json")] {
+		t.Fatal("tsconfig.json changes were not observed")
+	}
+}
