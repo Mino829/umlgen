@@ -65,6 +65,14 @@ var resolvers = map[string]languageResolver{
 			return index.resolveJavaType(source, owner, reference)
 		},
 	},
+	// Kotlin packages and imports follow Java's rules; `import a.B as C` is
+	// handled by the shared resolver and default imports by ImplicitImports.
+	langspec.Kotlin.Name: {
+		resolveImport: (*resolverIndex).resolveJavaImport,
+		resolveType: func(index *resolverIndex, source Source, owner model.Type, reference string, _ bool) resolutionResult {
+			return index.resolveJavaType(source, owner, reference)
+		},
+	},
 	langspec.Go.Name: {
 		resolveImport: (*resolverIndex).resolveGoImport,
 		resolveType: func(index *resolverIndex, source Source, _ model.Type, reference string, inferred bool) resolutionResult {

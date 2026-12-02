@@ -1,0 +1,601 @@
+// Package kotlin converts Kotlin declarations into umlgen's language-neutral
+// model with the fwcd Tree-sitter Kotlin grammar. Only source bytes are
+// parsed; no Kotlin compiler, Gradle build or dependency is consulted.
+package kotlin
+
+import (
+	"fmt"
+	"os"
+	"slices"
+	"sort"
+	"strings"
+
+	tree_sitter_kotlin "github.com/fwcd/tree-sitter-kotlin/bindings/go"
+	sitter "github.com/tree-sitter/go-tree-sitter"
+
+	"github.com/Mino829/umlgen/internal/model"
+	"github.com/Mino829/umlgen/internal/relations"
+)
+
+// SchemaVersion identifies the persisted Kotlin source-unit syntax model.
+const SchemaVersion = "kotlin-tree-sitter-v1"
+
+// ParseFile parses one Kotlin source file.
+func ParseFile(path string) (*model.SourceUnit, error) {
+	source, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSource(path, source)
+}
+
+// ParseSource parses Kotlin source supplied by the caller. Top-level
+// functions, properties and type aliases are not class declarations and are
+// skipped without diagnostics.
+func ParseSource(path string, source []byte) (*model.SourceUnit, error) {
+	unit := model.NewSourceUnit("kotlin", path, source)
+	tree, err := parseTree(source)
+	if err != nil {
+		return unit, err
+	}
+	defer tree.Close()
+	root := tree.RootNode()
+	unit.Package = packageDeclaration(root, source)
+	unit.Imports = importDeclarations(root, source)
+	if root.HasError() {
+		span, err := syntaxError(root, source)
+		unit.Diagnostics = append(unit.Diagnostics, model.SourceDiagnostic{Code: "syntax-error", Span: span})
+		return unit, err
+	}
+	p := parser{source: source, pkg: unit.Package.Name, path: path, imports: unit.Imports}
+	for i := uint(0); i < root.NamedChildCount(); i++ {
+		if child := root.NamedChild(i); isTypeDeclaration(child.Kind()) {
+			unit.Types = append(unit.Types, p.parseType(child, nil, nil)...)
+		}
+	}
+	return unit, nil
+}
+
+func parseTree(source []byte) (*sitter.Tree, error) {
+	parser := sitter.NewParser()
+	defer parser.Close()
+	if err := parser.SetLanguage(sitter.NewLanguage(tree_sitter_kotlin.Language())); err != nil {
+		return nil, fmt.Errorf("initialize Kotlin parser: %w", err)
+	}
+	tree := parser.Parse(source, nil)
+	if tree == nil {
+		return nil, fmt.Errorf("Tree-sitter returned no syntax tree")
+	}
+	return tree, nil
+}
+
+// RecoverDeclaredPackage returns a package name only if the syntax tree has an
+// intact package header preceded by nothing but comments and file annotations.
+func RecoverDeclaredPackage(source []byte) string {
+	tree, err := parseTree(source)
+	if err != nil {
+		return ""
+	}
+	defer tree.Close()
+	root := tree.RootNode()
+	var name string
+	for i := uint(0); i < root.ChildCount(); i++ {
+		child := root.Child(i)
+		switch child.Kind() {
+		case "line_comment", "multiline_comment", "shebang_line":
+			continue
+		case "file_annotation":
+			if name == "" && !child.HasError() {
+				continue
+			}
+			return ""
+		case "package_header":
+			identifier := firstChild(child, "identifier")
+			if name != "" || child.HasError() || child.IsMissing() || identifier == nil {
+				return ""
+			}
+			name = qualifiedIdentifier(identifier, source)
+		default:
+			if name == "" || child.HasError() && containsPackageSyntax(child, source) {
+				return ""
+			}
+		}
+	}
+	return name
+}
+
+// containsPackageSyntax also matches "package" recovered as an identifier.
+func containsPackageSyntax(node *sitter.Node, source []byte) bool {
+	if node.Kind() == "package" || node.Kind() == "package_header" ||
+		node.Kind() == "simple_identifier" && node.Utf8Text(source) == "package" {
+		return true
+	}
+	for i := uint(0); i < node.ChildCount(); i++ {
+		if containsPackageSyntax(node.Child(i), source) {
+			return true
+		}
+	}
+	return false
+}
+
+type parser struct {
+	source  []byte
+	pkg     string
+	path    string
+	imports []model.Import
+}
+
+func (p parser) text(node *sitter.Node) string { return node.Utf8Text(p.source) }
+
+func (p parser) line(node *sitter.Node) int { return int(node.StartPosition().Row) + 1 }
+
+// parseType converts a class, interface, object or companion object
+// declaration and its nested declarations. enclosingParameters are the type
+// parameters in scope, which only inner classes inherit.
+func (p parser) parseType(node *sitter.Node, enclosing, enclosingParameters []string) []model.Type {
+	modifiers := p.modifierWords(node)
+	t := model.Type{
+		Package:    p.pkg,
+		Enclosing:  slices.Clone(enclosing),
+		Kind:       model.Class,
+		Visibility: visibility(modifiers),
+		Abstract:   modifiers["abstract"],
+		Final:      modifiers["final"],
+		Sealed:     modifiers["sealed"],
+		Imports:    p.imports,
+		Source:     p.path,
+		Line:       p.line(node),
+	}
+	if name := firstChild(node, "type_identifier"); name != nil {
+		t.Name = p.text(name)
+	}
+	switch node.Kind() {
+	case "object_declaration":
+		t.Stereotypes = append(t.Stereotypes, "object")
+	case "companion_object":
+		t.Stereotypes = append(t.Stereotypes, "companion")
+		if t.Name == "" {
+			t.Name = "Companion"
+		}
+	default:
+		switch {
+		case hasToken(node, "interface"):
+			t.Kind = model.Interface
+		case hasToken(node, "enum") || modifiers["enum"]:
+			t.Kind = model.Enum
+		case modifiers["annotation"]:
+			t.Kind = model.Annotation
+		}
+	}
+	for _, stereotype := range []string{"data", "value"} {
+		if modifiers[stereotype] {
+			t.Stereotypes = append(t.Stereotypes, stereotype)
+		}
+	}
+	if modifiers["inner"] {
+		t.TypeParameterNames = slices.Clone(enclosingParameters)
+	}
+	if parameters := firstChild(node, "type_parameters"); parameters != nil {
+		t.TypeParameters = typeText(parameters, p.source)
+		t.TypeParameterNames = append(t.TypeParameterNames, p.typeParameterNames(parameters)...)
+	}
+
+	body := firstChild(node, "class_body", "enum_class_body")
+	constructor := firstChild(node, "primary_constructor")
+	if constructor != nil {
+		p.parsePrimaryConstructor(&t, constructor)
+	}
+	// Without a primary constructor, a class whose secondary constructors call
+	// super(...) may name its superclass without parentheses; Finalize then
+	// moves analysed interfaces to Implements.
+	bareIsAmbiguous := t.Kind == model.Class && node.Kind() == "class_declaration" &&
+		constructor == nil && body != nil && firstChild(body, "secondary_constructor") != nil
+	for i := uint(0); i < node.NamedChildCount(); i++ {
+		specifier := node.NamedChild(i)
+		if specifier.Kind() != "delegation_specifier" {
+			continue
+		}
+		p.parseSupertype(&t, specifier, bareIsAmbiguous)
+	}
+	if body == nil {
+		return []model.Type{t}
+	}
+	p.parseBody(&t, body)
+
+	result := []model.Type{t}
+	nested := append(slices.Clone(enclosing), t.Name)
+	for i := uint(0); i < body.NamedChildCount(); i++ {
+		child := body.NamedChild(i)
+		if isTypeDeclaration(child.Kind()) {
+			result = append(result, p.parseType(child, nested, t.TypeParameterNames)...)
+		}
+	}
+	return result
+}
+
+// parseSupertype classifies one entry of `: Base(), Iface`. A constructor
+// call names the superclass and `by` delegation an interface. Without either,
+// an interface extends an interface, and a type that is initialized through a
+// primary constructor, explicit or implicit, must call its superclass
+// constructor, so the bare name is an interface.
+func (p parser) parseSupertype(t *model.Type, specifier *sitter.Node, bareIsAmbiguous bool) {
+	for i := uint(0); i < specifier.NamedChildCount(); i++ {
+		child := specifier.NamedChild(i)
+		switch child.Kind() {
+		case "constructor_invocation":
+			if name := firstChild(child, "user_type"); name != nil {
+				t.Extends = append(t.Extends, p.reference(name))
+			}
+		case "explicit_delegation":
+			if name := firstChild(child, "user_type"); name != nil {
+				t.Implements = append(t.Implements, p.reference(name))
+			}
+		case "user_type":
+			if t.Kind == model.Interface || bareIsAmbiguous {
+				t.Extends = append(t.Extends, p.reference(child))
+			} else {
+				t.Implements = append(t.Implements, p.reference(child))
+			}
+		}
+	}
+}
+
+func (p parser) reference(node *sitter.Node) model.TypeReference {
+	return model.TypeReference{Name: typeText(node, p.source), Source: p.path, Line: p.line(node)}
+}
+
+// parsePrimaryConstructor records `val`/`var` parameters as properties and
+// the constructor itself, except for annotation classes, which are never
+// constructed.
+func (p parser) parsePrimaryConstructor(t *model.Type, node *sitter.Node) {
+	constructor := model.Method{
+		Name: t.Name, Constructor: true, Visibility: visibility(p.modifierWords(node)),
+		Source: p.path, Line: p.line(node), TypeParameterNames: t.TypeParameterNames,
+	}
+	for i := uint(0); i < node.NamedChildCount(); i++ {
+		parameter := node.NamedChild(i)
+		if parameter.Kind() != "class_parameter" {
+			continue
+		}
+		name, typ := firstChild(parameter, "simple_identifier"), typeAfterColon(parameter)
+		if name == nil || typ == nil {
+			continue
+		}
+		modifiers := p.modifierWords(parameter)
+		declared := typeText(typ, p.source)
+		if modifiers["vararg"] {
+			declared += "..."
+		}
+		constructor.Parameters = append(constructor.Parameters, model.Parameter{Name: p.text(name), Type: declared, Line: p.line(parameter)})
+		if firstChild(parameter, "binding_pattern_kind") != nil {
+			t.Fields = append(t.Fields, model.Field{
+				Name: p.text(name), Type: declared, Visibility: visibility(modifiers),
+				Source: p.path, Line: p.line(parameter),
+			})
+		}
+	}
+	if t.Kind != model.Annotation {
+		t.Methods = append(t.Methods, constructor)
+	}
+}
+
+func (p parser) parseBody(t *model.Type, body *sitter.Node) {
+	for i := uint(0); i < body.NamedChildCount(); i++ {
+		child := body.NamedChild(i)
+		switch child.Kind() {
+		case "enum_entry":
+			if name := firstChild(child, "simple_identifier"); name != nil {
+				t.EnumValues = append(t.EnumValues, p.text(name))
+			}
+		case "property_declaration":
+			p.parseProperty(t, child)
+		case "function_declaration":
+			t.Methods = append(t.Methods, p.parseFunction(t, child))
+		case "secondary_constructor":
+			t.Methods = append(t.Methods, model.Method{
+				Name: t.Name, Constructor: true, Visibility: visibility(p.modifierWords(child)),
+				Parameters: p.parseParameters(firstChild(child, "function_value_parameters")),
+				Source:     p.path, Line: p.line(child), TypeParameterNames: t.TypeParameterNames,
+			})
+		}
+	}
+}
+
+// parseProperty records a member property. Its type is empty when inferred
+// from an initializer; destructuring declarations declare no property.
+func (p parser) parseProperty(t *model.Type, node *sitter.Node) {
+	variable := firstChild(node, "variable_declaration")
+	if variable == nil {
+		return
+	}
+	name := firstChild(variable, "simple_identifier")
+	if name == nil {
+		return
+	}
+	field := model.Field{
+		Name: p.text(name), Visibility: visibility(p.modifierWords(node)),
+		Source: p.path, Line: p.line(node),
+	}
+	if typ := typeAfterColon(variable); typ != nil {
+		field.Type = typeText(typ, p.source)
+	}
+	t.Fields = append(t.Fields, field)
+}
+
+func (p parser) parseFunction(t *model.Type, node *sitter.Node) model.Method {
+	modifiers := p.modifierWords(node)
+	m := model.Method{
+		Visibility: visibility(modifiers),
+		Abstract:   modifiers["abstract"] || t.Kind == model.Interface && firstChild(node, "function_body") == nil,
+		Parameters: p.parseParameters(firstChild(node, "function_value_parameters")),
+		Source:     p.path,
+		Line:       p.line(node),
+	}
+	if name := firstChild(node, "simple_identifier"); name != nil {
+		m.Name = p.text(name)
+	}
+	m.TypeParameterNames = t.TypeParameterNames
+	if parameters := firstChild(node, "type_parameters"); parameters != nil {
+		m.TypeParameterNames = append(slices.Clone(t.TypeParameterNames), p.typeParameterNames(parameters)...)
+	}
+	if returnType := typeAfterColon(node); returnType != nil {
+		m.ReturnType = typeText(returnType, p.source)
+	}
+	return m
+}
+
+// parseParameters reads function_value_parameters, where a parameter's
+// modifiers such as vararg precede it as a sibling node.
+func (p parser) parseParameters(parameters *sitter.Node) []model.Parameter {
+	if parameters == nil {
+		return nil
+	}
+	var result []model.Parameter
+	vararg := false
+	for i := uint(0); i < parameters.NamedChildCount(); i++ {
+		child := parameters.NamedChild(i)
+		switch child.Kind() {
+		case "parameter_modifiers":
+			vararg = strings.Contains(" "+strings.Join(strings.Fields(p.text(child)), " ")+" ", " vararg ")
+			continue
+		case "parameter":
+			name, typ := firstChild(child, "simple_identifier"), typeAfterColon(child)
+			if name != nil && typ != nil {
+				declared := typeText(typ, p.source)
+				if vararg {
+					declared += "..."
+				}
+				result = append(result, model.Parameter{Name: p.text(name), Type: declared, Line: p.line(child)})
+			}
+		}
+		vararg = false
+	}
+	return result
+}
+
+func (p parser) typeParameterNames(parameters *sitter.Node) []string {
+	var names []string
+	for i := uint(0); i < parameters.NamedChildCount(); i++ {
+		parameter := parameters.NamedChild(i)
+		if parameter.Kind() != "type_parameter" {
+			continue
+		}
+		if name := firstChild(parameter, "type_identifier"); name != nil {
+			names = append(names, p.text(name))
+		}
+	}
+	return names
+}
+
+// modifierWords returns the keyword modifiers of node, ignoring annotations,
+// whose arguments may contain modifier-like words.
+func (p parser) modifierWords(node *sitter.Node) map[string]bool {
+	result := map[string]bool{}
+	modifiers := firstChild(node, "modifiers")
+	if modifiers == nil {
+		return result
+	}
+	for i := uint(0); i < modifiers.NamedChildCount(); i++ {
+		child := modifiers.NamedChild(i)
+		switch child.Kind() {
+		case "annotation", "line_comment", "multiline_comment":
+			continue
+		}
+		for _, word := range strings.Fields(p.text(child)) {
+			result[word] = true
+		}
+	}
+	return result
+}
+
+// visibility maps Kotlin's default public visibility; module-wide internal
+// is shown as package visibility, the nearest UML notation.
+func visibility(modifiers map[string]bool) model.Visibility {
+	switch {
+	case modifiers["private"]:
+		return model.Private
+	case modifiers["protected"]:
+		return model.Protected
+	case modifiers["internal"]:
+		return model.Package
+	default:
+		return model.Public
+	}
+}
+
+func packageDeclaration(root *sitter.Node, source []byte) model.PackageDeclaration {
+	header := firstChild(root, "package_header")
+	if header == nil {
+		return model.PackageDeclaration{}
+	}
+	identifier := firstChild(header, "identifier")
+	if identifier == nil {
+		return model.PackageDeclaration{}
+	}
+	return model.PackageDeclaration{Name: qualifiedIdentifier(identifier, source), Span: nodeSpan(header)}
+}
+
+func importDeclarations(root *sitter.Node, source []byte) []model.Import {
+	var result []model.Import
+	for i := uint(0); i < root.NamedChildCount(); i++ {
+		list := root.NamedChild(i)
+		if list.Kind() != "import_list" {
+			continue
+		}
+		for j := uint(0); j < list.NamedChildCount(); j++ {
+			header := list.NamedChild(j)
+			if header.Kind() != "import_header" {
+				continue
+			}
+			item := model.Import{Span: nodeSpan(header)}
+			if identifier := firstChild(header, "identifier"); identifier != nil {
+				item.Name = qualifiedIdentifier(identifier, source)
+			}
+			item.Wildcard = firstChild(header, "wildcard_import") != nil
+			if alias := firstChild(header, "import_alias"); alias != nil {
+				if name := firstChild(alias, "type_identifier", "simple_identifier"); name != nil {
+					item.Alias = name.Utf8Text(source)
+				}
+			}
+			result = append(result, item)
+		}
+	}
+	return result
+}
+
+// qualifiedIdentifier joins identifier parts so comments and spacing around
+// separators never become part of a package or import name.
+func qualifiedIdentifier(node *sitter.Node, source []byte) string {
+	var parts []string
+	for i := uint(0); i < node.NamedChildCount(); i++ {
+		if part := node.NamedChild(i); part.Kind() == "simple_identifier" {
+			parts = append(parts, part.Utf8Text(source))
+		}
+	}
+	return strings.Join(parts, ".")
+}
+
+// firstChild returns the first direct named child of one of kinds.
+func firstChild(node *sitter.Node, kinds ...string) *sitter.Node {
+	for i := uint(0); i < node.NamedChildCount(); i++ {
+		if child := node.NamedChild(i); slices.Contains(kinds, child.Kind()) {
+			return child
+		}
+	}
+	return nil
+}
+
+func hasToken(node *sitter.Node, token string) bool {
+	for i := uint(0); i < node.ChildCount(); i++ {
+		if child := node.Child(i); !child.IsNamed() && child.Kind() == token {
+			return true
+		}
+	}
+	return false
+}
+
+// typeAfterColon returns the declared type following node's own ":" token,
+// skipping type modifiers such as suspend and annotations.
+func typeAfterColon(node *sitter.Node) *sitter.Node {
+	colon := false
+	for i := uint(0); i < node.ChildCount(); i++ {
+		child := node.Child(i)
+		if !child.IsNamed() {
+			colon = colon || child.Kind() == ":"
+			continue
+		}
+		if !colon {
+			continue
+		}
+		switch child.Kind() {
+		case "type_modifiers", "line_comment", "multiline_comment":
+			continue
+		case "user_type", "nullable_type", "function_type", "parenthesized_type", "not_nullable_type", "dynamic":
+			return child
+		}
+		return nil
+	}
+	return nil
+}
+
+var typeSpacing = strings.NewReplacer(
+	" <", "<", "< ", "<", " >", ">", "> ", ">",
+	" ,", ",", ", ", ", ",
+	"( ", "(", " )", ")", " ?", "?",
+	" . ", ".", " .", ".", ". ", ".",
+)
+
+// typeText normalizes spacing; function-type arrows keep one space each side.
+func typeText(node *sitter.Node, source []byte) string {
+	text := strings.ReplaceAll(strings.Join(strings.Fields(node.Utf8Text(source)), " "), "->", "\x00")
+	text = typeSpacing.Replace(text)
+	text = strings.NewReplacer(" \x00 ", " -> ", " \x00", " -> ", "\x00 ", " -> ", "\x00", " -> ").Replace(text)
+	return text
+}
+
+func nodeSpan(node *sitter.Node) model.SourceSpan {
+	start, end := node.StartPosition(), node.EndPosition()
+	return model.SourceSpan{
+		Start: model.SourcePosition{Offset: int(node.StartByte()), Line: int(start.Row) + 1, Column: int(start.Column) + 1},
+		End:   model.SourcePosition{Offset: int(node.EndByte()), Line: int(end.Row) + 1, Column: int(end.Column) + 1},
+	}
+}
+
+func isTypeDeclaration(kind string) bool {
+	switch kind {
+	case "class_declaration", "object_declaration", "companion_object":
+		return true
+	default:
+		return false
+	}
+}
+
+func syntaxError(root *sitter.Node, source []byte) (model.SourceSpan, error) {
+	var find func(*sitter.Node) *sitter.Node
+	find = func(node *sitter.Node) *sitter.Node {
+		if node.IsError() || node.IsMissing() {
+			return node
+		}
+		for i := uint(0); i < node.ChildCount(); i++ {
+			if bad := find(node.Child(i)); bad != nil {
+				return bad
+			}
+		}
+		return nil
+	}
+	if bad := find(root); bad != nil {
+		snippet := strings.TrimSpace(bad.Utf8Text(source))
+		if len(snippet) > 80 {
+			snippet = snippet[:80] + "..."
+		}
+		return nodeSpan(bad), fmt.Errorf("Kotlin syntax error at line %d near %q", bad.StartPosition().Row+1, snippet)
+	}
+	return nodeSpan(root), fmt.Errorf("Kotlin syntax error")
+}
+
+// Finalize orders types by qualified name and moves a parent named without a
+// constructor call (see parseSupertype) from Extends to Implements when it
+// resolves to an analysed interface. Unresolved parents stay where the syntax
+// put them and remain reference diagnostics.
+func Finalize(types []model.Type) []model.Type {
+	index := relations.NewIndex(types)
+	for i := range types {
+		t := &types[i]
+		if t.Kind == model.Interface || len(t.Extends) == 0 {
+			continue
+		}
+		var extends []model.TypeReference
+		for _, parent := range t.Extends {
+			if name, ok := index.Resolve(*t, parent.Name); ok {
+				if target, ok := index.Type(name); ok && target.Kind == model.Interface {
+					t.Implements = append(slices.Clip(t.Implements), parent)
+					continue
+				}
+			}
+			extends = append(extends, parent)
+		}
+		t.Extends = extends
+	}
+	sort.Slice(types, func(i, j int) bool { return types[i].QualifiedName() < types[j].QualifiedName() })
+	return types
+}

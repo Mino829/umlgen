@@ -181,7 +181,12 @@ func (i *Index) Resolve(owner model.Type, reference string) (string, bool) {
 		// element determines it; when the import target is not indexed the
 		// reference is external, not a same-package or wildcard type.
 		head, _, dotted := strings.Cut(reference, ".")
-		if imported.Name == head || strings.HasSuffix(imported.Name, "."+head) {
+		bound := imported.Name == head || strings.HasSuffix(imported.Name, "."+head)
+		if renamesDeclaration(owner, imported) {
+			// Kotlin's `import a.B as C` binds only C to a.B.
+			bound = imported.Alias == head
+		}
+		if bound {
 			if !dotted && i.has(imported.Name) {
 				return imported.Name, true
 			}
@@ -253,6 +258,16 @@ func (i *Index) qualifies(imported model.Import, qualifier string) bool {
 		name = name[dot+1:]
 	}
 	return name == qualifier
+}
+
+// renamesDeclaration reports whether imported's alias renames the imported
+// declaration (Kotlin) rather than naming an imported package (Go).
+func renamesDeclaration(owner model.Type, imported model.Import) bool {
+	if imported.Alias == "" {
+		return false
+	}
+	language := langspec.ForExtension(owner.Source)
+	return language != nil && !language.ModulePackages()
 }
 
 func isTypeParameter(owner model.Type, reference string) bool {

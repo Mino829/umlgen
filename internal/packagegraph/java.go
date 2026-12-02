@@ -4,21 +4,26 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Mino829/umlgen/internal/language/langspec"
 	"github.com/Mino829/umlgen/internal/model"
 	"github.com/Mino829/umlgen/internal/relations"
 )
 
+// The Java-style resolvers serve every language whose packages and imports
+// follow Java's dotted rules, currently Java and Kotlin; types are looked up
+// within the source's own language.
 func (i *resolverIndex) resolveJavaImport(source Source, imported model.Import) resolutionResult {
+	language := source.Unit.Language
 	var targets []Target
 	if imported.Wildcard {
-		targets = i.javaImportOwners(imported)
+		targets = i.javaImportOwners(language, imported)
 	} else {
-		targets = append(targets, i.javaTypes(imported.Name)...)
+		targets = append(targets, i.javaTypes(language, imported.Name)...)
 		if imported.Static {
 			// A static import can name a member rather than a type. Its package
 			// comes from a known declaring type, not the spelling of the member.
 			if owner, _, ok := javaSplitLast(imported.Name); ok {
-				targets = append(targets, i.javaTypes(owner)...)
+				targets = append(targets, i.javaTypes(language, owner)...)
 			}
 		}
 	}
@@ -29,7 +34,7 @@ func (i *resolverIndex) resolveJavaImport(source Source, imported model.Import) 
 	if result.Status == Unresolved {
 		// The index is looked up by full name, so only a missing declaration
 		// under an analyzed namespace can hide an analyzed target.
-		result.Exhaustive = !i.javaNamesAnalyzed(imported.Name)
+		result.Exhaustive = !i.javaNamesAnalyzed(language, imported.Name)
 	}
 	return result
 }
@@ -44,6 +49,7 @@ func (i *resolverIndex) resolveJavaType(source Source, owner model.Type, referen
 // declarations named by scope (outermost first). An empty scope is the
 // compilation unit itself, such as the header of a top-level declaration.
 func (i *resolverIndex) resolveJavaName(source Source, pkg string, scope []string, reference string) resolutionResult {
+	language := source.Unit.Language
 	// Lexically enclosing declarations belong to this source root. A type in
 	// another compilation unit of the same package is considered after imports.
 	parts := make([]string, 0, len(scope)+1)
@@ -78,7 +84,11 @@ func (i *resolverIndex) resolveJavaName(source Source, pkg string, scope []strin
 		if imported.Wildcard {
 			continue
 		}
+		// Kotlin's `import a.B as C` binds only C.
 		_, simple, _ := javaSplitLast(imported.Name)
+		if imported.Alias != "" {
+			simple = imported.Alias
+		}
 		if simple != first {
 			continue
 		}
@@ -87,10 +97,10 @@ func (i *resolverIndex) resolveJavaName(source Source, pkg string, scope []strin
 		if qualified {
 			name += "." + remainder
 		}
-		targets := i.javaTypes(name)
+		targets := i.javaTypes(language, name)
 		if len(targets) == 0 {
 			unknownExplicit = true
-			unknownAnalyzed = unknownAnalyzed || i.javaNamesAnalyzed(name)
+			unknownAnalyzed = unknownAnalyzed || i.javaNamesAnalyzed(language, name)
 		}
 		explicit = append(explicit, targets...)
 	}
@@ -109,7 +119,7 @@ func (i *resolverIndex) resolveJavaName(source Source, pkg string, scope []strin
 	}
 
 	if qualified {
-		if targets := i.javaTypes(reference); len(targets) != 0 {
+		if targets := i.javaTypes(language, reference); len(targets) != 0 {
 			return resolveTargets(targets)
 		}
 	}
@@ -121,10 +131,10 @@ func (i *resolverIndex) resolveJavaName(source Source, pkg string, scope []strin
 		if !imported.Wildcard {
 			continue
 		}
-		owners := i.javaImportOwners(imported)
+		owners := i.javaImportOwners(language, imported)
 		if len(owners) == 0 {
 			unknownOnDemand = true
-			unknownAnalyzed = unknownAnalyzed || i.javaNamesAnalyzed(imported.Name)
+			unknownAnalyzed = unknownAnalyzed || i.javaNamesAnalyzed(language, imported.Name)
 			continue
 		}
 		if ownership := resolveTargets(owners); ownership.Status == Ambiguous {
@@ -132,7 +142,7 @@ func (i *resolverIndex) resolveJavaName(source Source, pkg string, scope []strin
 				ambiguousOwners = append(ambiguousOwners, Target{Package: candidate.Package})
 			}
 		}
-		for _, target := range i.javaTypes(imported.Name + "." + reference) {
+		for _, target := range i.javaTypes(language, imported.Name+"."+reference) {
 			for _, importedOwner := range owners {
 				if target.Package == importedOwner.Package {
 					onDemand = append(onDemand, target)
@@ -141,9 +151,13 @@ func (i *resolverIndex) resolveJavaName(source Source, pkg string, scope []strin
 			}
 		}
 	}
-	// java.lang is an implicit on-demand namespace, never import evidence.
-	// Its absence from the source index is not an unknown explicit import.
-	onDemand = append(onDemand, i.javaTypes("java.lang."+reference)...)
+	// Implicit on-demand namespaces such as java.lang are never import
+	// evidence. Their absence from the source index is not an unknown import.
+	if spec := langspec.ByName(language); spec != nil {
+		for _, namespace := range spec.ImplicitImports {
+			onDemand = append(onDemand, i.javaTypes(language, namespace+"."+reference)...)
+		}
+	}
 	if len(ambiguousOwners) != 0 {
 		// Parsing a member under only one of several possible owners does not
 		// establish which owner the import denotes. Preserve package ownership
@@ -159,8 +173,8 @@ func (i *resolverIndex) resolveJavaName(source Source, pkg string, scope []strin
 		// Every scope above found nothing, so only a same-package type in
 		// another source root, a missing member of an analyzed qualifier or an
 		// inherited member type could still denote an analyzed package.
-		result.Exhaustive = len(i.javaTypes(samePackageFirst)) == 0 &&
-			!(qualified && i.javaNamesAnalyzed(reference)) && !i.javaMayInherit(source, pkg, scope)
+		result.Exhaustive = len(i.javaTypes(language, samePackageFirst)) == 0 &&
+			!(qualified && i.javaNamesAnalyzed(language, reference)) && !i.javaMayInherit(source, pkg, scope)
 	}
 	return result
 }
@@ -207,15 +221,15 @@ func (i *resolverIndex) javaSupertypesMayBeAnalyzed(source Source, pkg string, s
 	return true
 }
 
-func (i *resolverIndex) javaTypes(name string) []Target {
-	return i.types[qualifiedName{Language: "java", Name: name}]
+func (i *resolverIndex) javaTypes(language, name string) []Target {
+	return i.types[qualifiedName{Language: language, Name: name}]
 }
 
 // javaNamesAnalyzed reports whether name or a qualifier of it is an analyzed
 // package or type, under which a missing declaration may belong.
-func (i *resolverIndex) javaNamesAnalyzed(name string) bool {
+func (i *resolverIndex) javaNamesAnalyzed(language, name string) bool {
 	for ok := true; ok; name, _, ok = javaSplitLast(name) {
-		if len(i.packages[qualifiedName{Language: "java", Name: name}]) != 0 || len(i.javaTypes(name)) != 0 {
+		if len(i.packages[qualifiedName{Language: language, Name: name}]) != 0 || len(i.javaTypes(language, name)) != 0 {
 			return true
 		}
 	}
@@ -224,14 +238,14 @@ func (i *resolverIndex) javaNamesAnalyzed(name string) bool {
 
 // javaImportOwners retains both interpretations of a non-static on-demand
 // prefix: a package and a type can share the exact same qualified name.
-func (i *resolverIndex) javaImportOwners(imported model.Import) []Target {
+func (i *resolverIndex) javaImportOwners(language string, imported model.Import) []Target {
 	var targets []Target
 	if !imported.Static {
-		for _, id := range i.packages[qualifiedName{Language: "java", Name: imported.Name}] {
+		for _, id := range i.packages[qualifiedName{Language: language, Name: imported.Name}] {
 			targets = append(targets, Target{Package: id})
 		}
 	}
-	targets = append(targets, i.javaTypes(imported.Name)...)
+	targets = append(targets, i.javaTypes(language, imported.Name)...)
 	return targets
 }
 

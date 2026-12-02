@@ -1,0 +1,197 @@
+package cli
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func kotlinFixture(t *testing.T, parts ...string) string {
+	t.Helper()
+	path, err := filepath.Abs(filepath.Join(append([]string{"..", "..", "testdata", "kotlin", "compatibility"}, parts...)...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func requireGolden(t *testing.T, got, goldenPath string) {
+	t.Helper()
+	want := strings.ReplaceAll(packageCLIRead(t, goldenPath), "\r\n", "\n")
+	if got != want {
+		t.Fatalf("diagram does not match %s\n--- got ---\n%s\n--- want ---\n%s", goldenPath, got, want)
+	}
+}
+
+func TestKotlinCompatibilityFixtureGoldenDiagrams(t *testing.T) {
+	project := kotlinFixture(t, "project")
+	work := t.TempDir()
+	t.Setenv("UMLGEN_CACHE_DIR", filepath.Join(work, "cache"))
+
+	classOutput := filepath.Join(work, "class-diagram.puml")
+	// The build.gradle.kts beside the sources is a project marker, not a
+	// source: its declaration must not appear and auto detection picks Kotlin.
+	for _, cache := range []string{"--no-cache", "--verbose"} {
+		result := packageCLISuccess(t, "class", project, "--show-relation-labels", cache, "-o", classOutput)
+		if result.stderr != "" || !strings.Contains(result.stdout, "Found 7 Kotlin files") ||
+			!strings.Contains(result.stdout, "Detected 12 classes and 4 interfaces") {
+			t.Fatalf("stdout=%s\nstderr=%s", result.stdout, result.stderr)
+		}
+		requireGolden(t, packageCLIRead(t, classOutput), kotlinFixture(t, "expected", "class-diagram.puml"))
+	}
+
+	packageOutput := filepath.Join(work, "package-diagram.puml")
+	packageCLISuccess(t, "package", project, "--dependency-source=both", "--external=show", "--no-cache", "--quiet", "-o", packageOutput)
+	requireGolden(t, packageCLIRead(t, packageOutput), kotlinFixture(t, "expected", "package-diagram.puml"))
+
+	explained := packageCLISuccess(t, "class", project, "--language", "kotlin", "--no-cache", "--quiet", "--explain", "-o", classOutput)
+	for _, want := range []string{
+		"Language: Kotlin",
+		"Kotlin class inheritance: com.acme.sales.LegacyOrder extends superclass Order<Long>.",
+		"Explicit implementation: com.acme.sales.LegacyOrder declares that it implements Auditable.",
+		`com.acme.sales.RushOrder [implementation, unresolved]: reference="java.io.Serializable"`,
+		"Field owner holds a value of declared type User?, referencing com.acme.support.User.",
+	} {
+		if !strings.Contains(explained.stdout, want) {
+			t.Errorf("explanation lacks %q:\n%s", want, explained.stdout)
+		}
+	}
+}
+
+func TestKotlinComponentDiagram(t *testing.T) {
+	definition, err := filepath.Abs(filepath.Join("..", "..", "testdata", "component", "kotlin", "architecture.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	output := filepath.Join(t.TempDir(), "components.puml")
+	result := packageCLISuccess(t, "component", kotlinFixture(t, "project"), "--boundary-config", definition, "--no-cache", "-o", output)
+	if result.stderr != "" {
+		t.Fatalf("stderr = %s", result.stderr)
+	}
+	diagram := packageCLIRead(t, output)
+	for _, want := range []string{
+		`component "Application\n1 source packages" as C0 <<configured>>`,
+		`C0 --> C1 : source package dependencies\ntype records 6; import declarations 2`,
+		`C0 --> C3 : source package dependencies\ntype records 3; import declarations 1`,
+		`C1 --> C2 : source package dependencies\ntype records 2; import declarations 3`,
+	} {
+		if !strings.Contains(diagram, want) {
+			t.Errorf("component diagram lacks %q:\n%s", want, diagram)
+		}
+	}
+}
+
+func TestKotlinSyntaxErrorsWarn(t *testing.T) {
+	root := t.TempDir()
+	packageCLIWrite(t, filepath.Join(root, "Valid.kt"), "package sample\nclass Valid\n")
+	packageCLIWrite(t, filepath.Join(root, "Broken.kt"), packageCLIRead(t, kotlinFixture(t, "broken", "Broken.kt")))
+	output := filepath.Join(root, "diagram.puml")
+	result := packageCLISuccess(t, "class", root, "--no-cache", "-o", output)
+	if !strings.Contains(result.stderr, "Warning: failed to parse") || !strings.Contains(result.stderr, "Kotlin syntax error at line 4") {
+		t.Fatalf("stderr = %s", result.stderr)
+	}
+	if !strings.Contains(packageCLIRead(t, output), `class "Valid" as T_sample_Valid`) {
+		t.Fatal("valid Kotlin source was not drawn")
+	}
+}
+
+func TestKotlinDiffCommands(t *testing.T) {
+	root := t.TempDir()
+	runGit(t, root, "init")
+	runGit(t, root, "config", "user.email", "umlgen@example.test")
+	runGit(t, root, "config", "user.name", "umlgen test")
+	packageCLIWrite(t, filepath.Join(root, "src", "app", "Service.kt"), "package app\n\nimport domain.Item\n\nclass Service(val item: Item)\n")
+	packageCLIWrite(t, filepath.Join(root, "src", "domain", "Item.kt"), "package domain\n\nclass Item\n")
+	packageCLIWrite(t, filepath.Join(root, "build.gradle.kts"), "plugins {}\n")
+	runGit(t, root, "add", ".")
+	runGit(t, root, "commit", "-m", "base")
+	packageCLIWrite(t, filepath.Join(root, "src", "app", "Service.kt"), "package app\n\nimport domain.Item\nimport domain.Order\n\nclass Service(val item: Item, val orders: List<Order>)\n")
+	packageCLIWrite(t, filepath.Join(root, "src", "domain", "Order.kt"), "package domain\n\nclass Order\n")
+	// A changed build script is not a source change.
+	packageCLIWrite(t, filepath.Join(root, "build.gradle.kts"), "plugins { kotlin(\"jvm\") }\n")
+	t.Chdir(root)
+	t.Setenv("UMLGEN_CACHE_DIR", filepath.Join(root, ".cache"))
+
+	classOutput := filepath.Join(root, "changes.puml")
+	result := packageCLISuccess(t, "diff", "HEAD", "src", "-o", classOutput, "--show-relation-labels")
+	diagram := packageCLIRead(t, classOutput)
+	for _, want := range []string{
+		`class "Service" as T_app_Service #lightyellow`,
+		`class "Order" as T_domain_Order #palegreen`,
+		`T_app_Service --> "*" T_domain_Order : field orders`,
+	} {
+		if !strings.Contains(diagram, want) {
+			t.Errorf("class diff lacks %q:\nstdout=%s\n%s", want, result.stdout, diagram)
+		}
+	}
+
+	// Package diffs and relationship reports compare immutable commits only.
+	runGit(t, root, "add", ".")
+	runGit(t, root, "commit", "-m", "orders")
+	packageOutput := filepath.Join(root, "package-changes.puml")
+	packageCLISuccess(t, "diff", "HEAD~1...HEAD", "src", "--language", "kotlin", "--diagram", "package", "--dependency-source", "both", "--no-cache", "-o", packageOutput)
+	if diagram := packageCLIRead(t, packageOutput); !strings.Contains(diagram, "before: types=2; imports=1; after: types=4; imports=2") {
+		t.Fatalf("package diff = %s", diagram)
+	}
+
+	report := packageCLISuccess(t, "diff", "HEAD~1...HEAD", "src", "--language", "kotlin", "--report", "relationships")
+	if !strings.Contains(report.stdout, "Class relationship changes (Kotlin)") || !strings.Contains(report.stdout, "domain.Order") {
+		t.Fatalf("relationship report = %s", report.stdout)
+	}
+}
+
+func TestKotlinWatchPlanSelectsKotlinSources(t *testing.T) {
+	root := watchTestRoot(t)
+	t.Chdir(root)
+	packageCLIWrite(t, "src/A.kt", "class A")
+	packageCLIWrite(t, "src/build.gradle.kts", "plugins {}")
+	packageCLIWrite(t, "src/Other.java", "class Other {}")
+	for _, args := range [][]string{{"src", "--language", "kotlin"}, {"src", "--language", "auto", "--exclude", "src/Other.java"}} {
+		plan := watchTestPlan(t, watchTestRequest(t, args...))
+		if _, ok := plan.snapshot[filepath.Join(root, "src", "A.kt")]; !ok || plan.empty {
+			t.Fatalf("%q: Kotlin source not observed: %v", args, plan.snapshot)
+		}
+		if _, ok := plan.snapshot[filepath.Join(root, "src", "Other.java")]; ok {
+			t.Fatalf("%q: watch observed a Java source", args)
+		}
+		// Only automatic selection observes project markers, which can
+		// change the selected language; *.kts is never a source.
+		_, marker := plan.snapshot[filepath.Join(root, "src", "build.gradle.kts")]
+		if marker != (args[2] == "auto") {
+			t.Fatalf("%q: build.gradle.kts observed=%v", args, marker)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "src", "A.kt"), []byte("class B"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	req := watchTestRequest(t, "src", "--language", "kotlin")
+	before := watchTestPlan(t, req)
+	packageCLIWrite(t, "src/C.kt", "class C")
+	if len(watchTestPlan(t, req).snapshot) == len(before.snapshot) {
+		t.Fatal("new Kotlin source was not observed")
+	}
+}
+
+func TestKotlinSemanticDiagramsAreUnsupported(t *testing.T) {
+	root := t.TempDir()
+	packageCLIWrite(t, filepath.Join(root, "Flow.kt"), "class Flow { fun run() {} }\n")
+	definition := filepath.Join(root, "machine.yaml")
+	packageCLIWrite(t, definition, "version: 1\ntype: Flow\nfield: phase\ninitial: closed\nstates:\n  - name: closed\n    value: CLOSED\n  - name: open\n    value: OPEN\ntransitions:\n  - from: closed\n    to: open\n    event: Connect\n")
+	for _, args := range [][]string{
+		{"sequence", root, "--entry=Flow.run"},
+		{"activity", root, "--function=Flow.run"},
+		{"state", root, "--state-config", definition},
+	} {
+		for _, selection := range []string{"--language=kotlin", "--language=auto"} {
+			result := packageCLIRun(append(args, selection, "-o", filepath.Join(root, "out.puml"))...)
+			want := args[0] + " diagrams do not support Kotlin sources; supported languages: java and go"
+			if result.code != exitArgs || result.err == nil || result.err.Error() != want {
+				t.Errorf("%s %s: code=%d err=%v, want exit %d and %q", args[0], selection, result.code, result.err, exitArgs, want)
+			}
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, "out.puml")); !os.IsNotExist(err) {
+		t.Fatalf("unsupported command wrote output: %v", err)
+	}
+}

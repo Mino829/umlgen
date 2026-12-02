@@ -14,6 +14,7 @@ import (
 	"github.com/Mino829/umlgen/internal/csharp"
 	"github.com/Mino829/umlgen/internal/golang"
 	"github.com/Mino829/umlgen/internal/java"
+	"github.com/Mino829/umlgen/internal/kotlin"
 	"github.com/Mino829/umlgen/internal/language/langspec"
 	"github.com/Mino829/umlgen/internal/model"
 	"github.com/Mino829/umlgen/internal/scanner"
@@ -49,6 +50,7 @@ type javaParser struct{}
 type goParser struct{}
 type csharpParser struct{}
 type typeScriptParser struct{}
+type kotlinParser struct{}
 
 // parsers holds the parser of every langspec language.
 var parsers = map[string]Parser{
@@ -56,6 +58,7 @@ var parsers = map[string]Parser{
 	langspec.Go.Name:         goParser{},
 	langspec.CSharp.Name:     csharpParser{},
 	langspec.TypeScript.Name: typeScriptParser{},
+	langspec.Kotlin.Name:     kotlinParser{},
 }
 
 // Register adds p and its Spec to the registries until the returned function
@@ -355,4 +358,27 @@ func (typeScriptParser) BindContext(unit *model.SourceUnit) {
 func (typeScriptParser) Link(units []*model.SourceUnit) { typescript.Link(units) }
 func (typeScriptParser) Finalize(types []model.Type, _ bool) []model.Type {
 	return typescript.Finalize(types)
+}
+
+func (kotlinParser) Spec() *langspec.Spec         { return langspec.Kotlin }
+func (kotlinParser) Name() string                 { return langspec.Kotlin.Name }
+func (kotlinParser) DisplayName() string          { return langspec.Kotlin.DisplayName }
+func (kotlinParser) Extensions() []string         { return langspec.Kotlin.Extensions }
+func (kotlinParser) MatchesPath(path string) bool { return langspec.Kotlin.MatchesPath(path) }
+func (kotlinParser) CacheSchema() string          { return kotlin.SchemaVersion }
+func (kotlinParser) ParseFile(path string) (*model.SourceUnit, error) {
+	return kotlin.ParseFile(path)
+}
+func (kotlinParser) ParseSource(path string, source []byte) (*model.SourceUnit, error) {
+	return kotlin.ParseSource(path, source)
+}
+func (kotlinParser) RecoverDeclaredPackage(_ string, source []byte) string {
+	return kotlin.RecoverDeclaredPackage(source)
+}
+func (kotlinParser) BindContext(unit *model.SourceUnit) {
+	unit.PackagePath = unit.Package.Name
+}
+func (kotlinParser) Link([]*model.SourceUnit) {}
+func (kotlinParser) Finalize(types []model.Type, _ bool) []model.Type {
+	return kotlin.Finalize(types)
 }

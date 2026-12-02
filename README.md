@@ -2,9 +2,9 @@
 
 # umlgen
 
-**Java／Go／C#／TypeScriptのソースコードから各種UML図、Compose／Kubernetesの宣言から配置図を生成するCLIツール**
+**Java／Go／C#／TypeScript／Kotlinのソースコードから各種UML図、Compose／Kubernetesの宣言から配置図を生成するCLIツール**
 
-umlgenは、Java・Go・C#・TypeScriptのソースコードや対応する配置manifestを解析して、編集可能なPlantUMLを生成します。C#・TypeScriptはクラス図・パッケージ依存図・コンポーネント図（Git差分・watchを含む）に対応し、シーケンス図・アクティビティ図・状態遷移図はJava／Goのみです。解析はローカルで行います。明示的にserverレンダラーを選んだ場合のみ、生成済みPlantUMLを外部送信します。配置図は環境変数・Secret／ConfigMapの値を取り込みません。
+umlgenは、Java・Go・C#・TypeScript・Kotlinのソースコードや対応する配置manifestを解析して、編集可能なPlantUMLを生成します。C#・TypeScript・Kotlinはクラス図・パッケージ依存図・コンポーネント図（Git差分・watchを含む）に対応し、シーケンス図・アクティビティ図・状態遷移図はJava／Goのみです。解析はローカルで行います。明示的にserverレンダラーを選んだ場合のみ、生成済みPlantUMLを外部送信します。配置図は環境変数・Secret／ConfigMapの値を取り込みません。
 
 最新安定版は[v0.7.2](https://github.com/Mino829/umlgen/releases/tag/v0.7.2)です。Java／Goのクラス関係を2つのGitコミット間で比較でき、クラス差分の省略リビジョンと大文字・混在拡張子の扱いも修正しました。[変更点](docs/next-steps.md#v072公開安定版)を参照してください。
 
@@ -20,6 +20,9 @@ umlgen class ./src --language csharp
 
 # TypeScriptプロジェクト（.ts／.tsx）のクラス図を生成
 umlgen class . --language typescript
+
+# Kotlinプロジェクトのクラス図を生成
+umlgen class ./src/main/kotlin --language kotlin
 ```
 
 ## 🎬 紹介動画
@@ -97,6 +100,7 @@ umlgen class ./src --include com.example.service
 - **Go**: class／packageは標準AST、sequence／activity／stateは選択済みローカルソースの`go/types`による意味解析
 - **C#**: class／package／componentはTree-sitterによる構文解析（.NET SDK・プロジェクト設定は不要、読まない）。sequence／activity／stateは未対応
 - **TypeScript**: class／package／componentはTree-sitterのTypeScript／TSX文法。import・barrel・`tsconfig.json`の`paths`をたどってファイル単位で型を解決。sequence／activity／stateは未対応
+- **Kotlin**: class／package／componentはTree-sitter（`.kt`のみ。`*.kts`のビルドスクリプトは対象外）。sequence／activity／stateは未対応
 
 ### 🎨 柔軟な出力
 - PlantUML（編集可能）
@@ -266,6 +270,9 @@ umlgen class ./web
 umlgen class . --language go
 umlgen class ./web --language typescript
 
+# Kotlin（.ktがあれば自動判定。Javaと混在する場合は明示）
+umlgen class ./src/main/kotlin --language kotlin
+
 # 出力先を指定
 umlgen class ./src/main/java -o docs/domain.puml
 
@@ -394,6 +401,9 @@ umlgen package ./src --language csharp --dependency-source both
 
 # TypeScriptのディレクトリ単位で依存を集約し、npm packageも表示
 umlgen package ./web --language typescript --dependency-source both --external show
+
+# Kotlinのpackage間依存（importの別名・ワイルドカードも解決）
+umlgen package ./src/main/kotlin --language kotlin --dependency-source both
 
 # package近傍を2hopまで表示。配置方向とは別の指定
 umlgen package ./src --focus com.example.service --depth 2 --direction out \
@@ -561,6 +571,8 @@ umlgen component testdata/package/go --language go \
 umlgen component testdata/package/java --language java \
   --boundary-config testdata/component/java/architecture.yaml \
   --format svg --renderer local -o java-component.svg
+umlgen component testdata/kotlin/compatibility/project --language kotlin \
+  --boundary-config testdata/component/kotlin/architecture.yaml -o kotlin-component.puml
 ```
 
 境界定義は共有設定とは別の、厳密な`version: 1` YAMLです。以下は独自プロジェクト用の例です。
@@ -584,9 +596,9 @@ components:
     provides: [Storage]
 ```
 
-- 各selectorは必須`language: go|java|csharp|typescript`と、1つ以上の制約を持ちます。行内はAND、同じcomponent内の複数行はOR。`package_prefix`はGo・TypeScriptの`/`・Java／C#の`.`の区切り単位で一致し、`api`は`api2`を含みません。glob・正規表現ではありません。C#の`package_prefix`はnamespaceの接頭辞です。TypeScriptのpackage名は`shop/src/domain`のようなディレクトリpackageです（[TypeScript](#typescript)）。
+- 各selectorは必須`language: go|java|csharp|typescript|kotlin`と、1つ以上の制約を持ちます。行内はAND、同じcomponent内の複数行はOR。`package_prefix`はGo・TypeScriptの`/`・Java／C#／Kotlinの`.`の区切り単位で一致し、`api`は`api2`を含みません。glob・正規表現ではありません。C#の`package_prefix`はnamespaceの接頭辞です。TypeScriptのpackage名は`shop/src/domain`のようなディレクトリpackageです（[TypeScript](#typescript)）。
 - `go_module`は取得した`go.mod`のmoduleパスとの完全一致で、Go専用です。Java module・Maven／Gradle・`go.work`・依存ライブラリ一覧は解析しません。
-- `source_root`は境界YAMLからの相対パスまたは絶対パスで、**解析文脈の物理rootとの完全一致**です。Goはmodule root（moduleなしはpackage directory）、Java／C#は選択targetのroot（単一ファイルなら親directory）。任意のサブdirectory配下を選ぶ条件ではありません。symlink・同一filesystem上の大小文字aliasを同じ物理rootとして扱い、空白・角括弧等は文字どおりのパスです。存在しない通常の将来rootは未使用診断になります。
+- `source_root`は境界YAMLからの相対パスまたは絶対パスで、**解析文脈の物理rootとの完全一致**です。Goはmodule root（moduleなしはpackage directory）、Java／C#／Kotlinは選択targetのroot（単一ファイルなら親directory）。任意のサブdirectory配下を選ぶ条件ではありません。symlink・同一filesystem上の大小文字aliasを同じ物理rootとして扱い、空白・角括弧等は文字どおりのパスです。存在しない通常の将来rootは未使用診断になります。
 - 複数componentに所属するpackageは終了コード2で旧図を保持します。境界YAMLの欠落・読み込み失敗は終了コード1、内容の不正は2です。先勝ち・最長prefix優先はありません。同じcomponentの複数selectorに一致することは許容します。未割当packageは文脈別の独立ノード、未使用境界は空ノードと診断で残します。外部packageをcomponentへ所属させません。
 - component内依存は根拠を保持して自己矢印を描かず、境界間の辺には元package／型関係／importを保持します。`--dependency-source declared-types|imports|both`の既定は`both`。型関係レコード数とimport宣言数は別単位で、実行回数ではありません。`--external hide|show`の既定は`hide`で、非表示にしても元根拠は説明に残します。未解決／曖昧参照から架空の端点を作りません。
 - `provides`／`requires`は表示用の明示契約です。**同名でもproviderへ自動接続しません。** ソースから公開API・呼び出し・配線を推定せず、設定値・コード・build tool・processor・scriptを実行しません。
@@ -666,7 +678,7 @@ diagrams:
 
 ## 保存に追従するwatch
 
-`watch`はJava／Go／C#／TypeScriptの**class／package図**を継続再生成します。既定はclass。既存の解析キャッシュ・設定・図別flagを再利用し、ソースや任意のhook／buildを実行しません。TypeScriptでは祖先の`package.json`・`tsconfig.json`の変更にも追従します（`extends`先の別名の設定ファイルは監視しません）。
+`watch`はJava／Go／C#／TypeScript／Kotlinの**class／package図**を継続再生成します。既定はclass。既存の解析キャッシュ・設定・図別flagを再利用し、ソースや任意のhook／buildを実行しません。TypeScriptでは祖先の`package.json`・`tsconfig.json`の変更にも追従します（`extends`先の別名の設定ファイルは監視しません）。
 
 ```bash
 # classは省略可能。設定変更・追加・削除・renameにも追従
@@ -694,7 +706,7 @@ umlgen watch class ./src --interval 1s --debounce 300ms --verbose
 
 ## 解析キャッシュ
 
-class／package／componentのJava／Go／C#／TypeScript構文解析結果はOSのユーザーキャッシュ領域へ保存され、変更のない2回目以降の実行で再利用されます。キャッシュキーはファイル内容、umlgenバージョン、言語別解析スキーマだけで決まります。解析対象・exclude・出力先・表示設定は構文解析の結果に影響しないためキーに含めず、それらを変えた場合や`watch`でも同じエントリーを再利用します。componentの境界・module情報は実行ごとに現在の入力へ適用します。sequence／activity／stateはこのキャッシュを使用せず、取得した現在の入力から毎回意味解析します。
+class／package／componentのJava／Go／C#／TypeScript／Kotlin構文解析結果はOSのユーザーキャッシュ領域へ保存され、変更のない2回目以降の実行で再利用されます。キャッシュキーはファイル内容、umlgenバージョン、言語別解析スキーマだけで決まります。解析対象・exclude・出力先・表示設定は構文解析の結果に影響しないためキーに含めず、それらを変えた場合や`watch`でも同じエントリーを再利用します。componentの境界・module情報は実行ごとに現在の入力へ適用します。sequence／activity／stateはこのキャッシュを使用せず、取得した現在の入力から毎回意味解析します。
 
 Goではpackage節などの構文情報だけを再利用し、packageパスは各実行で現在の`go.mod`とソースの配置から決定します。同じソースを別moduleへ置いた場合や、`go.mod`のmodule名・配置ディレクトリを変更した場合も、以前のpackageパスを引き継ぎません。祖先に`go.mod`がなければpackage節の名前を使います。TypeScriptも同様に、packageとimport先のファイルは各実行で現在の`package.json`・`tsconfig.json`とファイル配置から決定します。解析スキーマが変わった場合、旧エントリーは自動的にmissになります。
 
@@ -747,7 +759,7 @@ umlgen class ./src \
 
 ### 関係線の根拠を確認する
 
-`--explain`は、生成した関係線の種類・意味、解決先、根拠となった型・メンバー、ソースファイルと1始まりの宣言行番号に加え、宣言のソース抜粋と解析状況を標準出力へ表示します。Java／Go／C#／TypeScriptに対応し、通常の`.puml`や画像の内容は変更しません。
+`--explain`は、生成した関係線の種類・意味、解決先、根拠となった型・メンバー、ソースファイルと1始まりの宣言行番号に加え、宣言のソース抜粋と解析状況を標準出力へ表示します。Java／Go／C#／TypeScript／Kotlinに対応し、通常の`.puml`や画像の内容は変更しません。
 
 ```bash
 # 図を生成しながら、関係線の理由も読む
@@ -795,7 +807,7 @@ go run ./cmd/umlgen class ./src --focus UserService --depth 0 --explain --quiet
 
 ## Git差分からクラス図を生成
 
-変更されたJava／Go／C#／TypeScript型と、その周辺の型だけを生成します。
+変更されたJava／Go／C#／TypeScript／Kotlin型と、その周辺の型だけを生成します。
 
 ```bash
 # 直前の状態との差分
@@ -816,7 +828,7 @@ umlgen diff main...HEAD --report relationships --language go --explain
 
 `--report relationships`は、2つのGitコミット間のクラス関係の追加・削除・根拠の変更・不確定を標準出力へテキストで出力します。作業ツリーは使わず、`--diagram`や画像・出力先・focus・探索系のflagとは併用できません。
 
-差分図では追加を緑、変更を黄色、削除を赤で表示します。削除されたJava／Go／C#／TypeScriptファイルもGit履歴から読み込んで図に含めます。TypeScriptの型はファイル単位で識別するため、別ファイルへ移動した型は削除と追加として表示します。デフォルト出力先は`change-diagram.puml`です。
+差分図では追加を緑、変更を黄色、削除を赤で表示します。削除されたJava／Go／C#／TypeScript／KotlinファイルもGit履歴から読み込んで図に含めます。TypeScriptの型はファイル単位で識別するため、別ファイルへ移動した型は削除と追加として表示します。デフォルト出力先は`change-diagram.puml`です。
 
 大文字小文字を区別しないcheckout（Gitの`core.ignorecase`が有効。Windowsや既定のmacOS）では、対象パスや作業ディレクトリの表記がGitのパスと大文字小文字だけ異なっても、Gitの表記に合わせて照合します（class差分・package差分・関係レポート共通）。完全一致がなく、大文字小文字だけ異なるGitパスが複数ある対象はエラーです。
 
@@ -931,7 +943,7 @@ diagrams:
     mapping_config: ""
 ```
 
-`language`は`auto`、`java`、`go`、`csharp`、`typescript`から選択できます。`auto`は対象ファイルと`go.mod`、`pom.xml`、Gradle設定、`*.csproj`／`*.sln`／`*.slnx`、`tsconfig.json`、`package.json`から判定します。複数の言語が混在して判定できない場合は、`--language`または設定ファイルで明示してください。
+`language`は`auto`、`java`、`go`、`csharp`、`typescript`、`kotlin`から選択できます。`auto`は対象ファイルと`go.mod`、`pom.xml`、Gradle設定、`*.csproj`／`*.sln`／`*.slnx`、`tsconfig.json`、`package.json`から判定します。複数の言語が混在して判定できない場合は、`--language`または設定ファイルで明示してください。
 
 優先順位は、コマンドライン、設定ファイル、デフォルト値の順です。設定ファイルはカレントディレクトリの`.umlgen.yaml`で、`--config`を指定した場合はそのファイルだけを読みます（`.umlgen.yaml`とは併用しません）。`--config`で指定したファイルが存在しない場合はエラーです。コマンドラインで明示した値は空文字でも設定より優先します（例: `--language ""`は`auto`）。`--format`、`--language`、`--renderer`は前後の空白と大文字・小文字を区別しません。全コマンドとwatchで同じ規則と同じエラー文を使います。
 
@@ -1114,6 +1126,32 @@ TypeScriptの宣言構文はTree-sitterのTypeScript／TSX文法（`.ts`／`.tsx
 - `package.json`の`exports`・workspace、`node_modules`内の型
 
 互換性は、tsconfigの`paths`／`extends`、barrel、default export、namespace import、alias、TSXを含むTypeScript fixtureとgolden testで継続的に確認します。
+
+### Kotlin
+
+Kotlinの宣言構文は[fwcd/tree-sitter-kotlin](https://github.com/fwcd/tree-sitter-kotlin)の構文木から取得します。Kotlinコンパイラー・Gradle・依存ライブラリーは実行もダウンロードもしません。`--language kotlin`はclass図（focus・`--explain`・差分・関係レポート・watch・キャッシュを含む）、package図（package差分を含む）、component図、PR workflowに対応します。sequence／activity／stateは未対応で、`--language kotlin`を指定すると終了コード2の引数エラーになります。
+
+- 解析対象は`.kt`ファイルです。`build.gradle.kts`などの`*.kts`はビルドスクリプトとして解析しません。ソースが無い場合だけ`settings.gradle.kts`をKotlinの目印にします（`build.gradle.kts`はJavaと共通の目印で、従来どおりJavaを選びます）
+- `class`／`interface`／`enum class`／`annotation class`をそれぞれclass／interface／enum／annotationとして表示し、`object`は`<<object>>`、`companion object`は入れ子の`<<companion>>`（名前が無ければ`Companion`）、`data class`は`<<data>>`、`value class`は`<<value>>`を付けます。`sealed`は`<<sealed>>`、明示的な`final`だけを`<<final>>`として表示します（Kotlinのclassは既定でfinalですが、全classへは付けません）
+- プライマリコンストラクターの`val`／`var`引数とクラス本体のプロパティをフィールドとして、関数・コンストラクターをメソッドとして表示します。型を省略したプロパティ（`val cache = mutableMapOf<…>()`）は名前だけ表示し、初期化式から型を推論しません
+- 可視性は既定のpublicを`+`、`internal`はモジュール内公開なのでpackage可視性の`~`で表示します
+- `T?`は多重度`0..1`、`List`／`MutableList`／`Set`／`Map`／`Array`などのコレクションと`vararg`は`*`です。`Int`・`String`・`Any`・`Unit`などの組み込み型は関係にしません
+- `: Base(), Iface`の判定は構文に従います。コンストラクター呼び出し（括弧付き）は継承、`by`委譲は実装、interfaceの親はinterfaceの継承です。括弧の無い親は、プライマリコンストラクターを持つ（または暗黙に持つ）classなら実装です。プライマリコンストラクターが無くセカンダリーコンストラクターで`super(...)`を呼ぶclassの括弧無しの親は、解析したinterfaceなら実装、それ以外は継承として扱い、未解決なら`--explain`の未解決参照として残します
+- `package`／`import`（`*`、`import a.B as C`の別名を含む）はJavaと同じ規則で解決します。Kotlinの既定import（`kotlin.*`、`kotlin.collections.*`など）は解析したソースに含まれる場合だけ解決します
+- 入れ子のclassは外側の型パラメーターを引き継がず、`inner class`だけが引き継ぎます
+- トップレベルの関数・プロパティ・`typealias`は図へ出さず、診断にもしません。`typealias`を使った参照は未解決になる場合があります
+
+JavaとKotlinが混在するリポジトリでも、1回の実行で解析する言語は1つです（自動判定は両方を見つけると`--language`の指定を求めます）。Kotlinから参照したJavaの型は未解決参照として扱い、推測で関係線を作りません。言語をまたぐ型解決は行いません。
+
+現在、次の要素はKotlinの意味解析対象外です。
+
+- 型推論、拡張関数・拡張プロパティのreceiver型の関係
+- ローカルclass、`object`式、enum定数固有のclass body
+- annotationの用途、コンパイラープラグイン（kapt／KSP、Lombok相当）が生成するメンバー
+- `expect`／`actual`の対応付けとKotlin Multiplatformのsource set
+- 関数本体からの依存関係推論
+
+互換性は、Gradleで一般的な`src/main/kotlin`構成を模した複数モジュールfixtureと、生成PlantUML（class図・package図）のgolden testで継続的に確認します。
 
 ## 🔧 トラブルシューティング
 

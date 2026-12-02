@@ -325,6 +325,20 @@ func TestWorkflowFilterCSharpNamespace(t *testing.T) {
 	}
 }
 
+func TestWorkflowFilterKotlinPackagePrefix(t *testing.T) {
+	h := loadWorkflow(t)
+	h.language = "kotlin"
+	const include = "com.example.äpp.order"
+	body := fenced("--include " + include)
+	requireSuccess(t, h.run(t, prEvent(body), "1", "both", ""), body, "pr-body", 1, "both", text(include), nil)
+
+	for _, value := range []string{"com.example$inner", "com..order", "com/example", "com.example.*", "`when`.order"} {
+		t.Run(value, func(t *testing.T) {
+			requireFailure(t, h.run(t, prEvent(fenced("--include "+value)), "1", "both", ""))
+		})
+	}
+}
+
 func TestWorkflowFilterRejectedSyntax(t *testing.T) {
 	h := loadWorkflow(t)
 	cases := []struct {

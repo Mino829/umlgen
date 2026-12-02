@@ -126,8 +126,12 @@ jobs:
           "$binary" component testdata/package/java \
             --language java --boundary-config testdata/component/java/architecture.yaml --explain \
             --output "$RUNNER_TEMP/java-component.puml"
+          "$binary" component testdata/kotlin/compatibility/project \
+            --language kotlin --boundary-config testdata/component/kotlin/architecture.yaml --explain \
+            --output "$RUNNER_TEMP/kotlin-component.puml"
           test -s "$RUNNER_TEMP/go-component.puml"
           test -s "$RUNNER_TEMP/java-component.puml"
+          test -s "$RUNNER_TEMP/kotlin-component.puml"
       - name: Smoke declared deployment CLI
         shell: bash
         run: |

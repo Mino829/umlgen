@@ -60,15 +60,15 @@ func TestDetectionMessagesFollowRegistry(t *testing.T) {
 		t.Fatalf("two-language error = %v", err)
 	}
 	_, err = Select("auto", []string{t.TempDir()}, nil, nil)
-	if err == nil || err.Error() != "no Java, Go, C#, or TypeScript source files found; select a source directory or set --language" {
+	if err == nil || err.Error() != "no Java, Go, C#, TypeScript, or Kotlin source files found; select a source directory or set --language" {
 		t.Fatalf("no-source error = %v", err)
 	}
-	_, err = Select("auto", []string{"."}, nil, []string{"User.java", "user.go", "User.cs", "user.ts"})
-	if err == nil || err.Error() != "Java, Go, C#, and TypeScript sources were found; select one with --language java, --language go, --language csharp, or --language typescript" {
-		t.Fatalf("four-language error = %v", err)
+	_, err = Select("auto", []string{"."}, nil, []string{"User.java", "user.go", "User.cs", "user.ts", "User.kt"})
+	if err == nil || err.Error() != "Java, Go, C#, TypeScript, and Kotlin sources were found; select one with --language java, --language go, --language csharp, --language typescript, or --language kotlin" {
+		t.Fatalf("five-language error = %v", err)
 	}
 	_, err = ForName("cobol")
-	if err == nil || err.Error() != `unsupported language "cobol"; supported languages: auto, java, go, csharp, typescript` {
+	if err == nil || err.Error() != `unsupported language "cobol"; supported languages: auto, java, go, csharp, typescript, kotlin` {
 		t.Fatalf("unsupported error = %v", err)
 	}
 }
@@ -128,6 +128,46 @@ func TestCSharpProjectMarkersAndGeneratedFiles(t *testing.T) {
 	} {
 		if parser.MatchesPath(path) != want {
 			t.Errorf("MatchesPath(%q) = %v, want %v", path, !want, want)
+		}
+	}
+}
+
+func TestKotlinDetection(t *testing.T) {
+	kotlin, err := ForName("kotlin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Gradle Kotlin scripts are build configuration, not sources.
+	if !kotlin.MatchesPath("src/Main.kt") || kotlin.MatchesPath("build.gradle.kts") || kotlin.MatchesPath("Main.java") {
+		t.Fatal("unexpected Kotlin file matching")
+	}
+	_, err = Select("auto", []string{"."}, nil, []string{"User.java", "User.kt", "build.gradle.kts"})
+	if err == nil || err.Error() != "both Java and Kotlin sources were found; select one with --language java or --language kotlin" {
+		t.Fatalf("mixed Java/Kotlin error = %v", err)
+	}
+
+	root := t.TempDir()
+	for name, content := range map[string]string{"build.gradle.kts": "plugins {}\n", "src/Main.kt": "class Main\n"} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(root, name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if selected, err := Select("auto", []string{root}, nil, nil); err != nil || selected.Name() != "kotlin" {
+		t.Fatalf("Kotlin sources select %v, %v", selected, err)
+	}
+
+	// Without sources, a Gradle Kotlin build shared with Java keeps selecting
+	// Java; only settings.gradle.kts alone names Kotlin.
+	for marker, want := range map[string]string{"build.gradle.kts": "java", "settings.gradle.kts": "kotlin"} {
+		empty := t.TempDir()
+		if err := os.WriteFile(filepath.Join(empty, marker), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if selected, err := Select("auto", []string{empty}, nil, nil); err != nil || selected.Name() != want {
+			t.Fatalf("%s selects %v, %v; want %s", marker, selected, err, want)
 		}
 	}
 }

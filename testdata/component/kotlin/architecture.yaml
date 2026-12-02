@@ -1,0 +1,25 @@
+version: 1
+components:
+  - name: Application
+    match:
+      - language: kotlin
+        package_prefix: com.acme.app
+        source_root: ../../kotlin/compatibility/project
+    provides: [Application]
+    requires: [Sales, Support]
+  - name: Sales
+    match:
+      - language: kotlin
+        package_prefix: com.acme.sales
+    provides: [Sales]
+    requires: [Shared]
+  - name: Shared
+    match:
+      - language: kotlin
+        package_prefix: com.acme.shared
+    provides: [Shared]
+  - name: Support
+    match:
+      - language: kotlin
+        package_prefix: com.acme.support
+    provides: [Support]
