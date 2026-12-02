@@ -6,7 +6,7 @@ English | [日本語](README.md)
 
 umlgen is a command-line tool that analyzes Java, Go, C#, TypeScript, Kotlin, and Python projects locally and writes PlantUML class, package, sequence, activity, state, component, and deployment diagrams, optionally rendered to SVG or PNG (C#, TypeScript, Kotlin, and Python: class, package, and component diagrams). Analysis never executes, imports, builds, or downloads your code. Generated PlantUML leaves your machine only if you explicitly select the `server` renderer, and deployment diagrams never read environment, Secret, or ConfigMap values. It can also diff diagrams between Git commits and publish them from a reusable GitHub Actions workflow.
 
-The latest stable release is [v0.7.2](https://github.com/Mino829/umlgen/releases/tag/v0.7.2). This English README is a concise overview; the [Japanese README](README.md) is the complete reference.
+The latest stable release is [v0.8.0](https://github.com/Mino829/umlgen/releases/tag/v0.8.0). Upgrade before rendering class diagrams from unreviewed sources, and regenerate any `.puml` files created from them by v0.7.2 or earlier. This English README is a concise overview; the [Japanese README](README.md) is the complete reference.
 
 ```bash
 # Class diagram of a Java project
@@ -371,7 +371,7 @@ jobs:
       source: src/main/java
 ```
 
-The workflow supports `java` (default), `go`, `csharp`, `typescript`, `kotlin`, and `python`. Its default CLI is v0.7.2, which supports only Java and Go. For the other languages, set `umlgen-version` to a newer release that supports the requested language. Set `umlgen-sha256` to pin the Linux archive when using a different CLI version, and prefer a full commit SHA over `@main` for the workflow itself.
+The default CLI on `main` is v0.8.0 and supports `java` (default), `go`, `csharp`, `typescript`, `kotlin`, and `python`. If you pin the workflow to `@v0.8.0`, also set `umlgen-version: v0.8.0`, because the workflow at that tag still defaults to the older CLI. Set `umlgen-sha256` to pin the Linux archive when using a non-default CLI version, and prefer a full commit SHA over `@main` for the workflow itself.
 
 A fenced `umlgen` block in the PR description can narrow the diff with `--include`, `--relations`, `--depth`, and `--direction`. Set `body-filters: false` to ignore PR-body filters. Both diagrams use the comparison merge-base's `.umlgen.yaml`, not the PR head's. See the [GitHub Actions guide](docs/github-actions.md) (Japanese) for all inputs, outputs, and fork security notes.
 
