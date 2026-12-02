@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Mino829/umlgen/internal/fsidentity"
 	"github.com/Mino829/umlgen/internal/gitcmd"
@@ -633,6 +634,7 @@ func readBlobs(root string, needed map[string]bool) (map[string][]byte, error) {
 	command.Stdin = strings.NewReader(strings.Join(oids, "\n") + "\n")
 	var stderr bytes.Buffer
 	command.Stderr = &stderr
+	command.WaitDelay = time.Second
 	stdout, err := command.StdoutPipe()
 	if err != nil {
 		return nil, fmt.Errorf("open Git blob reader: %w", err)
@@ -641,6 +643,9 @@ func readBlobs(root string, needed map[string]bool) (map[string][]byte, error) {
 		return nil, fmt.Errorf("start Git blob reader: %w", err)
 	}
 	fail := func(err error) (map[string][]byte, error) {
+		// Killing a Git launcher may leave its child writing to stdout.
+		// Close our read end first so that writer can exit and close stderr.
+		_ = stdout.Close()
 		_ = command.Process.Kill()
 		_ = command.Wait()
 		return nil, fmt.Errorf("read Git blobs: %w", err)

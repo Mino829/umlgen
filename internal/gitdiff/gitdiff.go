@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Mino829/umlgen/internal/fsidentity"
 	"github.com/Mino829/umlgen/internal/gitcmd"
@@ -226,6 +227,7 @@ func (r Result) ReadDeleted(path string) ([]byte, error) {
 	cmd := gitcmd.Command(r.Root, "show", "--no-textconv", "--end-of-options", r.base+":"+path)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
+	cmd.WaitDelay = time.Second
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, fmt.Errorf("open deleted source file %q: %w", path, err)
@@ -238,6 +240,8 @@ func (r Result) ReadDeleted(path string) ([]byte, error) {
 		err = fmt.Errorf("exceeds the %d MiB limit", scanner.MaxSourceBytes>>20)
 	}
 	if err != nil {
+		// Unblock a Git child that outlives its launcher.
+		_ = stdout.Close()
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
 		return nil, fmt.Errorf("failed to load deleted source file %q: %w", path, err)
