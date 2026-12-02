@@ -1,0 +1,90 @@
+package cli
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/Mino829/umlgen/internal/activity"
+	"github.com/Mino829/umlgen/internal/language"
+	"github.com/Mino829/umlgen/internal/language/langspec"
+	"github.com/Mino829/umlgen/internal/sequence"
+	"github.com/Mino829/umlgen/internal/sequencego"
+	"github.com/Mino829/umlgen/internal/sequencejava"
+	"github.com/Mino829/umlgen/internal/state"
+)
+
+// semanticBackend holds one language's behavioural analyses. release is the
+// --java-release value; backends that do not accept it ignore it.
+type semanticBackend struct {
+	// javaRelease reports whether --java-release applies to the backend.
+	javaRelease bool
+	sequence    func(ctx context.Context, sources []sequence.Source, release int) (sequence.Program, error)
+	activity    func(ctx context.Context, sources []sequence.Source, function string, maxNodes, release int) (activity.Graph, error)
+	state       func(ctx context.Context, sources []sequence.Source, typeName, field string, maxNodes, release int) (state.Analysis, error)
+}
+
+// semanticBackends selects the sequence, activity and state analyses by
+// language name. A registered language without an entry is rejected with an
+// argument error instead of falling through to another language's backend.
+var semanticBackends = map[string]semanticBackend{
+	langspec.Java.Name: {
+		javaRelease: true,
+		sequence: func(ctx context.Context, sources []sequence.Source, release int) (sequence.Program, error) {
+			return sequencejava.Analyze(ctx, sources, sequencejava.Options{Release: release})
+		},
+		activity: func(ctx context.Context, sources []sequence.Source, function string, maxNodes, release int) (activity.Graph, error) {
+			return sequencejava.AnalyzeActivity(ctx, sources, function, maxNodes, sequencejava.Options{Release: release})
+		},
+		state: func(ctx context.Context, sources []sequence.Source, typeName, field string, maxNodes, release int) (state.Analysis, error) {
+			return sequencejava.AnalyzeState(ctx, sources, typeName, field, maxNodes, sequencejava.Options{Release: release})
+		},
+	},
+	langspec.Go.Name: {
+		sequence: func(ctx context.Context, sources []sequence.Source, _ int) (sequence.Program, error) {
+			return sequencego.Analyze(ctx, sources)
+		},
+		activity: func(ctx context.Context, sources []sequence.Source, function string, maxNodes, _ int) (activity.Graph, error) {
+			return sequencego.AnalyzeActivity(ctx, sources, function, maxNodes)
+		},
+		state: func(ctx context.Context, sources []sequence.Source, typeName, field string, maxNodes, _ int) (state.Analysis, error) {
+			return sequencego.AnalyzeState(ctx, sources, typeName, field, maxNodes)
+		},
+	},
+}
+
+// languageChoices is the --language help value of commands that support every
+// registered language.
+func languageChoices() string {
+	return language.Enumerate(append([]string{"auto"}, language.Names()...), "or")
+}
+
+// languageList names every registered language in help prose, e.g. "Java or Go".
+func languageList(conjunction string) string {
+	return language.Enumerate(language.DisplayNames(), conjunction)
+}
+
+// semanticLanguages lists the registered languages that have a semantic
+// backend, in registration order.
+func semanticLanguages() []string {
+	var names []string
+	for _, spec := range langspec.All() {
+		if _, ok := semanticBackends[spec.Name]; ok {
+			names = append(names, spec.Name)
+		}
+	}
+	return names
+}
+
+// semanticLanguageChoices is the --language help value of sequence, activity
+// and state.
+func semanticLanguageChoices() string {
+	return language.Enumerate(append([]string{"auto"}, semanticLanguages()...), "or")
+}
+
+func semanticBackendFor(kind string, parser language.Parser) (semanticBackend, error) {
+	backend, ok := semanticBackends[parser.Name()]
+	if !ok {
+		return semanticBackend{}, fmt.Errorf("%s diagrams do not support %s sources; supported languages: %s", kind, parser.DisplayName(), language.Enumerate(semanticLanguages(), "and"))
+	}
+	return backend, nil
+}

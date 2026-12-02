@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Mino829/umlgen/internal/activity"
+	"github.com/Mino829/umlgen/internal/language/langspec"
 	"github.com/Mino829/umlgen/internal/sequence"
 
 	"gopkg.in/yaml.v3"
@@ -184,7 +185,7 @@ func Load(path string, explicit bool) (Config, string, error) {
 	c.Diagrams.Package.DependencySource = strings.ToLower(strings.TrimSpace(c.Diagrams.Package.DependencySource))
 	c.Diagrams.Package.External = strings.ToLower(strings.TrimSpace(c.Diagrams.Package.External))
 	c.Diagrams.Package.Cycles = strings.ToLower(strings.TrimSpace(c.Diagrams.Package.Cycles))
-	if c.Language != "auto" && c.Language != "java" && c.Language != "go" {
+	if c.Language != "auto" && langspec.ByName(c.Language) == nil {
 		return c, path, fmt.Errorf("invalid configuration in %s: unsupported language %q", path, c.Language)
 	}
 	return c, path, nil

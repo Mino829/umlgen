@@ -17,6 +17,7 @@ import (
 
 	"github.com/Mino829/umlgen/internal/fsidentity"
 	"github.com/Mino829/umlgen/internal/golang"
+	"github.com/Mino829/umlgen/internal/language/langspec"
 	"github.com/Mino829/umlgen/internal/model"
 	"github.com/Mino829/umlgen/internal/scanner"
 )
@@ -366,8 +367,7 @@ func readTree(root, revision string) (map[string]entry, error) {
 }
 
 func supported(path string) bool {
-	lower := strings.ToLower(path)
-	return strings.HasSuffix(lower, ".java") || strings.HasSuffix(lower, ".go") && !strings.HasSuffix(lower, "_test.go")
+	return langspec.ForSource(path) != nil
 }
 
 func selectFiles(root string, tree map[string]entry, targets []target, excludes []string) (selection, error) {
@@ -389,8 +389,7 @@ func selectFiles(root string, tree map[string]entry, targets []target, excludes 
 				return selection{}, fmt.Errorf("unsupported Git input %q (mode %s; symlinks and submodules are not supported)", target.scanPath, item.mode)
 			}
 			// Explicit _test.go files are valid targets, but never source inputs.
-			extension := strings.ToLower(filepath.Ext(target.path))
-			if extension != ".java" && extension != ".go" {
+			if langspec.ForExtension(target.path) == nil {
 				return selection{}, fmt.Errorf("target is not a supported source file or directory: %s", target.scanPath)
 			}
 			roots = append(roots, filepath.Dir(absolute))
@@ -457,9 +456,9 @@ func selectFiles(root string, tree map[string]entry, targets []target, excludes 
 		}
 		result.files = append(result.files, File{Path: absolute, Context: context})
 		result.oids = append(result.oids, tree[path].oid)
-		if strings.EqualFold(filepath.Ext(path), ".go") {
+		if langspec.ForExtension(path) == langspec.Go {
 			for directory := filepath.Dir(filepath.FromSlash(path)); ; directory = filepath.Dir(directory) {
-				modulePath := filepath.ToSlash(filepath.Join(directory, "go.mod"))
+				modulePath := filepath.ToSlash(filepath.Join(directory, langspec.Go.ModuleFile))
 				if module, ok := tree[modulePath]; ok {
 					if module.mode != "100644" && module.mode != "100755" {
 						return selection{}, fmt.Errorf("unsupported Git module file %q (mode %s)", modulePath, module.mode)
@@ -544,7 +543,7 @@ func (s Snapshot) BindContext(unit *model.SourceUnit) {
 	}
 	unit.PackagePath = unit.Package.Name
 	unit.PackageContext = ""
-	if unit.Language == "go" {
+	if unit.Language == langspec.Go.Name {
 		directory := filepath.Dir(unit.Path)
 		unit.PackageContext = directory
 		if _, ok := within(s.root, directory); s.root != "" && ok {

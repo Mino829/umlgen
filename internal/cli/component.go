@@ -16,6 +16,7 @@ import (
 	"github.com/Mino829/umlgen/internal/explain"
 	"github.com/Mino829/umlgen/internal/golang"
 	"github.com/Mino829/umlgen/internal/language"
+	"github.com/Mino829/umlgen/internal/language/langspec"
 	"github.com/Mino829/umlgen/internal/packagegraph"
 	"github.com/Mino829/umlgen/internal/plantuml"
 )
@@ -134,7 +135,7 @@ func runComponent(args []string, inherited commonOptions, stdout, stderr io.Writ
 			failures = append(failures, packagegraph.Diagnostic{From: packagegraph.PackageID{Language: backend.Name(), Context: context}, Status: packagegraph.Unresolved, Code: "source-parse-error", File: failedFile})
 			continue // Recovered/invalid declarations cannot prove a boundary dependency.
 		}
-		if backend.Name() == "go" {
+		if backend.Spec().ModulePackages() {
 			context = result.Unit.PackageContext
 		}
 		// Definition roots use physical identity, not invocation-path aliases
@@ -151,7 +152,7 @@ func runComponent(args []string, inherited commonOptions, stdout, stderr io.Writ
 		sources = append(sources, packagegraph.Source{Context: context, Unit: result.Unit})
 	}
 	analysis.reportCache()
-	if backend.Name() == "go" {
+	if backend.Spec().StructuralImplementations {
 		packageImplementations(sources, backend, o.explain)
 	}
 	known, err := packagegraph.Build(sources, mode)
@@ -204,11 +205,11 @@ func captureComponentModules(graph packagegraph.Graph) ([]component.Module, erro
 	seen := make(map[string]bool)
 	var modules []component.Module
 	for _, pkg := range graph.Packages {
-		if pkg.Kind != packagegraph.InternalPackage || pkg.ID.Language != "go" || seen[pkg.ID.Context] {
+		if pkg.Kind != packagegraph.InternalPackage || pkg.ID.Language != langspec.Go.Name || seen[pkg.ID.Context] {
 			continue
 		}
 		seen[pkg.ID.Context] = true
-		path := filepath.Join(pkg.ID.Context, "go.mod")
+		path := filepath.Join(pkg.ID.Context, langspec.Go.ModuleFile)
 		content, err := os.ReadFile(path)
 		if os.IsNotExist(err) {
 			continue
@@ -236,7 +237,7 @@ Flags:
       --boundary-config string   strict version: 1 boundary YAML (required)
       --dependency-source string declared-types, imports, or both (default both)
       --external string          hide or show external package identities (default hide)
-      --language string          auto, java, or go
+      --language string          `+languageChoices()+`
       --exclude string           replace configured file/path excludes (repeatable)
       --no-cache                 disable syntax cache, not boundary validation
       --explain                  boundary ownership, original package/type/import evidence

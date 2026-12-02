@@ -14,8 +14,6 @@ import (
 	"github.com/Mino829/umlgen/internal/config"
 	"github.com/Mino829/umlgen/internal/explain"
 	"github.com/Mino829/umlgen/internal/plantuml"
-	"github.com/Mino829/umlgen/internal/sequencego"
-	"github.com/Mino829/umlgen/internal/sequencejava"
 	"github.com/Mino829/umlgen/internal/state"
 )
 
@@ -118,11 +116,7 @@ func runState(args []string, inherited commonOptions, stdout, stderr io.Writer) 
 	if len(selected.sources) > 0 {
 		ctx, cancel := context.WithTimeout(context.Background(), settings.AnalysisTimeout)
 		defer cancel()
-		if selected.backend.Name() == "go" {
-			analysis, err = sequencego.AnalyzeState(ctx, selected.sources, definition.Type, definition.Field, settings.MaxNodes)
-		} else {
-			analysis, err = sequencejava.AnalyzeState(ctx, selected.sources, definition.Type, definition.Field, settings.MaxNodes, sequencejava.Options{Release: settings.JavaRelease})
-		}
+		analysis, err = selected.semantic.state(ctx, selected.sources, definition.Type, definition.Field, settings.MaxNodes, settings.JavaRelease)
 	} else {
 		err = fmt.Errorf("%w: no readable selected sources", state.ErrSelection)
 	}
@@ -172,7 +166,7 @@ Flags:
       --state-config string       strict version: 1 machine YAML; never executed
       --type string               override unique type name, qualified name or context::name
       --state-field string        override explicitly selected direct state field
-      --language string           auto, java, or go
+      --language string           `+semanticLanguageChoices()+`
       --max-nodes int             hard CFG cap per candidate-containing function (default 500)
       --java-release int          Java release >=17 (default 17); Java only
       --analysis-timeout duration analysis deadline (default 30s; cooperative for Go)

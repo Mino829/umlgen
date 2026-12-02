@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/Mino829/umlgen/internal/language/langspec"
 	"github.com/Mino829/umlgen/internal/relations"
 )
 
@@ -132,7 +133,7 @@ func validateViewGraph(graph Graph) (map[PackageID]PackageKind, error) {
 	}
 	packages := make(map[PackageID]PackageKind, len(graph.Packages))
 	for _, pkg := range graph.Packages {
-		if (pkg.ID.Language != "java" && pkg.ID.Language != "go") || pkg.ID.Context == "" || (pkg.ID.Language == "go" && pkg.ID.Name == "") {
+		if spec := langspec.ByName(pkg.ID.Language); spec == nil || pkg.ID.Context == "" || spec.ModulePackages() && pkg.ID.Name == "" {
 			return nil, fmt.Errorf("invalid package identity: %+v", pkg.ID)
 		}
 		if pkg.Kind != InternalPackage && pkg.Kind != ExternalPackage {

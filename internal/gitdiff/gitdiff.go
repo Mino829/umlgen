@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/Mino829/umlgen/internal/fsidentity"
+	"github.com/Mino829/umlgen/internal/language/langspec"
 	"github.com/Mino829/umlgen/internal/model"
 )
 
@@ -34,8 +35,17 @@ func Analyze(workingDir, rangeSpec string) (Result, error) {
 		return Result{}, fmt.Errorf("not inside a Git repository: %w", err)
 	}
 	root := string(bytes.TrimSuffix(rootOutput, []byte{'\n'}))
-	// Match the class parsers, including their case-insensitive Go test exclusion.
-	sourcePatterns := []string{":(icase)*.java", ":(icase)*.go", ":(exclude,icase)*_test.go"}
+	// Match the class parsers, including their case-insensitive exclusions
+	// such as Go tests.
+	var sourcePatterns []string
+	for _, spec := range langspec.All() {
+		for _, extension := range spec.Extensions {
+			sourcePatterns = append(sourcePatterns, ":(icase)*"+extension)
+		}
+		for _, suffix := range spec.ExcludedSuffixes {
+			sourcePatterns = append(sourcePatterns, ":(exclude,icase)*"+suffix)
+		}
+	}
 	statusOutput, err := runGit(root, append([]string{"diff", "--name-status", "-z", "--find-renames", rangeSpec, "--"}, sourcePatterns...)...)
 	if err != nil {
 		return Result{}, fmt.Errorf("failed to inspect Git diff %q: %w", rangeSpec, err)

@@ -165,6 +165,30 @@ jobs:
           HEAD_SHA: ${{ steps.revisions.outputs.head-sha }}
         run: git checkout --detach "$HEAD_SHA"
 
+      - name: Resolve source language
+        id: language
+        shell: bash
+        env:
+          LANGUAGE: ${{ inputs.language }}
+        run: |
+          set -euo pipefail
+          # A language name is not a file extension. Add one row per workflow
+          # language, matching umlgen's --language value, and allow it in
+          # umlgen-review-filters.yml.
+          case "$LANGUAGE" in
+            java) display_name=Java extension=.java excluded_suffix= ;;
+            go) display_name=Go extension=.go excluded_suffix=_test.go ;;
+            *)
+              echo "::error::Unsupported workflow language: $LANGUAGE"
+              exit 1
+              ;;
+          esac
+          {
+            echo "display-name=$display_name"
+            echo "extension=$extension"
+            echo "excluded-suffix=$excluded_suffix"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Detect changed and current source paths
         id: sources
         shell: bash
@@ -173,6 +197,8 @@ jobs:
           HEAD_SHA: ${{ steps.revisions.outputs.head-sha }}
           SOURCE: ${{ inputs.source }}
           LANGUAGE: ${{ inputs.language }}
+          EXTENSION: ${{ steps.language.outputs.extension }}
+          EXCLUDED_SUFFIX: ${{ steps.language.outputs.excluded-suffix }}
         run: |
           set -euo pipefail
           shopt -s nocasematch
@@ -180,10 +206,10 @@ jobs:
           has_source() {
             local path
             while IFS= read -r -d '' path; do
-              if [[ "$LANGUAGE" == go && "$path" == *_test.go ]]; then
+              if [[ -n "$EXCLUDED_SUFFIX" && "$path" == *"$EXCLUDED_SUFFIX" ]]; then
                 continue
               fi
-              if [[ "$path" == *."$LANGUAGE" ]]; then
+              if [[ "$path" == *"$EXTENSION" ]]; then
                 return 0
               fi
             done < "$candidates"
@@ -245,13 +271,13 @@ jobs:
           HEAD_SHA: ${{ steps.revisions.outputs.head-sha }}
           SOURCE: ${{ inputs.source }}
           LANGUAGE: ${{ inputs.language }}
+          LANGUAGE_NAME: ${{ steps.language.outputs.display-name }}
           NO_SOURCE_CHANGES: ${{ steps.sources.outputs.no-source-changes }}
           REVIEW_ARGS_FILE: ${{ runner.temp }}/umlgen-review-args
         run: |
           set -euo pipefail
           OUTPUT_DIR="$RUNNER_TEMP/umlgen-pr-diff"
-          language_name=Java
-          if [[ "$LANGUAGE" == go ]]; then language_name=Go; fi
+          language_name="$LANGUAGE_NAME"
           UMLGEN_BIN="$RUNNER_TEMP/umlgen/umlgen-linux-amd64"
           mkdir -p "$OUTPUT_DIR"
           REVIEW_ARGS=()
@@ -309,12 +335,12 @@ jobs:
         env:
           SOURCE: ${{ inputs.source }}
           LANGUAGE: ${{ inputs.language }}
+          LANGUAGE_NAME: ${{ steps.language.outputs.display-name }}
           HEAD_HAS_SOURCE: ${{ steps.sources.outputs.head-has-source }}
         run: |
           set -euo pipefail
           OUTPUT_DIR="$RUNNER_TEMP/umlgen-pr-diff"
-          language_name=Java
-          if [[ "$LANGUAGE" == go ]]; then language_name=Go; fi
+          language_name="$LANGUAGE_NAME"
           if [[ "$HEAD_HAS_SOURCE" == true ]]; then
             if "$RUNNER_TEMP/umlgen/umlgen-linux-amd64" class \
               --language "$LANGUAGE" \

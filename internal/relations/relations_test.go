@@ -221,7 +221,7 @@ func TestMultiplicity(t *testing.T) {
 		"map[string]User": "*",
 	}
 	for input, want := range cases {
-		if got := Multiplicity(input); got != want {
+		if got := Multiplicity(nil, input); got != want {
 			t.Errorf("Multiplicity(%q) = %q, want %q", input, got, want)
 		}
 	}

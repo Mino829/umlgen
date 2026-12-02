@@ -15,6 +15,7 @@ import (
 	"github.com/Mino829/umlgen/internal/config"
 	"github.com/Mino829/umlgen/internal/fsidentity"
 	"github.com/Mino829/umlgen/internal/language"
+	"github.com/Mino829/umlgen/internal/language/langspec"
 	"github.com/Mino829/umlgen/internal/renderer"
 	"github.com/Mino829/umlgen/internal/scanner"
 	"github.com/Mino829/umlgen/internal/watch"
@@ -254,8 +255,10 @@ func resolveWatchPlanInputs(req watchRequest) (watchPlan, error) {
 	// only, instead of resolving and stat-ing both names per input and output.
 	outputInfos := make([]os.FileInfo, len(outputs))
 	for i := range outputs {
-		if filepath.Base(outputs[i]) == "go.mod" {
-			return watchPlan{}, fmt.Errorf("watch output must not overwrite Go module metadata: %s", outputs[i])
+		for _, spec := range langspec.All() {
+			if spec.ModuleFile != "" && filepath.Base(outputs[i]) == spec.ModuleFile {
+				return watchPlan{}, fmt.Errorf("watch output must not overwrite %s module metadata: %s", spec.DisplayName, outputs[i])
+			}
 		}
 		// Preserve link/.. until physical identity has been resolved.
 		absolute, err := fsidentity.Absolute(outputs[i])
@@ -297,6 +300,14 @@ func resolveWatchPlanInputs(req watchRequest) (watchPlan, error) {
 	if configured == "" || configured == "auto" {
 		markerDirectories = make(map[string]bool)
 	}
+	// Module files bind package identity (langspec.Spec.ModuleFile), so they are
+	// observed for every language the configuration can select.
+	moduleFiles := make(map[string]bool)
+	for _, spec := range langspec.All() {
+		if spec.ModuleFile != "" && (configured == "" || configured == "auto" || configured == spec.Name) {
+			moduleFiles[spec.ModuleFile] = true
+		}
+	}
 	watchExcludes := cfg.Exclude
 	var candidates []string
 	for _, target := range targets {
@@ -321,8 +332,7 @@ func resolveWatchPlanInputs(req watchRequest) (watchPlan, error) {
 			continue
 		}
 		if !info.IsDir() {
-			ext := strings.ToLower(filepath.Ext(target))
-			if ext != ".java" && ext != ".go" {
+			if langspec.ForExtension(target) == nil {
 				return watchPlan{}, &watchAttemptError{code: exitError, err: fmt.Errorf("target is not a supported source file or directory: %s", target)}
 			}
 			watchAncestorDirectories(directories, filepath.Dir(absolute))
@@ -370,7 +380,7 @@ func resolveWatchPlanInputs(req watchRequest) (watchPlan, error) {
 			if relative != "." && scope.ExcludedPath(relative) {
 				return nil
 			}
-			if entry.Name() == "go.mod" && configured != "java" {
+			if moduleFiles[entry.Name()] {
 				absolute, err := filepath.Abs(path)
 				if err != nil {
 					return err
@@ -379,8 +389,7 @@ func resolveWatchPlanInputs(req watchRequest) (watchPlan, error) {
 					return err
 				}
 			}
-			ext := strings.ToLower(filepath.Ext(path))
-			if ext == ".java" || ext == ".go" && !strings.HasSuffix(strings.ToLower(path), "_test.go") {
+			if langspec.ForSource(path) != nil {
 				absolute, err := filepath.Abs(path)
 				if err != nil {
 					return err
@@ -441,19 +450,25 @@ func resolveWatchPlanInputs(req watchRequest) (watchPlan, error) {
 	// Absent ancestor metadata matters too: adding a module can change source
 	// package/cache identity without changing any source bytes.
 	for directory := range directories {
-		if configured != "java" {
-			if err := watchSnapshotFile(plan.snapshot, filepath.Join(directory, "go.mod"), true); err != nil {
+		for name := range moduleFiles {
+			if err := watchSnapshotFile(plan.snapshot, filepath.Join(directory, name), true); err != nil {
 				return watchPlan{}, err
 			}
 		}
 	}
 	if configured == "" || configured == "auto" {
 		// Auto detection consults markers only at requested roots/ancestors,
-		// unlike Go package binding, which also consults source ancestors.
+		// unlike module package binding, which also consults source ancestors.
 		for directory := range markerDirectories {
-			for _, name := range []string{"pom.xml", "build.gradle", "build.gradle.kts"} {
-				if err := watchSnapshotFile(plan.snapshot, filepath.Join(directory, name), true); err != nil {
-					return watchPlan{}, err
+			for _, spec := range langspec.All() {
+				for _, name := range spec.ProjectMarkers {
+					// Module files are already observed in every ancestor.
+					if moduleFiles[name] {
+						continue
+					}
+					if err := watchSnapshotFile(plan.snapshot, filepath.Join(directory, name), true); err != nil {
+						return watchPlan{}, err
+					}
 				}
 			}
 		}
@@ -584,11 +599,8 @@ func watchSameFile(a, b string) (bool, error) {
 }
 
 func watchOutputInSourceScope(output, root, configured string, excludes []string) (bool, error) {
-	ext := strings.ToLower(filepath.Ext(output))
-	if ext != ".java" && ext != ".go" || configured == "java" && ext != ".java" || configured == "go" && ext != ".go" {
-		return false, nil
-	}
-	if ext == ".go" && strings.HasSuffix(strings.ToLower(output), "_test.go") {
+	spec := langspec.ForSource(output)
+	if spec == nil || configured != "" && configured != "auto" && configured != spec.Name {
 		return false, nil
 	}
 	physicalOutput, err := fsidentity.Resolve(output)

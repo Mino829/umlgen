@@ -2,13 +2,13 @@ package plantuml
 
 import (
 	"fmt"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"unicode"
 
+	"github.com/Mino829/umlgen/internal/language/langspec"
 	"github.com/Mino829/umlgen/internal/model"
 	"github.com/Mino829/umlgen/internal/relations"
 )
@@ -238,8 +238,10 @@ func writeHierarchy(b *strings.Builder, types []model.Type, aliases map[string]s
 		node := root
 		if t.Package != "" {
 			separator := "."
-			if strings.Contains(t.Package, "/") || strings.EqualFold(filepath.Ext(t.Source), ".go") {
+			if strings.Contains(t.Package, "/") {
 				separator = "/"
+			} else if language := langspec.ForExtension(t.Source); language != nil {
+				separator = language.PackageSeparator
 			}
 			for _, name := range strings.Split(t.Package, separator) {
 				if node.children == nil {

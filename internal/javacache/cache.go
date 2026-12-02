@@ -10,11 +10,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
 	"github.com/Mino829/umlgen/internal/java"
+	"github.com/Mino829/umlgen/internal/language/langspec"
 	"github.com/Mino829/umlgen/internal/model"
 )
 
@@ -34,10 +34,6 @@ const (
 	pruneInterval      = 24 * time.Hour
 )
 
-// languages are the only directories OpenFor creates under the root, so Clean
-// never looks into other directories of a shared UMLGEN_CACHE_DIR.
-var languages = []string{"java", "go"}
-
 // now is replaced by tests to age entries without waiting.
 var now = time.Now
 
@@ -54,7 +50,7 @@ type Result struct {
 }
 
 func Open(version string) (*Cache, error) {
-	return OpenFor(version, "java", java.SchemaVersion, java.ParseSource)
+	return OpenFor(version, langspec.Java.Name, java.SchemaVersion, java.ParseSource)
 }
 
 // OpenFor caches content-dependent syntax only, keyed by the umlgen version,
@@ -66,7 +62,10 @@ func OpenFor(
 	version, language, parserSchema string,
 	parse func(string, []byte) (*model.SourceUnit, error),
 ) (*Cache, error) {
-	if !slices.Contains(languages, language) {
+	// Registered language names are the only directories OpenFor creates under
+	// the root, so Clean never looks into other directories of a shared
+	// UMLGEN_CACHE_DIR.
+	if langspec.ByName(language) == nil {
 		return nil, fmt.Errorf("unsupported cache language %q", language)
 	}
 	root, err := RootDir()
@@ -164,8 +163,8 @@ func Clean() (string, error) {
 	marker, err := os.ReadFile(markerPath)
 	owned := err == nil && string(marker) == markerContent
 	found := false
-	for _, language := range languages {
-		cleaned, err := cleanLanguage(filepath.Join(root, language), owned)
+	for _, spec := range langspec.All() {
+		cleaned, err := cleanLanguage(filepath.Join(root, spec.Name), owned)
 		if err != nil {
 			return "", fmt.Errorf("clean cache %s: %w", root, err)
 		}

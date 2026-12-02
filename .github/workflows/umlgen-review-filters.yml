@@ -191,8 +191,21 @@ jobs:
             }
 
             try {
+              // Explicit allow-list: each workflow language and the --include
+              // prefix grammar it accepts. Add a reviewed row per new language.
+              const includeSyntax = new Map([
+                ['java', {
+                  pattern: /^[\p{ID_Start}_$][\p{ID_Continue}_$]*(?:\.[\p{ID_Start}_$][\p{ID_Continue}_$]*)*$/u,
+                  description: 'one Java package prefix',
+                }],
+                // This is a prefix selector, not a build-time module validator.
+                ['go', {
+                  pattern: /^[a-zA-Z0-9_~][a-zA-Z0-9._~+-]*(?:\/[a-zA-Z0-9_~][a-zA-Z0-9._~+-]*)*$/,
+                  description: 'one Go import-path prefix',
+                }],
+              ]);
               const language = process.env.INPUT_LANGUAGE;
-              if (language !== 'java' && language !== 'go') {
+              if (!includeSyntax.has(language)) {
                 fail('Workflow language must be java or go.');
               }
               const defaultDepthText = process.env.INPUT_DEPTH;
@@ -233,14 +246,9 @@ jobs:
                 if (Buffer.byteLength(value, 'utf8') > 1024) {
                   fail('Review-filter include exceeds the 1024-byte limit.');
                 }
-                const javaPackage = /^[\p{ID_Start}_$][\p{ID_Continue}_$]*(?:\.[\p{ID_Start}_$][\p{ID_Continue}_$]*)*$/u;
-                // This is a prefix selector, not a build-time module validator.
-                const goPath = /^[a-zA-Z0-9_~][a-zA-Z0-9._~+-]*(?:\/[a-zA-Z0-9_~][a-zA-Z0-9._~+-]*)*$/;
-                if (language === 'java' && !javaPackage.test(value)) {
-                  fail('Review-filter include must be one Java package prefix.');
-                }
-                if (language === 'go' && !goPath.test(value)) {
-                  fail('Review-filter include must be one Go import-path prefix.');
+                const syntax = includeSyntax.get(language);
+                if (!syntax.pattern.test(value)) {
+                  fail(`Review-filter include must be ${syntax.description}.`);
                 }
                 filters.include = value;
               }

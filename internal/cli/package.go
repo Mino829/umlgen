@@ -158,7 +158,7 @@ func runPackageMode(args []string, inherited commonOptions, stdout, stderr io.Wr
 			}
 		} else {
 			succeeded++
-			if backend.Name() == "go" {
+			if backend.Spec().ModulePackages() {
 				context = result.Unit.PackageContext
 			}
 		}
@@ -176,7 +176,7 @@ func runPackageMode(args []string, inherited commonOptions, stdout, stderr io.Wr
 		}
 		return exitParse, fmt.Errorf("watch preserves the previous diagram because %d source file(s) failed to parse", warnings)
 	}
-	if backend.Name() == "go" {
+	if backend.Spec().StructuralImplementations {
 		packageImplementations(sources, backend, o.explain)
 	}
 	known, err := packagegraph.Build(sources, mode)
@@ -466,7 +466,7 @@ func resolvePackageFocus(graph packagegraph.Graph, selector string) (packagegrap
 }
 
 func printPackageHelp(w io.Writer) {
-	fmt.Fprint(w, `Generate a package dependency diagram from Java or Go source code.
+	fmt.Fprint(w, `Generate a package dependency diagram from `+languageList("or")+` source code.
 
 Usage:
   umlgen package [target] [flags]
@@ -481,7 +481,7 @@ Flags:
       --relations string          comma-separated type relation kinds (not with imports-only)
       --include string            include package prefix
       --exclude string            replace configured excludes (repeatable)
-      --language string           auto, java, or go
+      --language string           `+languageChoices()+`
       --no-cache                  bypass parse cache reads and writes
       --explain                   explain package evidence, snapshots and analysis limits
   -o, --output string             output path (default package-diagram.puml)

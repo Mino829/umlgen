@@ -1,20 +1,27 @@
 package language
 
 import (
+	"cmp"
+	"errors"
 	"fmt"
 	"go/parser"
 	"go/token"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/Mino829/umlgen/internal/golang"
 	"github.com/Mino829/umlgen/internal/java"
+	"github.com/Mino829/umlgen/internal/language/langspec"
 	"github.com/Mino829/umlgen/internal/model"
 	"github.com/Mino829/umlgen/internal/scanner"
 )
 
+// Parser parses one registered language. Name, DisplayName, Extensions and
+// MatchesPath report the corresponding facts of Spec.
 type Parser interface {
+	Spec() *langspec.Spec
 	Name() string
 	DisplayName() string
 	Extensions() []string
@@ -22,6 +29,10 @@ type Parser interface {
 	CacheSchema() string
 	ParseFile(string) (*model.SourceUnit, error)
 	ParseSource(string, []byte) (*model.SourceUnit, error)
+	// RecoverDeclaredPackage independently verifies a package declaration when
+	// a full parse fails. An empty result means the package cannot be
+	// identified.
+	RecoverDeclaredPackage(path string, source []byte) string
 	// BindContext applies filesystem context to one file's syntax declarations.
 	// Call after cache storage and before filtering or Finalize.
 	BindContext(*model.SourceUnit)
@@ -31,30 +42,76 @@ type Parser interface {
 type javaParser struct{}
 type goParser struct{}
 
-func ForName(name string) (Parser, error) {
-	switch strings.ToLower(strings.TrimSpace(name)) {
-	case "java":
-		return javaParser{}, nil
-	case "go":
-		return goParser{}, nil
-	default:
-		return nil, fmt.Errorf("unsupported language %q; supported languages: auto, java, go", name)
+// parsers holds the parser of every langspec language.
+var parsers = map[string]Parser{
+	langspec.Java.Name: javaParser{},
+	langspec.Go.Name:   goParser{},
+}
+
+// Register adds p and its Spec to the registries until the returned function
+// is called. It lets tests exercise registry-driven plumbing with a language
+// that lacks optional support; it is not safe for concurrent use.
+func Register(p Parser) (unregister func()) {
+	name := p.Spec().Name
+	undo := langspec.Register(p.Spec())
+	parsers[name] = p
+	return func() {
+		delete(parsers, name)
+		undo()
 	}
 }
 
-// RecoverDeclaredPackage independently verifies a package declaration when a
-// full parse fails. An empty result means the package cannot be identified.
-func RecoverDeclaredPackage(name, path string, source []byte) string {
-	switch name {
-	case "java":
-		return java.RecoverDeclaredPackage(source)
-	case "go":
-		file, err := parser.ParseFile(token.NewFileSet(), path, source, parser.PackageClauseOnly|parser.DeclarationErrors)
-		if err == nil {
-			return file.Name.Name
+// Names returns the registered language names in registration order.
+func Names() []string {
+	names := make([]string, 0, len(langspec.All()))
+	for _, spec := range langspec.All() {
+		names = append(names, spec.Name)
+	}
+	return names
+}
+
+// DisplayNames returns the registered display names in registration order.
+func DisplayNames() []string {
+	names := make([]string, 0, len(langspec.All()))
+	for _, spec := range langspec.All() {
+		names = append(names, spec.DisplayName)
+	}
+	return names
+}
+
+// Enumerate joins items as an English list: "a", "a or b", "a, b, or c".
+func Enumerate(items []string, conjunction string) string {
+	switch len(items) {
+	case 0:
+		return ""
+	case 1:
+		return items[0]
+	case 2:
+		return items[0] + " " + conjunction + " " + items[1]
+	default:
+		return strings.Join(items[:len(items)-1], ", ") + ", " + conjunction + " " + items[len(items)-1]
+	}
+}
+
+// selectionFlags lists the --language flags that choose among specs.
+func selectionFlags(specs []*langspec.Spec) string {
+	flags := make([]string, len(specs))
+	for i, spec := range specs {
+		flags[i] = "--language " + spec.Name
+	}
+	return Enumerate(flags, "or")
+}
+
+// SelectionHint names the --language flags of every registered language.
+func SelectionHint() string { return selectionFlags(langspec.All()) }
+
+func ForName(name string) (Parser, error) {
+	if spec := langspec.ByName(strings.ToLower(strings.TrimSpace(name))); spec != nil {
+		if p := parsers[spec.Name]; p != nil {
+			return p, nil
 		}
 	}
-	return ""
+	return nil, fmt.Errorf("unsupported language %q; supported languages: auto, %s", name, strings.Join(Names(), ", "))
 }
 
 func Select(configured string, targets, excludes, changedPaths []string) (Parser, error) {
@@ -75,7 +132,11 @@ func detect(targets, excludes, changedPaths []string) (string, error) {
 			return detected, err
 		}
 	}
-	files, err := scanner.SourceFiles(targets, excludes, ".java", ".go")
+	var extensions []string
+	for _, spec := range langspec.All() {
+		extensions = append(extensions, spec.Extensions...)
+	}
+	files, err := scanner.SourceFiles(targets, excludes, extensions...)
 	if err != nil {
 		return "", err
 	}
@@ -94,30 +155,36 @@ func detect(targets, excludes, changedPaths []string) (string, error) {
 }
 
 func detectPaths(paths []string) (string, bool, error) {
-	javaFound, goFound := false, false
+	var found []*langspec.Spec
 	for _, path := range paths {
-		switch strings.ToLower(filepath.Ext(path)) {
-		case ".java":
-			javaFound = true
-		case ".go":
-			if !strings.HasSuffix(strings.ToLower(path), "_test.go") {
-				goFound = true
-			}
+		if spec := langspec.ForSource(path); spec != nil && !slices.Contains(found, spec) {
+			found = append(found, spec)
 		}
 	}
-	switch {
-	case javaFound && goFound:
-		return "", true, fmt.Errorf("both Java and Go sources were found; select one with --language java or --language go")
-	case javaFound:
-		return "java", true, nil
-	case goFound:
-		return "go", true, nil
-	default:
+	switch len(found) {
+	case 0:
 		return "", false, nil
+	case 1:
+		return found[0].Name, true, nil
 	}
+	// Report languages in registration order, not discovery order.
+	slices.SortFunc(found, func(a, b *langspec.Spec) int {
+		return slices.Index(langspec.All(), a) - slices.Index(langspec.All(), b)
+	})
+	names := make([]string, len(found))
+	for i, spec := range found {
+		names[i] = spec.DisplayName
+	}
+	subject := Enumerate(names, "and")
+	if len(found) == 2 {
+		subject = "both " + subject
+	}
+	return "", true, fmt.Errorf("%s sources were found; select one with %s", subject, selectionFlags(found))
 }
 
 func detectProjectMarker(targets []string) string {
+	specs := slices.Clone(langspec.All())
+	slices.SortStableFunc(specs, func(a, b *langspec.Spec) int { return cmp.Compare(b.MarkerPrecedence, a.MarkerPrecedence) })
 	for _, target := range targets {
 		info, err := os.Stat(target)
 		if err != nil {
@@ -132,13 +199,12 @@ func detectProjectMarker(targets []string) string {
 			directory = absolute
 		}
 		for current := directory; ; current = filepath.Dir(current) {
-			if exists(filepath.Join(current, "go.mod")) {
-				return "go"
-			}
-			if exists(filepath.Join(current, "pom.xml")) ||
-				exists(filepath.Join(current, "build.gradle")) ||
-				exists(filepath.Join(current, "build.gradle.kts")) {
-				return "java"
+			for _, spec := range specs {
+				for _, marker := range spec.ProjectMarkers {
+					if exists(filepath.Join(current, marker)) {
+						return spec.Name
+					}
+				}
 			}
 			parent := filepath.Dir(current)
 			if parent == current {
@@ -155,21 +221,23 @@ func exists(path string) bool {
 }
 
 func errorsForDetection() error {
-	return fmt.Errorf("no Java or Go source files found; select a source directory or set --language")
+	return errors.New("no " + Enumerate(DisplayNames(), "or") + " source files found; select a source directory or set --language")
 }
 
-func (javaParser) Name() string         { return "java" }
-func (javaParser) DisplayName() string  { return "Java" }
-func (javaParser) Extensions() []string { return []string{".java"} }
-func (javaParser) MatchesPath(path string) bool {
-	return strings.EqualFold(filepath.Ext(path), ".java")
-}
-func (javaParser) CacheSchema() string { return java.SchemaVersion }
+func (javaParser) Spec() *langspec.Spec         { return langspec.Java }
+func (javaParser) Name() string                 { return langspec.Java.Name }
+func (javaParser) DisplayName() string          { return langspec.Java.DisplayName }
+func (javaParser) Extensions() []string         { return langspec.Java.Extensions }
+func (javaParser) MatchesPath(path string) bool { return langspec.Java.MatchesPath(path) }
+func (javaParser) CacheSchema() string          { return java.SchemaVersion }
 func (javaParser) ParseFile(path string) (*model.SourceUnit, error) {
 	return java.ParseFile(path)
 }
 func (javaParser) ParseSource(path string, source []byte) (*model.SourceUnit, error) {
 	return java.ParseSource(path, source)
+}
+func (javaParser) RecoverDeclaredPackage(_ string, source []byte) string {
+	return java.RecoverDeclaredPackage(source)
 }
 func (javaParser) BindContext(unit *model.SourceUnit) {
 	unit.PackagePath = unit.Package.Name
@@ -179,19 +247,24 @@ func (javaParser) Finalize(types []model.Type, _ bool) []model.Type {
 	return types
 }
 
-func (goParser) Name() string         { return "go" }
-func (goParser) DisplayName() string  { return "Go" }
-func (goParser) Extensions() []string { return []string{".go"} }
-func (goParser) MatchesPath(path string) bool {
-	lower := strings.ToLower(path)
-	return strings.HasSuffix(lower, ".go") && !strings.HasSuffix(lower, "_test.go")
-}
-func (goParser) CacheSchema() string { return golang.SchemaVersion }
+func (goParser) Spec() *langspec.Spec         { return langspec.Go }
+func (goParser) Name() string                 { return langspec.Go.Name }
+func (goParser) DisplayName() string          { return langspec.Go.DisplayName }
+func (goParser) Extensions() []string         { return langspec.Go.Extensions }
+func (goParser) MatchesPath(path string) bool { return langspec.Go.MatchesPath(path) }
+func (goParser) CacheSchema() string          { return golang.SchemaVersion }
 func (goParser) ParseFile(path string) (*model.SourceUnit, error) {
 	return golang.ParseFile(path)
 }
 func (goParser) ParseSource(path string, source []byte) (*model.SourceUnit, error) {
 	return golang.ParseSource(path, source)
+}
+func (goParser) RecoverDeclaredPackage(path string, source []byte) string {
+	file, err := parser.ParseFile(token.NewFileSet(), path, source, parser.PackageClauseOnly|parser.DeclarationErrors)
+	if err == nil {
+		return file.Name.Name
+	}
+	return ""
 }
 func (goParser) BindContext(unit *model.SourceUnit) {
 	golang.BindContext(unit)
