@@ -7,6 +7,7 @@ package typescript
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -19,7 +20,7 @@ import (
 )
 
 // SchemaVersion identifies the persisted TypeScript source-unit syntax model.
-const SchemaVersion = "typescript-tree-sitter-v1"
+const SchemaVersion = "typescript-tree-sitter-v2"
 
 // ParseFile parses a TypeScript or TSX file.
 func ParseFile(path string) (*model.SourceUnit, error) {
@@ -98,6 +99,9 @@ type fileParser struct {
 	path   string
 	unit   *model.SourceUnit
 	types  []model.Type
+	// declared indexes the drawn types by scope and name: the declarations
+	// of one name in a scope merge into a single type.
+	declared map[string]int
 }
 
 func (p *fileParser) text(node *sitter.Node) string {
@@ -356,7 +360,61 @@ func (p *fileParser) typeDeclaration(node *sitter.Node, enclosing []string, expo
 			}
 		}
 	}
+	if t.Kind != model.Alias {
+		key := strings.Join(t.Enclosing, "\x00") + "\x00" + t.Name
+		if i, ok := p.declared[key]; ok {
+			mergeDeclaration(&p.types[i], t)
+			return
+		}
+		if p.declared == nil {
+			p.declared = make(map[string]int)
+		}
+		p.declared[key] = len(p.types)
+	}
 	p.types = append(p.types, t)
+}
+
+// mergeDeclaration merges a later declaration of target's name into it, as
+// TypeScript merges interfaces with each other or with a class, and enums.
+// The type stays at its first declaration; members and supertypes keep their
+// own locations. An interface's supertypes join a merged class's instance
+// type, so the class implements them.
+func mergeDeclaration(target *model.Type, part model.Type) {
+	switch {
+	case part.Kind == model.Class && target.Kind != model.Class:
+		asClassMembers(target)
+		target.Kind = model.Class
+	case target.Kind == model.Class && part.Kind != model.Class:
+		asClassMembers(&part)
+	}
+	target.Abstract = target.Abstract || part.Abstract
+	if part.Visibility == model.Public {
+		target.Visibility = model.Public
+	}
+	if target.TypeParameters == "" {
+		target.TypeParameters = part.TypeParameters
+		target.TypeParameterNames = part.TypeParameterNames
+	}
+	// Declarations of one property must agree on its type; methods may overload.
+	for _, field := range part.Fields {
+		if !slices.ContainsFunc(target.Fields, func(f model.Field) bool { return f.Name == field.Name }) {
+			target.Fields = append(target.Fields, field)
+		}
+	}
+	target.Methods = append(target.Methods, part.Methods...)
+	target.EnumValues = append(target.EnumValues, part.EnumValues...)
+	target.Extends = append(target.Extends, part.Extends...)
+	target.Implements = append(target.Implements, part.Implements...)
+}
+
+// asClassMembers turns an interface declaration merged into a class into
+// members the class declares without implementing and supertypes it implements.
+func asClassMembers(t *model.Type) {
+	t.Implements = append(t.Implements, t.Extends...)
+	t.Extends = nil
+	for i := range t.Methods {
+		t.Methods[i].Abstract = false
+	}
 }
 
 func (p *fileParser) reference(node *sitter.Node) model.TypeReference {
