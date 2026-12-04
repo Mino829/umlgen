@@ -586,7 +586,7 @@ func Finalize(types []model.Type) []model.Type {
 		}
 		var extends []model.TypeReference
 		for _, parent := range t.Extends {
-			if name, ok := index.Resolve(*t, parent.Name); ok {
+			if name, ok := index.Resolve(*t, parent.Name, relations.Inheritance); ok {
 				if target, ok := index.Type(name); ok && target.Kind == model.Interface {
 					t.Implements = append(slices.Clip(t.Implements), parent)
 					continue
