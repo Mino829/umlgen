@@ -566,7 +566,7 @@ func methodSetForType(current model.Type, index *relations.Index, seen map[strin
 		}
 	}
 	for _, embedded := range current.Extends {
-		resolved, ok := index.Resolve(current, embedded.Name)
+		resolved, ok := index.Resolve(current, embedded.Name, relations.Inheritance)
 		if !ok {
 			complete = false
 			continue

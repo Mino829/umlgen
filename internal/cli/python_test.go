@@ -68,6 +68,54 @@ class Service:
 	}
 }
 
+func TestPythonBaseLookupUsesOuterScope(t *testing.T) {
+	root := t.TempDir()
+	packageCLIWrite(t, filepath.Join(root, "app", "__init__.py"), "")
+	packageCLIWrite(t, filepath.Join(root, "app", "base.py"), "class Config: pass\n")
+	packageCLIWrite(t, filepath.Join(root, "app", "service.py"), `from .base import Config
+
+class Service(Config):
+    class Config: pass
+    options: Config
+
+class Container:
+    class Base: pass
+    class Child(Base):
+        class Base: pass
+
+class Missing(OnlyInner):
+    class OnlyInner: pass
+    value: OnlyInner
+`)
+
+	classOutput := filepath.Join(root, "class.puml")
+	class := packageCLISuccess(t, "class", root, "--language", "python", "--no-cache", "--explain", "-o", classOutput)
+	diagram := packageCLIRead(t, classOutput)
+	for _, want := range []string{
+		"T_app_base_Config <|-- T_app_service_Service\n",
+		`T_app_service_Service --> "1" T_app_service_Service_Config`,
+		"T_app_service_Container_Base <|-- T_app_service_Container_Child\n",
+		`T_app_service_Missing --> "1" T_app_service_Missing_OnlyInner`,
+	} {
+		if !strings.Contains(diagram, want) {
+			t.Errorf("class diagram lacks %q:\n%s", want, diagram)
+		}
+	}
+	const unresolved = `app.service.Missing [inheritance, unresolved]: reference="OnlyInner"`
+	if !strings.Contains(class.stdout, unresolved) || strings.Contains(diagram, "T_app_service_Missing_OnlyInner <|--") {
+		t.Errorf("base present only in the class body was not left unresolved:\n%s\n%s", class.stdout, diagram)
+	}
+
+	packageOutput := filepath.Join(root, "package.puml")
+	pkg := packageCLISuccess(t, "package", root, "--language", "python", "--no-cache", "--explain", "--dependency-source", "declared-types", "-o", packageOutput)
+	diagram = packageCLIRead(t, packageOutput)
+	packageCLIRequireEdge(t, diagram, "app.service", "app.base", 1, 0)
+	const declared = "Declared-type relation: app.service.Service -> app.base.Config [inheritance]"
+	if !strings.Contains(pkg.stdout, declared) || !strings.Contains(diagram, "Selected-scope diagnostics: unresolved=1;") {
+		t.Errorf("package diagram did not distinguish base and body references:\n%s\n%s", pkg.stdout, diagram)
+	}
+}
+
 func TestPythonComponentDiagram(t *testing.T) {
 	root := t.TempDir()
 	packageCLIWrite(t, filepath.Join(root, "pyproject.toml"), "")

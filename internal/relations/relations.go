@@ -20,6 +20,11 @@ const (
 	Return         Kind = "return"
 )
 
+// IsParent reports whether this reference appears in a type's parent list.
+func (k Kind) IsParent() bool {
+	return k == Inheritance || k == Implementation
+}
+
 type Relation struct {
 	From         string
 	To           string
@@ -123,7 +128,7 @@ func (i *Index) Declaring(owner model.Type) *Index {
 	return &view
 }
 
-func (i *Index) Resolve(owner model.Type, reference string) (string, bool) {
+func (i *Index) Resolve(owner model.Type, reference string, kind Kind) (string, bool) {
 	reference = Base(reference)
 	language := langspec.ForExtension(owner.Source)
 	if reference == "" || language.IsBuiltinType(reference) || isTypeParameter(owner, reference) {
@@ -146,7 +151,11 @@ func (i *Index) Resolve(owner model.Type, reference string) (string, bool) {
 
 	// Member types of the owner and its enclosing types (innermost first)
 	// shadow imports and same-package types.
-	scope := append(append([]string{}, owner.Enclosing...), owner.Name)
+	scope := owner.Enclosing
+	// Python evaluates bases before it enters the new class's body.
+	if language != langspec.Python || !kind.IsParent() {
+		scope = append(slices.Clip(scope), owner.Name)
+	}
 	for depth := len(scope); depth > 0; depth-- {
 		parts := []string{}
 		if owner.Package != "" {
@@ -303,25 +312,25 @@ func Analyze(input Input, details bool) Analysis {
 }
 
 // AnalyzeWithResolver reuses declaration relation semantics with a scoped name
-// resolver. The boolean identifies inferred parent references, whose canonical
-// names must not capture ordinary file-local selectors. Ambiguity is rejected.
-func AnalyzeWithResolver(types []model.Type, resolve func(model.Type, string, bool) (string, bool)) Analysis {
+// resolver. It receives the reference kind and whether the reference is inferred.
+// Inferred parents can use canonical names without capturing file-local selectors.
+func AnalyzeWithResolver(types []model.Type, resolve func(model.Type, string, Kind, bool) (string, bool)) Analysis {
 	return build(types, nil, true, resolve, false)
 }
 
-func build(types, known []model.Type, explain bool, resolve func(model.Type, string, bool) (string, bool), captureReferences bool) Analysis {
+func build(types, known []model.Type, explain bool, resolve func(model.Type, string, Kind, bool) (string, bool), captureReferences bool) Analysis {
 	var index *Index
 	if resolve == nil {
 		index = NewIndex(types)
-		resolve = func(owner model.Type, reference string, _ bool) (string, bool) {
-			return index.Resolve(owner, reference)
+		resolve = func(owner model.Type, reference string, kind Kind, _ bool) (string, bool) {
+			return index.Resolve(owner, reference, kind)
 		}
 	}
 	knownResolve := resolve
 	if explain && known != nil {
 		index := NewIndex(known)
-		knownResolve = func(owner model.Type, reference string, _ bool) (string, bool) {
-			return index.Resolve(owner, reference)
+		knownResolve = func(owner model.Type, reference string, kind Kind, _ bool) (string, bool) {
+			return index.Resolve(owner, reference, kind)
 		}
 	}
 	var diagnostics []ReferenceDiagnostic
@@ -343,7 +352,7 @@ func build(types, known []model.Type, explain bool, resolve func(model.Type, str
 			From: owner.QualifiedName(), Kind: kind, Reference: ref,
 			Evidence: evidence, Status: StatusUnresolved,
 		}
-		if target, ok := knownResolve(owner, ref, evidence.Inferred); ok {
+		if target, ok := knownResolve(owner, ref, kind, evidence.Inferred); ok {
 			diagnostic.Target = target
 			diagnostic.Status = StatusOutsideDiagram
 		}
@@ -378,7 +387,7 @@ func build(types, known []model.Type, explain bool, resolve func(model.Type, str
 			if isTypeParameter(owner, ref) {
 				continue
 			}
-			target, ok := resolve(owner, ref, evidence.Inferred)
+			target, ok := resolve(owner, ref, kind, evidence.Inferred)
 			if !ok {
 				diagnose(owner, ref, kind, evidence)
 				continue
@@ -410,7 +419,7 @@ func build(types, known []model.Type, explain bool, resolve func(model.Type, str
 				if explain {
 					evidence = locateEvidence(t, evidence)
 				}
-				if target, ok := resolve(t, parent.Name, parent.Inferred); ok && target != t.QualifiedName() {
+				if target, ok := resolve(t, parent.Name, parents.kind, parent.Inferred); ok && target != t.QualifiedName() {
 					capture(t, Base(parent.Name), target, parents.kind, evidence)
 					relation := Relation{From: t.QualifiedName(), To: target, Kind: parents.kind}
 					store(relation, evidence)

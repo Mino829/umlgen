@@ -1,6 +1,7 @@
 package packagegraph
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/Mino829/umlgen/internal/language/langspec"
@@ -51,16 +52,19 @@ func (i *resolverIndex) pythonModule(source Source, name string) (resolutionResu
 // resolvePythonType follows the class-diagram name binding: a fully qualified
 // name, then the enclosing classes, the names bound by imports, the importing
 // module and finally its wildcard imports.
-func (i *resolverIndex) resolvePythonType(source Source, owner model.Type, reference string) resolutionResult {
+func (i *resolverIndex) resolvePythonType(source Source, owner model.Type, reference string, base bool) resolutionResult {
 	module := packageID(source).Name
 	if strings.Contains(reference, ".") {
 		if targets := i.pythonTypes(source, reference); len(targets) != 0 {
 			return resolveTargets(targets)
 		}
 	}
-	scope := append(append([]string{module}, owner.Enclosing...), owner.Name)
-	for depth := len(scope); depth > 1; depth-- {
-		if targets := i.pythonTypes(source, strings.Join(scope[:depth], ".")+"."+reference); len(targets) != 0 {
+	scope := owner.Enclosing
+	if !base {
+		scope = append(slices.Clip(scope), owner.Name)
+	}
+	for depth := len(scope); depth > 0; depth-- {
+		if targets := i.pythonTypes(source, module+"."+strings.Join(scope[:depth], ".")+"."+reference); len(targets) != 0 {
 			return resolveTargets(targets)
 		}
 	}
