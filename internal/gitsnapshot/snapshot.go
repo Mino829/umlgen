@@ -79,7 +79,18 @@ type selection struct {
 // both trees, so deleted paths work without consulting the current filesystem.
 // Directory scanning follows scanner exclusions, including its explicit-file
 // override. Selected source symlinks and submodules are rejected, never followed.
+// Without targets, the invocation directory is selected.
 func Load(rangeSpec string, targets, excludes []string) (Pair, error) {
+	return load(rangeSpec, targets, excludes, false)
+}
+
+// LoadFromRepositoryRoot is Load, except that without targets the whole
+// repository is selected.
+func LoadFromRepositoryRoot(rangeSpec string, targets, excludes []string) (Pair, error) {
+	return load(rangeSpec, targets, excludes, true)
+}
+
+func load(rangeSpec string, targets, excludes []string, fromRoot bool) (Pair, error) {
 	cwd, err := os.Getwd()
 	if err != nil {
 		return Pair{}, fmt.Errorf("find invocation directory: %w", err)
@@ -108,6 +119,9 @@ func Load(rangeSpec string, targets, excludes []string) (Pair, error) {
 	foldCase, err := ignoresCase(physicalRoot)
 	if err != nil {
 		return Pair{}, err
+	}
+	if fromRoot && len(targets) == 0 {
+		targets = []string{physicalRoot}
 	}
 	selectedTargets, err := normalizeTargets(cwd, physicalCwd, root, physicalRoot, targets, foldCase)
 	if err != nil {

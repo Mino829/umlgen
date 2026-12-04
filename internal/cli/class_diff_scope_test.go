@@ -236,7 +236,7 @@ func TestClassDiffReconcilesMovedDeclarations(t *testing.T) {
 				packageCLIWrite(t, filepath.Join(root, name), content)
 			}
 			head := packageDiffCommit(t, root, "after move")
-			selection, err := gitdiff.Analyze(root, base+".."+head)
+			selection, err := gitdiff.AnalyzeCommits(root, base+".."+head, base, head)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -361,8 +361,8 @@ func TestDiffFollowsGitSpellingOnCaseInsensitiveCheckouts(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		runGit(t, root, "config", "core.ignorecase", "false")
 		t.Chdir(root)
-		if got := classDiagram("Src"); strings.Contains(got, `"B"`) {
-			t.Fatalf("case-sensitive checkout matched another target spelling:\n%s", got)
+		if code, err, _ := run("Src"); code == exitOK || err == nil || !strings.Contains(err.Error(), "does not exist in either Git snapshot") {
+			t.Fatalf("case-sensitive checkout matched another target spelling: %d %v", code, err)
 		}
 		t.Chdir(variant)
 		if code, err, _ := run("--diagram", "package"); code == exitOK || err == nil || !strings.Contains(err.Error(), "outside the Git repository") {
@@ -414,4 +414,81 @@ func gitBlob(t *testing.T, dir, content string) string {
 		t.Fatal(err)
 	}
 	return strings.TrimSpace(string(output))
+}
+
+func TestClassDiffCommitRangesIgnoreCheckoutIndexAndWorkingTree(t *testing.T) {
+	for _, language := range []string{"java", "go"} {
+		t.Run(language, func(t *testing.T) {
+			root := packageDiffRepo(t, language)
+			ext := "." + strings.ToUpper(language)
+			write := func(name, member, memberType string) {
+				t.Helper()
+				text := "package review; class " + name + " { " + memberType + " " + member + "; }\n"
+				if language == "go" {
+					text = "package review\ntype " + name + " struct { " + member + " " + memberType + " }\n"
+				}
+				packageCLIWrite(t, filepath.Join(root, "src", name+ext), text)
+			}
+			write("Stable", "BaseField", "int")
+			write("Context", "HeadContext", "int")
+			write("Removed", "BaseOnly", "int")
+			base := packageDiffCommit(t, root, "base")
+			runGit(t, root, "switch", "-c", "review-head")
+			write("Stable", "CommitField", "Context")
+			runGit(t, root, "rm", "--", "src/Removed"+ext)
+			if language == "go" {
+				packageCLIWrite(t, filepath.Join(root, "go.mod"), "module example.test/review-head\n\ngo 1.25\n")
+			}
+			head := packageDiffCommit(t, root, "review")
+			output := filepath.Join(t.TempDir(), "diff.puml")
+			render := func(revision string) (string, string) {
+				t.Helper()
+				var stdout, stderr bytes.Buffer
+				code, err := Run([]string{"diff", revision, "src", "--explain", "--quiet", "--no-cache", "-o", output}, &stdout, &stderr)
+				if code != exitOK || err != nil {
+					t.Fatalf("diff %q: %d %v\n%s\n%s", revision, code, err, &stdout, &stderr)
+				}
+				return packageCLIRead(t, output), stdout.String()
+			}
+			want, explanation := render(base + ".." + head)
+			for _, expected := range []string{"CommitField", "Context", "BaseOnly", "#lightcoral"} {
+				if !strings.Contains(want, expected) {
+					t.Fatalf("missing %q in committed diagram:\n%s", expected, want)
+				}
+			}
+			if language == "go" && (!strings.Contains(want, " as T_example_test_review_head_src_Stable ") || !strings.Contains(want, " as T_example_test_diff_src_Removed ")) {
+				t.Fatalf("expected both committed Go module identities:\n%s", want)
+			}
+			if !strings.Contains(explanation, "Git head "+head) || !strings.Contains(explanation, "CommitField") {
+				t.Fatalf("missing pinned source evidence:\n%s", explanation)
+			}
+
+			// Diverge the checkout, stage, edit, add and remove sources, and
+			// change the Go module: none of it may reach a commit range.
+			runGit(t, root, "switch", "--detach", base)
+			write("Stable", "DifferentCheckout", "int")
+			local := packageDiffCommit(t, root, "divergent checkout")
+			write("Stable", "StagedField", "int")
+			runGit(t, root, "add", "--", "src/Stable"+ext)
+			write("Stable", "WorkingField", "int")
+			write("Untracked", "LocalOnly", "int")
+			runGit(t, root, "rm", "--", "src/Context"+ext)
+			if language == "go" {
+				packageCLIWrite(t, filepath.Join(root, "go.mod"), "module example.test/dirty\n\ngo 1.25\n")
+			}
+			for _, spec := range []string{base + ".." + head, local + "..." + head, "...review-head", "..review-head"} {
+				got, gotExplanation := render(spec)
+				if got != want {
+					t.Errorf("diff %q changed with the checkout:\n%s\nwant:\n%s", spec, got, want)
+				}
+				if !strings.Contains(gotExplanation, "Git head "+head) || strings.Contains(gotExplanation, "WorkingField") {
+					t.Errorf("diff %q did not keep pinned evidence:\n%s", spec, gotExplanation)
+				}
+			}
+			working, _ := render(base)
+			if !strings.Contains(working, "WorkingField") || !strings.Contains(working, "Untracked") || strings.Contains(working, "CommitField") {
+				t.Errorf("a single revision should compare with the working tree:\n%s", working)
+			}
+		})
+	}
 }
