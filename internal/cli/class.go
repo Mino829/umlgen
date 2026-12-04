@@ -5,11 +5,13 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 
 	"github.com/Mino829/umlgen/internal/explain"
 	"github.com/Mino829/umlgen/internal/focus"
 	"github.com/Mino829/umlgen/internal/gitdiff"
+	"github.com/Mino829/umlgen/internal/gitsnapshot"
 	"github.com/Mino829/umlgen/internal/language"
 	"github.com/Mino829/umlgen/internal/model"
 	"github.com/Mino829/umlgen/internal/plantuml"
@@ -18,16 +20,18 @@ import (
 )
 
 func runClass(args []string, inherited commonOptions, stdout, stderr io.Writer) (int, error) {
-	return runClassMode(args, inherited, stdout, stderr, nil)
+	return runClassMode(args, inherited, stdout, stderr, "")
 }
 
+// runClassMode generates a class diagram or, given a revision, a class diff.
 func runClassMode(
 	args []string,
 	inherited commonOptions,
 	stdout, stderr io.Writer,
-	diffSelection *gitdiff.Result,
+	revision string,
 ) (int, error) {
-	o, positional, direction, err := parseClassRequest(args, inherited, diffSelection != nil)
+	diff := revision != ""
+	o, positional, direction, err := parseClassRequest(args, inherited, diff)
 	if errors.Is(err, flag.ErrHelp) {
 		printClassHelp(stdout)
 		return exitOK, nil
@@ -35,7 +39,7 @@ func runClassMode(
 	if err != nil {
 		return exitArgs, err
 	}
-	settings, err := loadClassConfiguration(o, len(positional) > 0, diffSelection != nil)
+	settings, err := loadClassConfiguration(o, len(positional) > 0, diff)
 	if err != nil {
 		return exitArgs, err
 	}
@@ -44,8 +48,15 @@ func runClassMode(
 	if len(positional) == 1 {
 		targets = positional
 	}
+	var diffSelection *gitdiff.Result
+	var snapshots *gitsnapshot.Pair
+	if diff {
+		if diffSelection, snapshots, err = analyzeClassDiff(revision, targets, cfg.Exclude); err != nil {
+			return exitError, err
+		}
+	}
 	if len(targets) == 0 {
-		if diffSelection != nil {
+		if diff {
 			targets = []string{diffSelection.Root}
 		} else {
 			targets = []string{"."}
@@ -56,19 +67,30 @@ func runClassMode(
 	}
 	liveTargets := targets
 	var changedPaths []string
-	if diffSelection != nil {
-		var deleted []string
-		liveTargets, changedPaths, deleted, err = scopeClassDiff(diffSelection, targets, cfg.Exclude)
-		if err != nil {
-			return exitError, err
+	var sourceParser language.Parser
+	if snapshots != nil {
+		liveTargets = nil
+		changedPaths, diffSelection.Deleted = scopeSnapshotClassDiff(diffSelection, snapshots)
+		// Detect the language from the pinned sources only, never from the
+		// working tree or its project markers.
+		if len(changedPaths) != 0 {
+			sourceParser, err = language.Select(cfg.Language, nil, nil, changedPaths)
+		} else {
+			sourceParser, err = snapshotLanguage(cfg.Language, *snapshots, "class diff")
 		}
-		diffSelection.Deleted = deleted
+	} else {
+		if diff {
+			liveTargets, changedPaths, diffSelection.Deleted, err = scopeClassDiff(diffSelection, targets, cfg.Exclude)
+			if err != nil {
+				return exitError, err
+			}
+		}
+		sourceParser, err = language.Select(cfg.Language, liveTargets, cfg.Exclude, changedPaths)
 	}
-	sourceParser, err := language.Select(cfg.Language, liveTargets, cfg.Exclude, changedPaths)
 	if err != nil {
 		return exitArgs, err
 	}
-	if diffSelection != nil {
+	if diff {
 		diffSelection.Deleted = matchingFiles(diffSelection.Deleted, sourceParser.MatchesPath)
 	}
 	if o.verbose {
@@ -79,6 +101,9 @@ func runClassMode(
 			textsafe.Fprintf(stdout, "Target: %s\n", target)
 		}
 		textsafe.Fprintf(stdout, "Language: %s\n", sourceParser.DisplayName())
+		if snapshots != nil {
+			textsafe.Fprintf(stdout, "Before commit: %s\nAfter commit: %s\n", snapshots.Before.Revision, snapshots.After.Revision)
+		}
 		textsafe.Fprintf(stdout, "Scanning %s files...\n", sourceParser.DisplayName())
 	}
 	var explanation explain.Report
@@ -89,38 +114,39 @@ func runClassMode(
 		}
 		explanation.Sources = make(map[string]explain.Source)
 	}
-	files, err := scanSourceFiles(liveTargets, cfg.Exclude, sourceParser)
-	if err != nil {
-		if o.explain {
-			explanation.Failures = append(explanation.Failures, explain.Failure{
-				Source: strings.Join(targets, ", "), Message: err.Error(), Origin: "working tree",
-			})
-			writeExplanation(stdout, explanation, relations.Analysis{}, opts)
+	var files []string
+	if snapshots == nil {
+		files, err = scanSourceFiles(liveTargets, cfg.Exclude, sourceParser)
+		if err != nil {
+			if o.explain {
+				explanation.Failures = append(explanation.Failures, explain.Failure{
+					Source: strings.Join(targets, ", "), Message: err.Error(), Origin: "working tree",
+				})
+				writeExplanation(stdout, explanation, relations.Analysis{}, opts)
+			}
+			return exitError, err
 		}
+		if o.verbose {
+			for _, file := range files {
+				textsafe.Fprintf(stdout, "Found: %s\n", file)
+			}
+		}
+	}
+
+	sources, err := collectClassSources(targets, files, snapshots, o, cfg, sourceParser, diffSelection, &explanation, stdout, stderr)
+	if err != nil {
 		return exitError, err
 	}
-	if o.explain {
-		explanation.Scope.Files = len(files)
-	}
-	if len(files) == 0 && (diffSelection == nil || len(diffSelection.Deleted) == 0) {
+	explanation.Scope.Files = sources.files + sources.removed
+	if explanation.Scope.Files == 0 {
 		if o.explain {
 			writeExplanation(stdout, explanation, relations.Analysis{}, opts)
 		}
 		return exitError, fmt.Errorf("no %s files found in: %s", sourceParser.DisplayName(), strings.Join(targets, ", "))
 	}
-	if o.verbose {
-		for _, file := range files {
-			textsafe.Fprintf(stdout, "Found: %s\n", file)
-		}
-	}
-
-	sources, err := collectClassSources(targets, files, o, cfg, sourceParser, diffSelection, &explanation, stdout, stderr)
-	if err != nil {
-		return exitError, err
-	}
 	types, knownTypes := sources.types, sources.knownTypes
 	warnings, changedParseFailures := sources.warnings, sources.changedParseFailures
-	if diffSelection == nil && len(types) == 0 && warnings == len(files) {
+	if !diff && len(types) == 0 && warnings == sources.files {
 		if o.explain {
 			writeExplanation(stdout, explanation, relations.Analysis{}, opts)
 		}
@@ -197,7 +223,7 @@ func runClassMode(
 	}
 	classes, interfaces := countKinds(types)
 	if !o.quiet {
-		textsafe.Fprintf(stdout, "Found %d %s files\n", len(files), sourceParser.DisplayName())
+		textsafe.Fprintf(stdout, "Found %d %s files\n", sources.files, sourceParser.DisplayName())
 		textsafe.Fprintf(stdout, "Detected %d classes and %d interfaces\n", classes, interfaces)
 		if noChanges {
 			fmt.Fprintln(stdout, "No displayable changed types; generated placeholder diagram")
@@ -211,4 +237,30 @@ func runClassMode(
 		writeExplanation(stdout, explanation, analysis, opts)
 	}
 	return renderDiagram(cfg.Output.Format, pumlPath, settings.render, o.quiet, stdout, stderr)
+}
+
+// analyzeClassDiff compares a single revision with the working tree, and a
+// range A..B or A...B between its pinned commits, ignoring the checkout, index
+// and untracked files. Git revision names cannot contain "..".
+func analyzeClassDiff(revision string, targets, excludes []string) (*gitdiff.Result, *gitsnapshot.Pair, error) {
+	if !strings.Contains(revision, "..") {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return nil, nil, err
+		}
+		selection, err := gitdiff.Analyze(cwd, revision)
+		if err != nil {
+			return nil, nil, err
+		}
+		return &selection, nil, nil
+	}
+	pair, err := gitsnapshot.LoadFromRepositoryRoot(revision, targets, excludes)
+	if err != nil {
+		return nil, nil, err
+	}
+	selection, err := gitdiff.AnalyzeCommits(pair.Root, revision, pair.Before.Revision, pair.After.Revision)
+	if err != nil {
+		return nil, nil, err
+	}
+	return &selection, &pair, nil
 }

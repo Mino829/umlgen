@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/Mino829/umlgen/internal/config"
-	"github.com/Mino829/umlgen/internal/gitdiff"
 	"github.com/Mino829/umlgen/internal/javacache"
 	"github.com/Mino829/umlgen/internal/licenses"
 	"github.com/Mino829/umlgen/internal/model"
@@ -281,15 +280,7 @@ func runDiff(args []string, inherited commonOptions, stdout, stderr io.Writer) (
 	case "relationships":
 		return runRelationshipDiff(args[0], remaining, inherited, stdout, stderr)
 	}
-	workingDir, err := os.Getwd()
-	if err != nil {
-		return exitError, err
-	}
-	selection, err := gitdiff.Analyze(workingDir, args[0])
-	if err != nil {
-		return exitError, err
-	}
-	return runClassMode(remaining, inherited, stdout, stderr, &selection)
+	return runClassMode(remaining, inherited, stdout, stderr, args[0])
 }
 
 func normalizeDiagramArgs(args []string, fs *flag.FlagSet) ([]string, error) {
@@ -467,7 +458,8 @@ Examples:
   umlgen diff main...HEAD --diagram package --dependency-source both --explain
   umlgen diff main...HEAD --report relationships --language go --explain
 
---diagram class (default) preserves the existing changed-type/working-tree behavior.
+--diagram class (default) shows changed types. A single revision compares with
+the working tree; A..B and A...B read pinned commits and ignore local changes.
 Class flags such as --depth, --direction, --output, --format, and --explain are supported.
 A target deleted by the comparison can still be selected using its former path.
 

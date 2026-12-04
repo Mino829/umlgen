@@ -158,38 +158,31 @@ func TestAnalyzeMatchesClassSourceExtensions(t *testing.T) {
 	checkDeleted(t, result, removed, historical)
 }
 
-func TestAnalyzeUsesCommitSourcesForOmittedRangeEndpoints(t *testing.T) {
+func TestAnalyzeCommitsIgnoresCheckoutIndexAndWorkingTree(t *testing.T) {
 	root := t.TempDir()
 	git(t, root, "init", "-b", "base")
 	git(t, root, "config", "user.email", "umlgen@example.test")
 	git(t, root, "config", "user.name", "umlgen test")
 	const name = "Removed.java"
-	write(t, root, name, "class MergeBase {}")
+	write(t, root, name, "class Historical {}")
 	git(t, root, "add", ".")
-	git(t, root, "commit", "-m", "common")
+	git(t, root, "commit", "-m", "base")
 	git(t, root, "switch", "-c", "without-source")
 	git(t, root, "rm", name)
 	git(t, root, "commit", "-m", "delete")
 	git(t, root, "switch", "base")
-	write(t, root, name, "class BaseHead {}")
+	write(t, root, name, "class Diverged {}")
 	git(t, root, "commit", "-am", "diverge")
 	write(t, root, name, "class Staged {}")
 	git(t, root, "add", name)
 	write(t, root, name, "class WorkingTree {}")
+	write(t, root, "Untracked.java", "class Untracked {}")
 
-	for spec, want := range map[string]string{"..without-source": "class BaseHead {}", "...without-source": "class MergeBase {}"} {
-		result, err := Analyze(root, spec)
-		if err != nil {
-			t.Fatalf("%s: %v", spec, err)
-		}
-		checkDeleted(t, result, name, want)
+	result := analyzeCommits(t, root, "base~1", "without-source")
+	if len(result.Current) != 0 {
+		t.Fatalf("working-tree sources in a commit comparison: %v", result.Current)
 	}
-	git(t, root, "switch", "--discard-changes", "without-source")
-	result, err := Analyze(root, "base...")
-	if err != nil {
-		t.Fatal(err)
-	}
-	checkDeleted(t, result, name, "class MergeBase {}")
+	checkDeleted(t, result, name, "class Historical {}")
 }
 
 func TestAnalyzeConcurrentRepositories(t *testing.T) {
@@ -254,6 +247,24 @@ func write(t *testing.T, root, name, content string) {
 	}
 }
 
+// analyzeCommits compares two revisions as their exact commit IDs, like the
+// snapshot loader that resolves them for AnalyzeCommits.
+func analyzeCommits(t *testing.T, root, before, after string) Result {
+	t.Helper()
+	resolve := func(revision string) string {
+		output, err := runGit(root, "rev-parse", "--verify", revision+"^{commit}")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(output))
+	}
+	result, err := AnalyzeCommits(root, before+".."+after, resolve(before), resolve(after))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return result
+}
+
 func TestCaseInsensitiveCheckoutsMatchGitSpelling(t *testing.T) {
 	parent, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -277,10 +288,7 @@ func TestCaseInsensitiveCheckoutsMatchGitSpelling(t *testing.T) {
 	variant := filepath.Join(filepath.Dir(root), "repo")
 	source := filepath.Join(variant, "Src", "A.java")
 
-	result, err := Analyze(root, "HEAD~1..HEAD")
-	if err != nil {
-		t.Fatal(err)
-	}
+	result := analyzeCommits(t, root, "HEAD~1", "HEAD")
 	// Windows paths are case-insensitive regardless of core.ignorecase:
 	// filepath.Rel and EvalSymlinks fold the spelling there.
 	if _, ok := result.ChangeFor(source); ok && runtime.GOOS != "windows" {
@@ -291,9 +299,7 @@ func TestCaseInsensitiveCheckoutsMatchGitSpelling(t *testing.T) {
 	}
 
 	git(t, root, "config", "core.ignorecase", "true")
-	if result, err = Analyze(root, "HEAD~1..HEAD"); err != nil {
-		t.Fatal(err)
-	}
+	result = analyzeCommits(t, root, "HEAD~1", "HEAD")
 	if change, ok := result.ChangeFor(source); !ok || change != model.Modified {
 		t.Fatalf("ChangeFor(%q) = %q, %v", source, change, ok)
 	}
@@ -313,9 +319,7 @@ func TestCaseInsensitiveCheckoutsMatchGitSpelling(t *testing.T) {
 	git(t, root, "update-index", "--add", "--cacheinfo", "100644,"+hashObject(t, root, "class B {}")+",SRC/B.java")
 	git(t, root, "commit", "-m", "case variant")
 	git(t, root, "config", "core.ignorecase", "true")
-	if result, err = Analyze(root, "HEAD~2..HEAD"); err != nil {
-		t.Fatal(err)
-	}
+	result = analyzeCommits(t, root, "HEAD~2", "HEAD")
 	if got, err := result.Spelling(root, filepath.Join(root, "src")); err != nil || got != filepath.Join(root, "src") {
 		t.Fatalf("exact Git spelling did not win: %q, %v", got, err)
 	}

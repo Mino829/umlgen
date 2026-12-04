@@ -7,6 +7,7 @@ import (
 	"github.com/Mino829/umlgen/internal/config"
 	"github.com/Mino829/umlgen/internal/explain"
 	"github.com/Mino829/umlgen/internal/gitdiff"
+	"github.com/Mino829/umlgen/internal/gitsnapshot"
 	"github.com/Mino829/umlgen/internal/language"
 	"github.com/Mino829/umlgen/internal/model"
 	"github.com/Mino829/umlgen/internal/textsafe"
@@ -15,9 +16,17 @@ import (
 type classSourceResult struct {
 	types, knownTypes              []model.Type
 	warnings, changedParseFailures int
+	// files counts the current sources read, removed the deleted base sources.
+	files, removed int
 }
 
-func collectClassSources(targets, files []string, o classOptions, cfg config.Config, sourceParser language.Parser, diffSelection *gitdiff.Result, explanation *explain.Report, stdout, stderr io.Writer) (classSourceResult, error) {
+// collectClassSources parses the current sources, which are the working-tree
+// files or, with snapshots, the pinned head commit, and then the sources the
+// comparison deleted, read from its base commit.
+func collectClassSources(targets, files []string, snapshots *gitsnapshot.Pair, o classOptions, cfg config.Config, sourceParser language.Parser, diffSelection *gitdiff.Result, explanation *explain.Report, stdout, stderr io.Writer) (classSourceResult, error) {
+	if snapshots != nil {
+		targets = nil // pinned sources bind to their commits, never the working tree
+	}
 	analysis := newSourceAnalysis(sourceAnalysisOptions{
 		Parser: sourceParser, Targets: targets, NoCache: o.noCache,
 		CaptureSource: o.explain, Verbose: o.verbose,
@@ -49,71 +58,106 @@ func collectClassSources(targets, files []string, o classOptions, cfg config.Con
 			}
 		}
 	}
+	// accept records the evidence or parse failure of one source and returns
+	// its unit, or nil when it failed to parse.
+	accept := func(path, label, origin string, changed bool, parsed sourceFileResult) *model.SourceUnit {
+		if o.explain && parsed.Captured {
+			explanation.Sources[path] = explain.Source{Content: parsed.Content, Origin: origin}
+		}
+		if parsed.Err == nil {
+			return parsed.Unit
+		}
+		result.warnings++
+		if changed {
+			result.changedParseFailures++
+		}
+		textsafe.Fprintf(stderr, "Warning: failed to parse %s: %v\n", label, parsed.Err)
+		if o.explain {
+			explanation.Failures = append(explanation.Failures, explain.Failure{
+				Source: path, Message: parsed.Err.Error(), Origin: origin,
+			})
+		}
+		return nil
+	}
 	// File-scoped names bind across every parsed unit, including deleted Git
 	// base files, before any type is copied out of its unit.
 	link := sourceParser.Spec().FileScopedNames
 	var live []*model.SourceUnit
-	for _, file := range files {
-		if o.ctx != nil && o.ctx.Err() != nil {
-			return result, o.ctx.Err()
-		}
-		changedFile := false
-		if diffSelection != nil {
-			_, changedFile = diffSelection.ChangeFor(file)
-		}
-		parsed := analysis.parseFile(file)
-		unit, parseErr := parsed.Unit, parsed.Err
-		if o.explain && parsed.Captured {
-			explanation.Sources[file] = explain.Source{Content: parsed.Content, Origin: "working tree"}
-		}
-		if parseErr != nil {
-			result.warnings++
-			if changedFile {
-				result.changedParseFailures++
-			}
-			textsafe.Fprintf(stderr, "Warning: failed to parse %s: %v\n", file, parseErr)
-			if o.explain {
-				explanation.Failures = append(explanation.Failures, explain.Failure{
-					Source: file, Message: parseErr.Error(), Origin: "working tree",
-				})
-			}
-			continue
-		}
+	keep := func(unit *model.SourceUnit) {
 		if link {
 			live = append(live, unit)
 		} else {
 			takeLive(unit)
 		}
 	}
-	analysis.reportCache()
-	var deletedUnits []*model.SourceUnit
-	if diffSelection != nil {
-		for _, deleted := range diffSelection.Deleted {
-			content, err := diffSelection.ReadDeleted(deleted)
-			if err != nil {
-				return result, err
-			}
-			path := filepath.Join(diffSelection.Root, filepath.FromSlash(deleted))
-			if o.explain {
-				explanation.Scope.Files++
-				explanation.Sources[path] = explain.Source{Content: content, Origin: "Git base"}
-			}
-			unit, parseErr := sourceParser.ParseSource(path, content)
-			if parseErr != nil {
-				result.warnings++
-				result.changedParseFailures++
-				textsafe.Fprintf(stderr, "Warning: failed to parse deleted file %s: %v\n", path, parseErr)
-				if o.explain {
-					explanation.Failures = append(explanation.Failures, explain.Failure{
-						Source: path, Message: parseErr.Error(), Origin: "Git base",
-					})
-				}
+	if snapshots != nil {
+		origin := "Git head " + snapshots.After.Revision
+		for _, file := range snapshots.After.Files {
+			if !sourceParser.MatchesPath(file.Path) {
 				continue
 			}
-			sourceParser.BindContext(unit, diffSelection.Root)
+			result.files++
+			parsed := analysis.parseSnapshotSource(file.Path, file.Content)
+			parsed.Content, parsed.Captured = file.Content, o.explain
+			_, changedFile := diffSelection.ChangeFor(file.Path)
+			if unit := accept(file.Path, file.Path+" ("+origin+")", origin, changedFile, parsed); unit != nil {
+				snapshots.After.BindContext(unit)
+				keep(unit)
+			}
+		}
+	}
+	for _, file := range files {
+		if o.ctx != nil && o.ctx.Err() != nil {
+			return result, o.ctx.Err()
+		}
+		result.files++
+		changedFile := false
+		if diffSelection != nil {
+			_, changedFile = diffSelection.ChangeFor(file)
+		}
+		if unit := accept(file, file, "working tree", changedFile, analysis.parseFile(file)); unit != nil {
+			keep(unit)
+		}
+	}
+	var deletedUnits []*model.SourceUnit
+	if diffSelection != nil {
+		var base map[string][]byte
+		if snapshots != nil && len(diffSelection.Deleted) != 0 {
+			base = make(map[string][]byte, len(snapshots.Before.Files))
+			for _, file := range snapshots.Before.Files {
+				base[file.Path] = file.Content
+			}
+		}
+		for _, deleted := range diffSelection.Deleted {
+			path := filepath.Join(diffSelection.Root, filepath.FromSlash(deleted))
+			origin, label := "Git base", "deleted file "+path
+			var content []byte
+			if snapshots != nil {
+				origin = "Git base " + snapshots.Before.Revision
+				label = path + " (" + origin + ")"
+				content = base[path]
+			} else {
+				var err error
+				if content, err = diffSelection.ReadDeleted(deleted); err != nil {
+					return result, err
+				}
+			}
+			result.removed++
+			parsed := analysis.parseSnapshotSource(path, content)
+			parsed.Content, parsed.Captured = content, o.explain
+			unit := accept(path, label, origin, true, parsed)
+			if unit == nil {
+				continue
+			}
+			if snapshots != nil {
+				snapshots.Before.BindContext(unit)
+			} else {
+				sourceParser.BindContext(unit, diffSelection.Root)
+			}
 			deletedUnits = append(deletedUnits, unit)
 		}
 	}
+	analysis.reportCache()
 	if link {
 		sourceParser.Link(append(live, deletedUnits...))
 		for _, unit := range live {

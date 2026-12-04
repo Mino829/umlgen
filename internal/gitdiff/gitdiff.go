@@ -28,6 +28,9 @@ type Result struct {
 	// Deleted holds repository-relative Git paths; their blobs are loaded on demand.
 	Deleted []string
 	base    string
+	// committed marks a comparison of two commits: its paths never refer to
+	// the working tree, so they are not resolved through it.
+	committed bool
 	// foldCase mirrors core.ignorecase: working-tree spellings may then differ
 	// in case from Git's paths. folded maps lower-cased Current paths to their
 	// Git spelling, or to "" when several differ only in case.
@@ -35,12 +38,24 @@ type Result struct {
 	folded   map[string]string
 }
 
-func Analyze(workingDir, rangeSpec string) (Result, error) {
+// Analyze compares revision with the working tree, including untracked sources.
+func Analyze(workingDir, revision string) (Result, error) {
 	rootOutput, err := runGit(workingDir, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return Result{}, fmt.Errorf("not inside a Git repository: %w", err)
 	}
 	root := string(bytes.TrimSuffix(rootOutput, []byte{'\n'}))
+	return analyze(root, revision, revision, revision, false)
+}
+
+// AnalyzeCommits compares the commits before and after, resolved from
+// rangeSpec by the caller; the index, working tree and untracked files are
+// ignored, and Git replacement objects cannot swap their contents.
+func AnalyzeCommits(root, rangeSpec, before, after string) (Result, error) {
+	return analyze(root, rangeSpec, before+".."+after, before, true)
+}
+
+func analyze(root, rangeSpec, compared, base string, committed bool) (Result, error) {
 	// Match the class parsers, including their case-insensitive exclusions
 	// such as Go tests.
 	var sourcePatterns []string
@@ -56,17 +71,16 @@ func Analyze(workingDir, rangeSpec string) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	diff = append(diff, "diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", "--name-status", "-z", "--find-renames", rangeSpec, "--")
+	if committed {
+		diff = append(diff, "--no-replace-objects")
+	}
+	diff = append(diff, "diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", "--name-status", "-z", "--find-renames", compared, "--")
 	statusOutput, err := runGit(root, append(diff, sourcePatterns...)...)
 	if err != nil {
 		return Result{}, fmt.Errorf("failed to inspect Git diff %q: %w", rangeSpec, err)
 	}
-	base, err := baseRevision(root, rangeSpec)
-	if err != nil {
-		return Result{}, err
-	}
 
-	result := Result{Root: root, Current: map[string]model.ChangeKind{}, base: base}
+	result := Result{Root: root, Current: map[string]model.ChangeKind{}, base: base, committed: committed}
 	for len(statusOutput) != 0 {
 		status, rest, statusOK := bytes.Cut(statusOutput, []byte{0})
 		path, rest, pathOK := bytes.Cut(rest, []byte{0})
@@ -97,13 +111,15 @@ func Analyze(workingDir, rangeSpec string) (Result, error) {
 			result.Deleted = append(result.Deleted, string(path))
 		}
 	}
-	untracked, err := runGit(root, append([]string{"ls-files", "-z", "--others", "--exclude-standard", "--"}, sourcePatterns...)...)
-	if err != nil {
-		return Result{}, fmt.Errorf("failed to inspect untracked source files: %w", err)
-	}
-	for path := range bytes.SplitSeq(untracked, []byte{0}) {
-		if len(path) != 0 {
-			result.Current[relative(string(path))] = model.Added
+	if !committed {
+		untracked, err := runGit(root, append([]string{"ls-files", "-z", "--others", "--exclude-standard", "--"}, sourcePatterns...)...)
+		if err != nil {
+			return Result{}, fmt.Errorf("failed to inspect untracked source files: %w", err)
+		}
+		for path := range bytes.SplitSeq(untracked, []byte{0}) {
+			if len(path) != 0 {
+				result.Current[relative(string(path))] = model.Added
+			}
 		}
 	}
 	if len(result.Current) == 0 && len(result.Deleted) == 0 {
@@ -127,8 +143,8 @@ func Analyze(workingDir, rangeSpec string) (Result, error) {
 }
 
 func (r Result) ChangeFor(path string) (model.ChangeKind, bool) {
-	if change, ok := r.changeFor(r.Root, path); ok {
-		return change, true
+	if change, ok := r.changeFor(r.Root, path); ok || r.committed {
+		return change, ok
 	}
 
 	root, rootErr := filepath.EvalSymlinks(r.Root)
@@ -193,29 +209,6 @@ func (r Result) Spelling(root, path string) (string, error) {
 		return "", fmt.Errorf("target %s matches Git paths differing only in case: %s", path, strings.Join(matches, ", "))
 	}
 	return filepath.Join(root, filepath.FromSlash(target)), nil
-}
-
-func baseRevision(root, rangeSpec string) (string, error) {
-	if before, after, ok := strings.Cut(rangeSpec, "..."); ok {
-		if before == "" {
-			before = "HEAD"
-		}
-		if after == "" {
-			after = "HEAD"
-		}
-		output, err := runGit(root, "merge-base", before, after)
-		if err != nil {
-			return "", fmt.Errorf("failed to find merge base for %q: %w", rangeSpec, err)
-		}
-		return strings.TrimSpace(string(output)), nil
-	}
-	if before, _, ok := strings.Cut(rangeSpec, ".."); ok {
-		if before == "" {
-			return "HEAD", nil
-		}
-		return before, nil
-	}
-	return rangeSpec, nil
 }
 
 func relative(path string) string {
