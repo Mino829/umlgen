@@ -164,7 +164,7 @@ PKG_17 --> PKG_33 : types=0; imports=1
 PKG_21 --> PKG_20 : types=0; imports=1
 PKG_21 --> PKG_22 : types=0; imports=3
 PKG_21 --> PKG_25 : types=0; imports=2
-PKG_22 --> PKG_18 : types=0; imports=6
+PKG_22 --> PKG_18 : types=0; imports=7
 PKG_22 --> PKG_20 : types=0; imports=8
 PKG_22 --> PKG_25 : types=0; imports=6
 PKG_22 --> PKG_33 : types=0; imports=1
@@ -181,7 +181,7 @@ PKG_23 --> PKG_31 : types=0; imports=1
 PKG_24 --> PKG_18 : types=0; imports=2
 PKG_24 --> PKG_20 : types=0; imports=2
 PKG_24 --> PKG_27 : types=0; imports=2
-PKG_25 --> PKG_18 : types=0; imports=1
+PKG_25 --> PKG_18 : types=0; imports=2
 PKG_25 --> PKG_20 : types=0; imports=3
 PKG_26 --> PKG_9 : types=0; imports=1
 PKG_27 --> PKG_18 : types=0; imports=1

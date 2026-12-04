@@ -21,7 +21,7 @@ package "Shop<U+002E>Application<U+002E>Ports" as P_2 {
   }
   interface "IOrderRepository" as T_Shop_Application_Ports_IOrderRepository {
   }
-  interface "IRepository<T>" as T_Shop_Application_Ports_IRepository {
+  interface "IRepository<T>" as T_Shop_Application_Ports_IRepository_1 {
     +FindAsync(id: Guid, cancellationToken: CancellationToken): Task<U+003C>T<U+003F><U+003E>
     +ListAsync(): IAsyncEnumerable<U+003C>T<U+003E>
   }
@@ -102,7 +102,7 @@ package "Shop<U+002E>Infrastructure" as P_5 {
   T_Shop_Application_OrderService ..> "1" T_Shop_Domain_Order : returns FindAsync
   T_Shop_Application_Ports_Events_OrderPlaced --> "1" T_Shop_Domain_Order : field Order
   T_Shop_Application_Ports_IOrderRepository <|.. T_Shop_Infrastructure_SqlOrderRepository
-  T_Shop_Application_Ports_IRepository <|-- T_Shop_Application_Ports_IOrderRepository
+  T_Shop_Application_Ports_IRepository_1 <|-- T_Shop_Application_Ports_IOrderRepository
   T_Shop_Catalog_Product --> "1" T_Shop_Domain_Money : field Price
   T_Shop_Domain_Customer --> "*" T_Shop_Domain_Address : field Addresses
   T_Shop_Domain_Customer --> "0..1" T_Shop_Domain_Address : field Billing

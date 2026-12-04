@@ -52,6 +52,11 @@ type Spec struct {
 	// Each type keeps its own Package and package views split source units
 	// by it.
 	Namespaces bool
+	// GenericArity reports that declarations of one name differ by their
+	// number of type parameters, as C#'s Result and Result<T> do: a type's
+	// Arity is part of its qualified name, and references bind by the
+	// number of type arguments they pass.
+	GenericArity bool
 	// NullableSuffix, when set, is a type suffix that makes the type
 	// optional, such as "?" in C#'s and Kotlin's T?; the relation
 	// multiplicity is "0..1" unless the type without it holds many values.
@@ -185,6 +190,7 @@ var (
 		ProjectMarkers:   []string{"*.csproj", "*.sln", "*.slnx"},
 		PackageSeparator: ".",
 		Namespaces:       true,
+		GenericArity:     true,
 		NullableSuffix:   "?",
 		BuiltinTypes: set(
 			"bool", "byte", "sbyte", "char", "decimal", "double", "float", "int", "uint", "nint", "nuint",

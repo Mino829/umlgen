@@ -17,7 +17,7 @@ import (
 )
 
 // SchemaVersion identifies the persisted C# source-unit syntax model.
-const SchemaVersion = "csharp-tree-sitter-v1"
+const SchemaVersion = "csharp-tree-sitter-v2"
 
 // Diagnostic codes for syntax the parser records but does not apply.
 const (
@@ -213,6 +213,7 @@ func (p *fileParser) typeDeclaration(node *sitter.Node, namespace string, enclos
 			names, display := typeParameters(child, p.source)
 			t.TypeParameters = display
 			t.TypeParameterNames = append(t.TypeParameterNames, names...)
+			t.Arity = len(names)
 		case "base_list":
 			p.baseList(&t, child)
 		case "parameter_list":

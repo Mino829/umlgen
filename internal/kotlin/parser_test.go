@@ -333,6 +333,53 @@ func TestRelationsResolveAliasesAndMultiplicities(t *testing.T) {
 	}
 }
 
+func TestExpectAndActualDeclarationsAreOneType(t *testing.T) {
+	var units []*model.SourceUnit
+	for _, file := range [][2]string{
+		{"common/Platform.kt", "package p\nopen class Base\ninterface Named\nexpect class Platform : Base, Named { fun name(): String }\n"},
+		{"jvm/Platform.kt", "package p\nactual class Platform : Base(), Named { actual fun name(): String = \"jvm\"\n  val jvmOnly: Int = 1\n}\n"},
+		{"js/Platform.kt", "package p\nactual class Platform : Base(), Named { actual fun name(): String = \"js\" }\nclass User(val platform: Platform)\n"},
+	} {
+		unit, err := ParseSource(file[0], []byte(file[1]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		units = append(units, unit)
+	}
+	var types []model.Type
+	for _, unit := range units {
+		types = append(types, unit.Types...)
+	}
+	finalized := Finalize(types)
+	var names []string
+	for _, typ := range finalized {
+		names = append(names, typ.QualifiedName())
+	}
+	if want := []string{"p.Base", "p.Named", "p.Platform", "p.User"}; !reflect.DeepEqual(names, want) {
+		t.Fatalf("types = %q, want %q", names, want)
+	}
+	platform := typeNamed(t, finalized, "p.Platform")
+	if platform.Source != "common/Platform.kt" || len(platform.Methods) != 1 || len(platform.Fields) != 1 ||
+		!reflect.DeepEqual(referenceNames(platform.Extends), []string{"Base"}) ||
+		!reflect.DeepEqual(referenceNames(platform.Implements), []string{"Named"}) {
+		t.Fatalf("merged Platform = %+v", platform)
+	}
+	if len(units[1].Types[0].Fields) != 1 || len(units[0].Types[2].Fields) != 0 {
+		t.Fatal("Finalize modified a canonical source unit")
+	}
+	analysis := relations.Analyze(relations.Input{Types: finalized}, false)
+	var edges []string
+	for _, relation := range analysis.Relations {
+		if relation.From == "p.Platform" || relation.To == "p.Platform" && relation.Kind == relations.Field {
+			edges = append(edges, relation.From+" -"+string(relation.Kind)+"-> "+relation.To)
+		}
+	}
+	want := []string{"p.Platform -inheritance-> p.Base", "p.Platform -implementation-> p.Named", "p.User -field-> p.Platform"}
+	if !reflect.DeepEqual(edges, want) {
+		t.Fatalf("edges = %q, want %q", edges, want)
+	}
+}
+
 func TestSyntaxErrorAndPackageRecovery(t *testing.T) {
 	source := []byte("// header\n@file:JvmName(\"X\")\npackage com.example.broken\n\nclass Broken {\n    fun missing( {\n}\n")
 	unit, err := ParseSource("Broken.kt", source)

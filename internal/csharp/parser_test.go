@@ -76,7 +76,7 @@ file class Hidden { }
 	if unit.Language != "csharp" || unit.Package.Name != "Shop" {
 		t.Fatalf("unit = %s %q", unit.Language, unit.Package.Name)
 	}
-	order := find(t, unit.Types, "Shop.Order")
+	order := find(t, unit.Types, "Shop.Order`2")
 	if order.Kind != model.Class || !order.Abstract || order.Visibility != model.Public || order.TypeParameters != "<TKey, out TLine>" ||
 		!slices.Equal(order.TypeParameterNames, []string{"TKey", "TLine"}) {
 		t.Fatalf("order = %+v", order)
@@ -120,7 +120,7 @@ file class Hidden { }
 	if point.Kind != model.Struct || point.Visibility != model.Package || point.Fields[0].Type != "(int, int)" || point.Fields[1].Type != "int[,]" {
 		t.Fatalf("point = %+v", point)
 	}
-	repository := find(t, unit.Types, "Shop.IRepository")
+	repository := find(t, unit.Types, "Shop.IRepository`1")
 	if repository.Kind != model.Interface || repository.TypeParameters != "<in T>" || len(repository.Fields) != 1 || repository.Fields[0].Visibility != model.Public {
 		t.Fatalf("repository = %+v", repository)
 	}
@@ -148,7 +148,7 @@ file class Hidden { }
 	if !handler.Sealed || len(handler.Methods) != 1 || !handler.Methods[0].Constructor || len(handler.Methods[0].Parameters) != 2 || len(handler.Fields) != 0 {
 		t.Fatalf("primary constructor = %+v", handler)
 	}
-	transformer := find(t, unit.Types, "Shop.Transformer")
+	transformer := find(t, unit.Types, "Shop.Transformer`2")
 	if !slices.Equal(transformer.Stereotypes, []string{"delegate"}) || transformer.Methods[0].Name != "Invoke" || transformer.Methods[0].ReturnType != "TResult" ||
 		!slices.Equal(transformer.TypeParameterNames, []string{"T", "TResult"}) {
 		t.Fatalf("delegate = %+v", transformer)
@@ -178,7 +178,8 @@ func TestNestedTypesSeeEnclosingTypeParameters(t *testing.T) {
 	for _, relation := range analysis.Relations {
 		edges = append(edges, relation.From+" -> "+relation.To+" "+relation.Multiplicity)
 	}
-	want := []string{"Graphs.Tree -> Graphs.Tree.Node 1", "Graphs.Tree.IVisitor -> Graphs.Tree.Node 1"}
+	// Nested types are qualified by the plain name of their generic container.
+	want := []string{"Graphs.Tree.IVisitor -> Graphs.Tree.Node 1", "Graphs.Tree`1 -> Graphs.Tree.Node 1"}
 	if !slices.Equal(edges, want) {
 		t.Fatalf("edges = %q", edges)
 	}
@@ -367,6 +368,48 @@ public partial class Order { public sealed class Line { } }`)
 	}
 	if !slices.Equal(edges, want) {
 		t.Fatalf("edges = %q", edges)
+	}
+}
+
+func TestGenericArityDistinguishesDeclarations(t *testing.T) {
+	unit := parse(t, "Result.cs", `namespace Demo;
+public class Result { }
+public class Result<T> : Result { }
+public interface IHandler { }
+public interface IHandler<T> : IHandler { }
+public class Pair<A, B> { }
+public class Uses { Result<int> generic; Result plain; IHandler<string> handler; Pair<int, Result<string>> pair; }
+public partial class Box { int a; }
+public partial class Box<T> { T b; }`)
+	aliased := parse(t, "Aliased.cs", `using R = Demo.Result<int>;
+namespace Other;
+public class Aliased { R r; }`)
+	finalized := Finalize(slices.Concat(unit.Types, aliased.Types))
+	want := []string{"Demo.Box", "Demo.Box`1", "Demo.IHandler", "Demo.IHandler`1", "Demo.Pair`2", "Demo.Result", "Demo.Result`1", "Demo.Uses", "Other.Aliased"}
+	if got := names(finalized); !slices.Equal(got, want) {
+		t.Fatalf("finalized = %q, want %q", got, want)
+	}
+	if box := find(t, finalized, "Demo.Box`1"); box.DisplayName() != "Box<T>" || len(box.Fields) != 1 {
+		t.Fatalf("generic partial Box merged with Box: %+v", box)
+	}
+	analysis := relations.Analyze(relations.Input{Types: finalized}, false)
+	var edges []string
+	for _, relation := range analysis.Relations {
+		edges = append(edges, relation.From+" -"+string(relation.Kind)+"-> "+relation.To+" "+relation.Label)
+	}
+	wantEdges := []string{
+		"Demo.IHandler`1 -inheritance-> Demo.IHandler ",
+		"Demo.Result`1 -inheritance-> Demo.Result ",
+		"Demo.Uses -field-> Demo.IHandler`1 handler",
+		"Demo.Uses -field-> Demo.Pair`2 pair",
+		"Demo.Uses -field-> Demo.Result plain",
+		"Demo.Uses -field-> Demo.Result`1 generic",
+		"Demo.Uses -field-> Demo.Result`1 pair",
+		"Other.Aliased -field-> Demo.Result`1 r",
+	}
+	slices.Sort(edges)
+	if !slices.Equal(edges, wantEdges) {
+		t.Fatalf("edges = %q, want %q", edges, wantEdges)
 	}
 }
 

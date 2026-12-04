@@ -1117,6 +1117,7 @@ C#の宣言構文は公式Tree-sitter C#文法の構文木から取得します�
 - アクセス修飾子のない型はnamespace直下で`internal`（`~`）、入れ子で`private`、interface内で`public`。`protected internal`／`private protected`は`protected`として表示する
 - 型・メソッドの型パラメーターは同名の実型へ解決しない。入れ子型は外側の型パラメーターを引き継ぐ。`in`／`out`の変性は型名に表示する
 - `partial`型は複数ファイルにまたがっても1つの型に統合する。各メンバーと基底型は宣言したファイル・行を根拠として保持する。`partial`でない同名の宣言は統合しない
+- 型パラメーターの数だけが違う同名の型（`Result`と`Result<T>`）は別の型として扱い、参照は型引数の数で解決する。`--explain`や関係レポートでは.NETのメタデータ名と同じく``Demo.Result`1``のように型パラメーター数を付けて表示する
 - file-scoped namespace（`namespace Shop.Domain;`）とブロックnamespace（入れ子を含む）をpackageとして扱う。1ファイルに複数のnamespaceがあれば、package図ではnamespaceごとに分けて数える
 - 型名は、自身と外側の型の入れ子型、内側から外側へのnamespace、そのnamespace宣言内の`using X;`（namespace）・`using static X.Y;`（入れ子型）・`using A = X.Y;`（alias）の順に解決する。usingは宣言したnamespace宣言の範囲だけに適用する。同じ段階の複数のusingで候補が複数あれば曖昧として関係線を引かない
 - base listの先頭は基底classかinterfaceのどちらかです。解析したinterface宣言に解決した場合だけ実装関係、それ以外は継承関係として扱い、`I`接頭辞では判定しない。2番目以降はinterfaceとして実装関係、structの基底はすべて実装関係、interfaceの基底は継承関係として表示する。enumの基底型（`: byte`）は関係にしない
@@ -1178,7 +1179,8 @@ Kotlinの宣言構文は[fwcd/tree-sitter-kotlin](https://github.com/fwcd/tree-s
 - プライマリコンストラクターの`val`／`var`引数とクラス本体のプロパティをフィールドとして、関数・コンストラクターをメソッドとして表示します。型を省略したプロパティ（`val cache = mutableMapOf<…>()`）は名前だけ表示し、初期化式から型を推論しません
 - 可視性は既定のpublicを`+`、`internal`はモジュール内公開なのでpackage可視性の`~`で表示します
 - `T?`は多重度`0..1`、`List`／`MutableList`／`Set`／`Map`／`Array`などのコレクションと`vararg`は`*`です。`Int`・`String`・`Any`・`Unit`などの組み込み型は関係にしません
-- `: Base(), Iface`の判定は構文に従います。コンストラクター呼び出し（括弧付き）は継承、`by`委譲は実装、interfaceの親はinterfaceの継承です。括弧の無い親は、プライマリコンストラクターを持つ（または暗黙に持つ）classなら実装です。プライマリコンストラクターが無くセカンダリーコンストラクターで`super(...)`を呼ぶclassの括弧無しの親は、解析したinterfaceなら実装、それ以外は継承として扱い、未解決なら`--explain`の未解決参照として残します
+- `: Base(), Iface`の判定は構文に従います。コンストラクター呼び出し（括弧付き）は継承、`by`委譲は実装、interfaceの親はinterfaceの継承です。括弧の無い親は、プライマリコンストラクターを持つ（または暗黙に持つ）classなら実装です。プライマリコンストラクターが無くセカンダリーコンストラクターで`super(...)`を呼ぶclassと`expect` classの括弧無しの親は、解析したinterfaceなら実装、それ以外は継承として扱い、未解決なら`--explain`の未解決参照として残します
+- Kotlin Multiplatformの`expect`宣言と各プラットフォームの`actual`宣言は1つの型に統合します。位置は最初に解析した宣言で、各部分のメンバーと親型は重複を除いて表示します
 - `package`／`import`（`*`、`import a.B as C`の別名を含む）はJavaと同じ規則で解決します。Kotlinの既定import（`kotlin.*`、`kotlin.collections.*`など）は解析したソースに含まれる場合だけ解決します
 - 入れ子のclassは外側の型パラメーターを引き継がず、`inner class`だけが引き継ぎます
 - トップレベルの関数・プロパティ・`typealias`は図へ出さず、診断にもしません。`typealias`を使った参照は未解決になる場合があります

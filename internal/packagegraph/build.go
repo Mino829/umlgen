@@ -209,8 +209,9 @@ func (b *graphBuilder) addTypes(index *resolverIndex, source Source) {
 	tokens := make(map[Target]string)
 	targets := make(map[string]resolutionResult)
 	resolveType := resolvers[source.Unit.Language].resolveType
+	language := langspec.ByName(source.Unit.Language)
 	resolve := func(owner model.Type, reference string, inferred bool) (string, bool) {
-		reference = relations.Base(reference)
+		reference = relations.LookupName(language, reference)
 		key := lookup{owner.QualifiedName(), reference, inferred}
 		result, exists := resolved[key]
 		if !exists {

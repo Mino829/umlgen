@@ -3,6 +3,7 @@ package relations
 import (
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -124,11 +125,11 @@ func (i *Index) Declaring(owner model.Type) *Index {
 }
 
 func (i *Index) Resolve(owner model.Type, reference string) (string, bool) {
-	reference = Base(reference)
 	language := langspec.ForExtension(owner.Source)
-	if reference == "" || language.IsBuiltinType(reference) || isTypeParameter(owner, reference) {
+	if name := bare(Base(reference)); name == "" || language.IsBuiltinType(name) || isTypeParameter(owner, name) {
 		return "", false
 	}
+	reference = LookupName(language, reference)
 	if language != nil && language.Namespaces {
 		if names := NamespaceLookup(owner, reference, i.has); len(names) == 1 {
 			return names[0], true
@@ -336,11 +337,11 @@ func build(types, known []model.Type, explain bool, resolve func(model.Type, str
 	}
 	var seenDiagnostics map[ReferenceDiagnostic]bool
 	diagnose := func(owner model.Type, ref string, kind Kind, evidence Evidence) {
-		if !explain || ref == "" || langspec.ForExtension(owner.Source).IsBuiltinType(Base(ref)) || isTypeParameter(owner, Base(ref)) {
+		if !explain || ref == "" || langspec.ForExtension(owner.Source).IsBuiltinType(bare(Base(ref))) || isTypeParameter(owner, Base(ref)) {
 			return
 		}
 		diagnostic := ReferenceDiagnostic{
-			From: owner.QualifiedName(), Kind: kind, Reference: ref,
+			From: owner.QualifiedName(), Kind: kind, Reference: bare(ref),
 			Evidence: evidence, Status: StatusUnresolved,
 		}
 		if target, ok := knownResolve(owner, ref, evidence.Inferred); ok {
@@ -386,7 +387,7 @@ func build(types, known []model.Type, explain bool, resolve func(model.Type, str
 			if target == owner.QualifiedName() {
 				continue
 			}
-			capture(owner, ref, target, kind, evidence)
+			capture(owner, bare(ref), target, kind, evidence)
 			store(Relation{
 				From: owner.QualifiedName(), To: target, Kind: kind,
 				Label: label, Multiplicity: multiplicity,
@@ -510,7 +511,9 @@ func locateEvidence(owner model.Type, evidence Evidence) Evidence {
 }
 
 // References returns the type names in text, skipping builtin types of
-// language (any registered language when nil) and wildcard keywords.
+// language (any registered language when nil) and wildcard keywords. In a
+// language with GenericArity, a name followed by N type arguments is
+// returned as its lookup name "name`N".
 func References(language *langspec.Spec, text string) []string {
 	runes := []rune(text)
 	var result []string
@@ -525,11 +528,64 @@ func References(language *langspec.Spec, text string) []string {
 			pos++
 		}
 		word := string(runes[start:pos])
-		if !typeKeyword(language, word) {
-			result = append(result, word)
+		if typeKeyword(language, word) {
+			continue
 		}
+		if language != nil && language.GenericArity {
+			next := pos
+			for next < len(runes) && unicode.IsSpace(runes[next]) {
+				next++
+			}
+			if next < len(runes) && runes[next] == '<' {
+				word += "`" + strconv.Itoa(genericArity(string(runes[next:])))
+			}
+		}
+		result = append(result, word)
 	}
 	return result
+}
+
+// LookupName returns the declared name a type reference denotes: Base(text),
+// followed by "`N" for N type arguments in a language with GenericArity.
+func LookupName(language *langspec.Spec, text string) string {
+	name := Base(text)
+	if language != nil && language.GenericArity {
+		if arity := genericArity(text); arity != 0 {
+			name += "`" + strconv.Itoa(arity)
+		}
+	}
+	return name
+}
+
+// genericArity counts the arguments of the first type argument list in
+// text: one more than its top-level commas, so Result<,> has two.
+func genericArity(text string) int {
+	open := strings.IndexByte(text, '<')
+	if open < 0 {
+		return 0
+	}
+	depth, arity := 0, 1
+	for _, r := range text[open:] {
+		switch r {
+		case '<', '(', '[':
+			depth++
+		case '>', ')', ']':
+			if depth--; depth == 0 {
+				return arity
+			}
+		case ',':
+			if depth == 1 {
+				arity++
+			}
+		}
+	}
+	return arity
+}
+
+// bare strips the arity of a lookup name, giving the name as written.
+func bare(name string) string {
+	name, _, _ = strings.Cut(name, "`")
+	return name
 }
 
 func Base(text string) string {

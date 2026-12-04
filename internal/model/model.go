@@ -1,6 +1,9 @@
 package model
 
-import "strings"
+import (
+	"strconv"
+	"strings"
+)
 
 type Visibility string
 
@@ -97,9 +100,15 @@ type Type struct {
 	// ReceiverOnly marks Go method projections awaiting a type declaration in
 	// another source unit. It is not a declaration on its own.
 	ReceiverOnly bool
-	// Partial marks one part of a C# partial type; Finalize merges the parts
-	// sharing a qualified name, possibly from several files.
+	// Partial marks one part of a type declared in several places, a C#
+	// partial type or a Kotlin expect or actual declaration; Finalize merges
+	// the parts sharing a qualified name, possibly from several files.
 	Partial bool `json:",omitempty"`
+	// Arity is the number of the type's own type parameters in languages
+	// whose declarations of one name differ by it (langspec GenericArity).
+	// QualifiedName ends with "`N" for a nonzero arity, as .NET metadata
+	// names do, so Result and Result<T> stay distinct.
+	Arity int `json:",omitempty"`
 	// Stereotypes are language-specific declaration traits without a TypeKind,
 	// rendered after the final and sealed stereotypes, such as C#'s static
 	// classes and record structs or Kotlin's object, companion, data and value
@@ -120,7 +129,11 @@ func (t Type) QualifiedName() string {
 	} else if t.Package != "" {
 		parts = append([]string{t.Package}, parts...)
 	}
-	return strings.Join(parts, ".")
+	name := strings.Join(parts, ".")
+	if t.Arity != 0 {
+		name += "`" + strconv.Itoa(t.Arity)
+	}
+	return name
 }
 
 func (t Type) DisplayName() string {

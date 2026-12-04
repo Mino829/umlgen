@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Mino829/umlgen/internal/language/langspec"
 	"github.com/Mino829/umlgen/internal/model"
 )
 
@@ -40,9 +41,14 @@ func NamespaceLookup(owner model.Type, reference string, exists func(string) boo
 			if imported.Scope != namespace {
 				continue
 			}
+			// Nested types are qualified by the plain names of their enclosing
+			// types; only an alias used as a whole names a generic type itself.
 			target := Base(imported.Name)
 			if imported.Alias != "" {
 				if imported.Alias == head {
+					if !dotted {
+						target = LookupName(langspec.CSharp, imported.Name)
+					}
 					return existing(exists, target+reference[len(head):])
 				}
 				continue
