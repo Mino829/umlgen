@@ -290,3 +290,71 @@ func TestEnumValuesAreMembersOnly(t *testing.T) {
 		t.Fatalf("enum values = %q, want %q", got, want)
 	}
 }
+
+func TestDeclarationMergingYieldsOneType(t *testing.T) {
+	unit := parse(t, "/p/src/a.ts", `
+export interface Emitter extends Listener { on(name: string): void }
+export class Emitter extends Base { emit(): void {} }
+export class Repo<T> { find(): T { return null as any } }
+export interface Repo<T> extends Store { size: number }
+export interface Opts { a: number; shared: string }
+export interface Opts { b: Base; shared: string }
+export namespace NS { export interface Inner { x: number } }
+export namespace NS { export interface Inner { y: Base } }
+export enum Color { Red }
+export enum Color { Blue = 2 }
+`)
+	var names []string
+	for _, typ := range unit.Types {
+		names = append(names, strings.Join(append(append([]string(nil), typ.Enclosing...), typ.Name), "."))
+	}
+	if want := []string{"Color", "Emitter", "NS.Inner", "Opts", "Repo"}; !reflect.DeepEqual(names, want) {
+		t.Fatalf("types = %q, want %q", names, want)
+	}
+	refs := func(references []model.TypeReference) (names []string) {
+		for _, reference := range references {
+			names = append(names, reference.Name)
+		}
+		return names
+	}
+	// An interface merged into a class, before or after it: the class extends
+	// its own base and implements the interface's supertypes and members.
+	for _, name := range []string{"Emitter", "Repo"} {
+		merged := typeNamed(t, unit, name)
+		if merged.Kind != model.Class || merged.Abstract {
+			t.Errorf("%s = %+v; want a concrete class", name, merged)
+		}
+		for _, method := range merged.Methods {
+			if method.Abstract {
+				t.Errorf("%s.%s is abstract in a class", name, method.Name)
+			}
+		}
+	}
+	emitter := typeNamed(t, unit, "Emitter")
+	if got := refs(emitter.Extends); !reflect.DeepEqual(got, []string{"Base"}) {
+		t.Errorf("Emitter extends %q", got)
+	}
+	if got := refs(emitter.Implements); !reflect.DeepEqual(got, []string{"Listener"}) {
+		t.Errorf("Emitter implements %q", got)
+	}
+	if len(emitter.Methods) != 2 || emitter.Line != 2 {
+		t.Errorf("Emitter = %+v; want both methods at its first declaration", emitter)
+	}
+	repo := typeNamed(t, unit, "Repo")
+	if got := refs(repo.Implements); repo.TypeParameters != "<T>" || len(repo.Fields) != 1 || !reflect.DeepEqual(got, []string{"Store"}) {
+		t.Errorf("Repo = %+v", repo)
+	}
+	var fields []string
+	for _, field := range typeNamed(t, unit, "Opts").Fields {
+		fields = append(fields, field.Name)
+	}
+	if want := []string{"a", "shared", "b"}; !reflect.DeepEqual(fields, want) {
+		t.Errorf("Opts fields = %q, want %q", fields, want)
+	}
+	if inner := typeNamed(t, unit, "NS.Inner"); len(inner.Fields) != 2 {
+		t.Errorf("NS.Inner = %+v", inner)
+	}
+	if got := typeNamed(t, unit, "Color").EnumValues; !reflect.DeepEqual(got, []string{"Red", "Blue"}) {
+		t.Errorf("Color values = %q", got)
+	}
+}
