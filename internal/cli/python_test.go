@@ -116,6 +116,41 @@ class Missing(OnlyInner):
 	}
 }
 
+func TestPythonLiteralValuesDoNotCreateRelationships(t *testing.T) {
+	root := t.TempDir()
+	packageCLIWrite(t, filepath.Join(root, "app", "__init__.py"), "")
+	packageCLIWrite(t, filepath.Join(root, "app", "models.py"), "from enum import Enum\nclass Customer(Enum): VALUE = 1\nclass Actual: pass\n")
+	packageCLIWrite(t, filepath.Join(root, "app", "events.py"), `from .models import Customer, Actual
+from typing import Literal
+from typing_extensions import Literal as L
+import typing as t
+
+class Events:
+    tag: Literal["Customer", "UnknownTag"]
+    other: t.Literal[Customer.VALUE, '''UnknownValue]''']
+    payload: L["Customer]\"UnknownValue"] | Actual
+    forward: "Actual"
+`)
+	out := filepath.Join(t.TempDir(), "class.puml")
+	class := packageCLISuccess(t, "class", root, "--language", "python", "--no-cache", "--explain", "-o", out)
+	for _, label := range []string{"payload", "forward"} {
+		want := `app.events.Events -> app.models.Actual [field, label="` + label + `"`
+		if !strings.Contains(class.stdout, want) {
+			t.Errorf("explanation lacks %q:\n%s", want, class.stdout)
+		}
+	}
+	if strings.Contains(class.stdout, "Events -> app.models.Customer") || strings.Contains(class.stdout, "Events [field, unresolved]") {
+		t.Errorf("literal text became a relationship or diagnostic:\n%s", class.stdout)
+	}
+	if diagram := packageCLIRead(t, out); !strings.Contains(diagram, "tag: Literal<U+005B><U+0022>Customer<U+0022>") {
+		t.Errorf("literal value disappeared from the displayed type:\n%s", diagram)
+	}
+
+	out = filepath.Join(t.TempDir(), "package.puml")
+	packageCLISuccess(t, "package", root, "--language", "python", "--no-cache", "--dependency-source", "declared-types", "-o", out)
+	packageCLIRequireEdge(t, packageCLIRead(t, out), "app.events", "app.models", 2, 0)
+}
+
 func TestPythonComponentDiagram(t *testing.T) {
 	root := t.TempDir()
 	packageCLIWrite(t, filepath.Join(root, "pyproject.toml"), "")
