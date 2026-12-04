@@ -145,7 +145,7 @@ plugin基盤は作らず、次の登録箇所を明示的に追加する。Java�
 
 `go.mod`の直接・間接の依存はDependabot（`gomod`、`dependency-type: all`）が毎週確認する。CIは`go mod tidy -diff`と`go mod verify`で、`go.mod`／`go.sum`の過不足とmodule cacheの改変を検出する。
 
-Kotlin文法の[fwcd/tree-sitter-kotlin](https://github.com/fwcd/tree-sitter-kotlin)は例外で、手動で更新する。upstreamのタグは`v`なしの`0.3.x`でGo moduleの版として解決されないため、`go.mod`はcommitを指す疑似バージョン（`v0.0.0-<日時>-<commit>`）で固定しており、Dependabotは更新PRを作らない。更新手順：
+Kotlin文法の[fwcd/tree-sitter-kotlin](https://github.com/fwcd/tree-sitter-kotlin)は例外で、手動で更新する。upstreamのタグは`v`なしの`0.3.x`でGo moduleの版として解決されないため、`go.mod`はcommitを指す疑似バージョン（`v0.0.0-<日時>-<commit>`）で固定している。また、upstreamの過去のcommitには`bindings/go/go.mod`が別のmodule path（`github.com/tree-sitter/tree-sitter-kotlin`）を宣言したものがあり、Dependabotが更新を試みると`go mod tidy`がそのcommitを解決して失敗する。そのため`.github/dependabot.yml`の`ignore`でDependabotの対象から外している。更新手順：
 
 1. upstreamの変更履歴（文法・`src/parser.c`・`bindings/go`）を確認し、採用するcommitの完全SHAを決める。ブランチ名やタグ名ではなくSHAを指定する。
 2. `go get github.com/fwcd/tree-sitter-kotlin@<commit SHA>`と`go mod tidy`を実行し、`go.mod`の疑似バージョンと`go.sum`だけが変わったことを確認する。

@@ -7,6 +7,10 @@ updates:
     # Include indirect modules, which are linked into the binary as well.
     allow:
       - dependency-type: all
+    # Updated by hand (docs/architecture.md): an old upstream commit declares
+    # bindings/go as another module path, so Dependabot's go mod tidy fails.
+    ignore:
+      - dependency-name: github.com/fwcd/tree-sitter-kotlin
   - package-ecosystem: github-actions
     directory: /
     schedule:
