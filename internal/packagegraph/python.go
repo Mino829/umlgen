@@ -62,12 +62,14 @@ func (i *resolverIndex) pythonClassifyBases(source Source, types []model.Type) [
 
 // resolvePythonType follows the class-diagram name binding: a fully qualified
 // name, then the enclosing classes, the names bound by imports, the importing
-// module and finally its wildcard imports.
+// module and finally its wildcard imports. The imports are owner's, which
+// python.Link binds through re-exports. A type alias binds as itself: it is
+// no diagram node, but its module is a dependency.
 func (i *resolverIndex) resolvePythonType(source Source, owner model.Type, reference string, base bool) resolutionResult {
 	module := packageID(source).Name
 	if strings.Contains(reference, ".") {
-		if targets := i.pythonTypes(source, reference); len(targets) != 0 {
-			return resolveTargets(targets)
+		if result, ok := i.pythonDeclaration(source, reference); ok {
+			return result
 		}
 	}
 	scope := owner.Enclosing
@@ -75,12 +77,12 @@ func (i *resolverIndex) resolvePythonType(source Source, owner model.Type, refer
 		scope = append(slices.Clip(scope), owner.Name)
 	}
 	for depth := len(scope); depth > 0; depth-- {
-		if targets := i.pythonTypes(source, module+"."+strings.Join(scope[:depth], ".")+"."+reference); len(targets) != 0 {
-			return resolveTargets(targets)
+		if result, ok := i.pythonDeclaration(source, module+"."+strings.Join(scope[:depth], ".")+"."+reference); ok {
+			return result
 		}
 	}
 	head, rest, dotted := strings.Cut(reference, ".")
-	for _, imported := range source.Unit.Imports {
+	for _, imported := range owner.Imports {
 		if imported.Wildcard || imported.Name == "" || strings.HasPrefix(imported.Name, ".") {
 			continue
 		}
@@ -106,8 +108,8 @@ func (i *resolverIndex) resolvePythonType(source Source, owner model.Type, refer
 		default:
 			continue
 		}
-		if targets := i.pythonTypes(source, candidate); len(targets) != 0 {
-			return resolveTargets(targets)
+		if result, ok := i.pythonDeclaration(source, candidate); ok {
+			return result
 		}
 		if i.pythonNamespaceAnalyzed(candidate) {
 			// A missing declaration in an analyzed module may be re-exported
@@ -116,22 +118,43 @@ func (i *resolverIndex) resolvePythonType(source Source, owner model.Type, refer
 		}
 		return pythonExternal(source, candidate, candidate)
 	}
-	if targets := i.pythonTypes(source, module+"."+reference); len(targets) != 0 {
-		return resolveTargets(targets)
+	if result, ok := i.pythonDeclaration(source, module+"."+reference); ok {
+		return result
 	}
 	exhaustive := true
-	for _, imported := range source.Unit.Imports {
+	for _, imported := range owner.Imports {
 		if !imported.Wildcard {
 			continue
 		}
-		if targets := i.pythonTypes(source, imported.Name+"."+reference); len(targets) != 0 {
-			return resolveTargets(targets)
+		if result, ok := i.pythonDeclaration(source, imported.Name+"."+reference); ok {
+			return result
 		}
 		if i.pythonNamespaceAnalyzed(imported.Name) {
 			exhaustive = false
 		}
 	}
 	return resolutionResult{Status: Unresolved, Exhaustive: exhaustive && !(dotted && i.pythonNamespaceAnalyzed(reference))}
+}
+
+// pythonDeclaration resolves the analysed class or type alias of a qualified
+// name.
+func (i *resolverIndex) pythonDeclaration(source Source, name string) (resolutionResult, bool) {
+	if targets := i.pythonTypes(source, name); len(targets) != 0 {
+		return resolveTargets(targets), true
+	}
+	var aliases []Target
+	for _, id := range i.packages[qualifiedName{Language: langspec.Python.Name, Name: pythonParent(name)}] {
+		if alias := (Target{Package: id, Type: name}); i.isAlias(alias) {
+			if id.Context == source.Context {
+				return resolutionResult{Status: Resolved, Target: alias, Exhaustive: true}, true
+			}
+			aliases = append(aliases, alias)
+		}
+	}
+	if len(aliases) == 0 {
+		return resolutionResult{}, false
+	}
+	return resolveTargets(aliases), true
 }
 
 // pythonTypes prefers declarations from the importing source root.

@@ -1221,6 +1221,8 @@ umlgen class . --language python --focus shop.service.orders.OrderService --expl
 - module名はファイルの場所から決めます。`__init__.py`のあるディレクトリ（通常のpackage）にあるファイルは、最も外側のpackageの親を基準にします（pylint・mypyと同じ）。`__init__.py`の無いディレクトリ（namespace package）にあるファイルは、最も近い`pyproject.toml`・`setup.py`・`setup.cfg`のディレクトリ（ファイルがその`src`配下にあれば`src`）を基準にします。どちらにも当たらないファイルはファイル名だけのtop-level moduleです。`__init__.py`とマーカーの探索は対象を含むGitリポジトリのroot（リポジトリ外では指定した対象ディレクトリ）で止まり、それより上のディレクトリ名はmodule名に含めません。Gitリポジトリ外でpackageの一部だけを対象にするとmodule名が短くなるため、その場合は最も外側のpackageの親ディレクトリを対象にしてください。Git差分ではcommit内の`__init__.py`とマーカーだけで判定します。
 - クラス図のpackageとpackage図のノードはmoduleです（`shop/domain/order.py`は`shop.domain.order`、`shop/domain/__init__.py`は`shop.domain`）。`--include shop.domain`はmodule名の接頭辞で絞り込みます。外部のimportは`os`・`requests`のようなtop-level名で表示します。
 - 相対import（`from . import x`、`from ..a import B`）はmodule名から絶対名に直します。top-level packageより上を指す相対importは未解決のまま残します。`import a.b as c`と`from m import A as B`の別名、`from m import *`、moduleの先頭にある`if TYPE_CHECKING:`・`try`ブロック内のimportも解決に使います。関数内のimportは使いません。
+- `__init__.py`などでの再export（`from .order import Order`、`from .order import *`）は、import元のmoduleが結び付けている名前をたどって宣言へ解決します（`*`は`_`で始まる名前を公開しません）。解析対象外のpackageからの再exportは外部として扱います。moduleの先頭にある`if TYPE_CHECKING:`・`try`などのブロック内のclassも宣言として読みます（同名のclassが複数ある場合は最初の定義）。
+- moduleの型エイリアス（`X: TypeAlias = ...`、`type X = ...`、`X = list[Y]`・`X = A | B`のような型を表す代入）、`TypeVar`・`ParamSpec`、`NewType`は図に出しません。`X = Y`のようにclass名だけのaliasは`Y`へ解決します。union型などのaliasや他のmoduleの`TypeVar`への参照（`from . import _types as _t`の`_t.X`のようなmodule別名経由を含む）は、`--explain`では未解決ではなく「Type alias references」に分けて表示し、package図ではaliasを宣言したmoduleへの依存として数えます。`ParamSpec`の`P.args`・`P.kwargs`は型パラメーターとして扱います。
 - `class X(Protocol)`はinterface、`ABC`を継承するか`metaclass=ABCMeta`を指定したclassはabstract class、`Enum`・`IntEnum`・`StrEnum`・`Flag`などを継承するclassはenumとして表示します。`@final`はfinalです。`Generic[T]`・`Protocol[T]`・`class Box[T]`の型パラメーターは`Box[T]`と表示し、moduleの`TypeVar`・`ParamSpec`の名前を実型へ結び付けません。解析したProtocolを基底に持つclassはそのProtocolの実装（Protocol同士は継承）、その他の基底classは継承関係です。
 - 基底class名はclass本体の外側から解決します。基底classと同名の入れ子classが本体にあっても、継承先にはなりません。
 - class本体の注釈付き属性（dataclassのfieldを含む）はインスタンス属性、`ClassVar[...]`と注釈の無いclass属性はstaticとして表示します。`Final[...]`は中の型を表示し、`InitVar`・`KW_ONLY`は属性にしません。
@@ -1233,9 +1235,8 @@ umlgen class . --language python --focus shop.service.orders.OrderService --expl
 現在、次の要素はPythonの解析対象外です。
 
 - sequence／activity／state図（指定すると終了コード2の引数エラー）
-- `__init__.py`での再export（`from .order import Order`）を経由した`from shop.domain import Order`の追跡。未解決参照として`--explain`に表示し、推測で関係線を作りません
+- 型エイリアスの展開（`X = list[Y]`への参照から`Y`への関係線は作りません）、関数内のローカルclass、デコレーター・メタクラス・フレームワークが生成するメンバー
 - 型注釈の無い引数・戻り値・属性の型推論（上記の代入からの推定を除く）
-- 型エイリアス（`type X = ...`、`X: TypeAlias = ...`）の展開、関数内のローカルclass、デコレーター・メタクラス・フレームワークが生成するメンバー
 - 実行時の`sys.path`・`PYTHONPATH`・インストール済みパッケージ
 - watchでの`pyproject.toml`などのマーカー追加・削除の監視（ソースの変更時に新しいmodule名で再生成します）
 
@@ -1291,7 +1292,7 @@ umlgen class ./src --verbose
 ### Pythonの関係線が少ない
 
 - 関係線は型注釈から作ります。引数・戻り値・属性に注釈を付けると関係が表示されます
-- `--explain`で未解決の参照を確認できます。`__init__.py`で再exportした名前は、定義したmodule（`from shop.domain.order import Order`）からimportすると解決できます
+- `--explain`で未解決の参照を確認できます。再exportは解析対象のmodule間でだけたどるため、再exportするmoduleが解析対象外の場合は、定義したmodule（`from shop.domain.order import Order`）からimportすると解決できます
 - `import`の名前がmodule名と一致しない場合は、[module名の決め方](#python)を確認してください
 
 ### キャッシュをクリアしたい
