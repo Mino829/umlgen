@@ -103,7 +103,7 @@ func TestBindContextPackagesModulesAndImportPaths(t *testing.T) {
 		join("src/app/view.tsx"),
 		join("src/app/widgets/index.ts"),
 		join("src/app/user.ts"),
-		join("src/app/missing"), // a matching paths pattern stays a project path
+		"", // no paths substitution exists: baseUrl, then an external package
 		join("src/core/index.ts"),
 		join("src/shared.ts"), // baseUrl
 		"",                    // package
@@ -122,6 +122,30 @@ func TestBindContextPackagesModulesAndImportPaths(t *testing.T) {
 	// The nearest tsconfig.json above a nested package still governs it.
 	if sibling := units["src/app/nested/lib/sibling.ts"]; sibling.Imports[0].Path != join("src/core/index.ts") {
 		t.Fatalf("nested paths import = %q", sibling.Imports[0].Path)
+	}
+}
+
+// A catch-all paths pattern names project files only where they exist; other
+// packages stay external and other modules still reach baseUrl.
+func TestBindContextCatchAllPathsKeepsPackagesExternal(t *testing.T) {
+	root := filepath.FromSlash("/repo/web")
+	project := newProject(root, map[string]string{
+		"tsconfig.json":      `{"compilerOptions": {"baseUrl": ".", "paths": {"*": ["node_modules/*", "src/types/*"]}}}`,
+		"src/types/extra.ts": "export class Extra {}",
+		"src/shared.ts":      "export class Shared {}",
+		"src/main.ts":        "import React from 'react';\nimport { z } from 'zod';\nimport { Extra } from 'extra';\nimport { Shared } from 'src/shared';\nexport class Main { e: Extra; s: Shared; }",
+	})
+	main := bindAll(t, project)["src/main.ts"]
+	want := []string{"", "", filepath.Join(root, "src", "types", "extra.ts"), filepath.Join(root, "src", "shared.ts")}
+	var got []string
+	for _, imported := range main.Imports {
+		got = append(got, imported.Path)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("import paths =\n%q\nwant\n%q", got, want)
+	}
+	if got := bindings(main.Types[0]); got["React"] != "external:react#default" || got["z"] != "external:zod#z" {
+		t.Fatalf("package bindings = %q", got)
 	}
 }
 
