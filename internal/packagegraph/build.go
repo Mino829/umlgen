@@ -202,6 +202,11 @@ func (b *graphBuilder) addTypes(index *resolverIndex, source Source) {
 	type lookup struct {
 		owner, reference string
 		inferred         bool
+		pythonBase       bool
+	}
+	python := source.Unit.Language == langspec.Python.Name
+	lookupKey := func(owner, reference string, kind relations.Kind, inferred bool) lookup {
+		return lookup{owner, reference, inferred, python && kind.IsParent()}
 	}
 	resolved := make(map[lookup]resolutionResult)
 	// Relations use string endpoints; private tokens preserve contextual target
@@ -210,12 +215,12 @@ func (b *graphBuilder) addTypes(index *resolverIndex, source Source) {
 	targets := make(map[string]resolutionResult)
 	resolveType := resolvers[source.Unit.Language].resolveType
 	language := langspec.ByName(source.Unit.Language)
-	resolve := func(owner model.Type, reference string, inferred bool) (string, bool) {
+	resolve := func(owner model.Type, reference string, kind relations.Kind, inferred bool) (string, bool) {
 		reference = relations.LookupName(language, reference)
-		key := lookup{owner.QualifiedName(), reference, inferred}
+		key := lookupKey(owner.QualifiedName(), reference, kind, inferred)
 		result, exists := resolved[key]
 		if !exists {
-			result = resolveType(index, source, owner, reference, inferred)
+			result = resolveType(index, source, owner, reference, inferred, key.pythonBase)
 			resolved[key] = result
 		}
 		if result.Status != Resolved && result.Status != External {
@@ -250,7 +255,7 @@ func (b *graphBuilder) addTypes(index *resolverIndex, source Source) {
 	analysis := relations.AnalyzeWithResolver(types, resolve)
 	from, file := packageID(source), sourceFile(source)
 	for _, diagnostic := range analysis.Diagnostics {
-		result := resolved[lookup{diagnostic.From, diagnostic.Reference, diagnostic.Evidence.Inferred}]
+		result := resolved[lookupKey(diagnostic.From, diagnostic.LookupName(), diagnostic.Kind, diagnostic.Evidence.Inferred)]
 		b.addDiagnostic(Diagnostic{
 			From: from, Status: result.Status, Code: string(result.Status) + "-type", Reference: diagnostic.Reference,
 			File: file, Line: diagnostic.Evidence.Line, Kind: diagnostic.Kind,

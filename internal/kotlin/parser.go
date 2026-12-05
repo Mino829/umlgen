@@ -592,7 +592,7 @@ func Finalize(types []model.Type) []model.Type {
 		}
 		var extends []model.TypeReference
 		for _, parent := range t.Extends {
-			if name, ok := index.Resolve(*t, parent.Name); ok {
+			if name, ok := index.Resolve(*t, parent.Name, relations.Inheritance); ok {
 				if target, ok := index.Type(name); ok && target.Kind == model.Interface {
 					// A merged actual declaration may already implement it.
 					if !slices.ContainsFunc(t.Implements, func(r model.TypeReference) bool { return r.Name == parent.Name }) {

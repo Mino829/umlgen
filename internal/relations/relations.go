@@ -21,6 +21,11 @@ const (
 	Return         Kind = "return"
 )
 
+// IsParent reports whether this reference appears in a type's parent list.
+func (k Kind) IsParent() bool {
+	return k == Inheritance || k == Implementation
+}
+
 type Relation struct {
 	From         string
 	To           string
@@ -55,6 +60,17 @@ type ReferenceDiagnostic struct {
 	Target    string
 	Evidence  Evidence
 	Status    ReferenceStatus
+
+	lookupName string
+}
+
+// LookupName returns the resolver key, which can include generic arity even
+// when Reference contains only the displayed name.
+func (d ReferenceDiagnostic) LookupName() string {
+	if d.lookupName != "" {
+		return d.lookupName
+	}
+	return d.Reference
 }
 
 // Input separates the selected class declarations from the complete parsed
@@ -124,7 +140,7 @@ func (i *Index) Declaring(owner model.Type) *Index {
 	return &view
 }
 
-func (i *Index) Resolve(owner model.Type, reference string) (string, bool) {
+func (i *Index) Resolve(owner model.Type, reference string, kind Kind) (string, bool) {
 	language := langspec.ForExtension(owner.Source)
 	if name := bare(Base(reference)); name == "" || language.IsBuiltinType(name) || isTypeParameter(owner, name) {
 		return "", false
@@ -147,7 +163,11 @@ func (i *Index) Resolve(owner model.Type, reference string) (string, bool) {
 
 	// Member types of the owner and its enclosing types (innermost first)
 	// shadow imports and same-package types.
-	scope := append(append([]string{}, owner.Enclosing...), owner.Name)
+	scope := owner.Enclosing
+	// Python evaluates bases before it enters the new class's body.
+	if language != langspec.Python || !kind.IsParent() {
+		scope = append(slices.Clip(scope), owner.Name)
+	}
 	for depth := len(scope); depth > 0; depth-- {
 		parts := []string{}
 		if owner.Package != "" {
@@ -304,47 +324,53 @@ func Analyze(input Input, details bool) Analysis {
 }
 
 // AnalyzeWithResolver reuses declaration relation semantics with a scoped name
-// resolver. The boolean identifies inferred parent references, whose canonical
-// names must not capture ordinary file-local selectors. Ambiguity is rejected.
-func AnalyzeWithResolver(types []model.Type, resolve func(model.Type, string, bool) (string, bool)) Analysis {
+// resolver. It receives the reference kind and whether the reference is inferred.
+// Inferred parents can use canonical names without capturing file-local selectors.
+func AnalyzeWithResolver(types []model.Type, resolve func(model.Type, string, Kind, bool) (string, bool)) Analysis {
 	return build(types, nil, true, resolve, false)
 }
 
-func build(types, known []model.Type, explain bool, resolve func(model.Type, string, bool) (string, bool), captureReferences bool) Analysis {
+func build(types, known []model.Type, explain bool, resolve func(model.Type, string, Kind, bool) (string, bool), captureReferences bool) Analysis {
 	var index *Index
 	if resolve == nil {
 		index = NewIndex(types)
-		resolve = func(owner model.Type, reference string, _ bool) (string, bool) {
-			return index.Resolve(owner, reference)
+		resolve = func(owner model.Type, reference string, kind Kind, _ bool) (string, bool) {
+			return index.Resolve(owner, reference, kind)
 		}
 	}
 	knownResolve := resolve
 	if explain && known != nil {
 		index := NewIndex(known)
-		knownResolve = func(owner model.Type, reference string, _ bool) (string, bool) {
-			return index.Resolve(owner, reference)
+		knownResolve = func(owner model.Type, reference string, kind Kind, _ bool) (string, bool) {
+			return index.Resolve(owner, reference, kind)
 		}
 	}
 	var diagnostics []ReferenceDiagnostic
 	var references []ReferenceDiagnostic
-	capture := func(owner model.Type, ref, target string, kind Kind, evidence Evidence) {
+	capture := func(owner model.Type, language *langspec.Spec, ref, target string, kind Kind, evidence Evidence) {
 		if captureReferences {
+			lookup := LookupName(language, ref)
 			references = append(references, ReferenceDiagnostic{
-				From: owner.QualifiedName(), Kind: kind, Reference: ref,
+				From: owner.QualifiedName(), Kind: kind, Reference: bare(lookup), lookupName: lookup,
 				Target: target, Evidence: evidence, Status: StatusOutsideDiagram,
 			})
 		}
 	}
 	var seenDiagnostics map[ReferenceDiagnostic]bool
-	diagnose := func(owner model.Type, ref string, kind Kind, evidence Evidence) {
-		if !explain || ref == "" || langspec.ForExtension(owner.Source).IsBuiltinType(bare(Base(ref))) || isTypeParameter(owner, Base(ref)) {
+	diagnose := func(owner model.Type, language *langspec.Spec, ref string, kind Kind, evidence Evidence) {
+		if !explain {
+			return
+		}
+		lookup := LookupName(language, ref)
+		name := bare(lookup)
+		if name == "" || language.IsBuiltinType(name) || isTypeParameter(owner, name) {
 			return
 		}
 		diagnostic := ReferenceDiagnostic{
-			From: owner.QualifiedName(), Kind: kind, Reference: bare(ref),
+			From: owner.QualifiedName(), Kind: kind, Reference: name, lookupName: lookup,
 			Evidence: evidence, Status: StatusUnresolved,
 		}
-		if target, ok := knownResolve(owner, ref, evidence.Inferred); ok {
+		if target, ok := knownResolve(owner, ref, kind, evidence.Inferred); ok {
 			diagnostic.Target = target
 			diagnostic.Status = StatusOutsideDiagram
 		}
@@ -371,23 +397,26 @@ func build(types, known []model.Type, explain bool, resolve func(model.Type, str
 		}
 		unique[key] = r
 	}
-	add := func(owner model.Type, language *langspec.Spec, raw string, kind Kind, label, multiplicity string, evidence Evidence) {
+	add := func(owner model.Type, language *langspec.Spec, refText string, kind Kind, label, multiplicity string, evidence Evidence) {
 		if explain {
 			evidence = locateEvidence(owner, evidence)
 		}
-		for _, ref := range References(language, raw) {
+		if refText == "" {
+			refText = evidence.Type
+		}
+		for _, ref := range extractReferences(language, refText, owner.Imports) {
 			if isTypeParameter(owner, ref) {
 				continue
 			}
-			target, ok := resolve(owner, ref, evidence.Inferred)
+			target, ok := resolve(owner, ref, kind, evidence.Inferred)
 			if !ok {
-				diagnose(owner, ref, kind, evidence)
+				diagnose(owner, language, ref, kind, evidence)
 				continue
 			}
 			if target == owner.QualifiedName() {
 				continue
 			}
-			capture(owner, bare(ref), target, kind, evidence)
+			capture(owner, language, ref, target, kind, evidence)
 			store(Relation{
 				From: owner.QualifiedName(), To: target, Kind: kind,
 				Label: label, Multiplicity: multiplicity,
@@ -411,8 +440,8 @@ func build(types, known []model.Type, explain bool, resolve func(model.Type, str
 				if explain {
 					evidence = locateEvidence(t, evidence)
 				}
-				if target, ok := resolve(t, parent.Name, parent.Inferred); ok && target != t.QualifiedName() {
-					capture(t, Base(parent.Name), target, parents.kind, evidence)
+				if target, ok := resolve(t, parent.Name, parents.kind, parent.Inferred); ok && target != t.QualifiedName() {
+					capture(t, language, parent.Name, target, parents.kind, evidence)
 					relation := Relation{From: t.QualifiedName(), To: target, Kind: parents.kind}
 					store(relation, evidence)
 					if explain && parent.Inferred {
@@ -426,12 +455,12 @@ func build(types, known []model.Type, explain bool, resolve func(model.Type, str
 						}
 					}
 				} else if !ok {
-					diagnose(t, Base(parent.Name), parents.kind, evidence)
+					diagnose(t, language, parent.Name, parents.kind, evidence)
 				}
 			}
 		}
 		for _, field := range t.Fields {
-			add(t, language, field.Type, Field, field.Name, Multiplicity(language, field.Type), Evidence{
+			add(t, language, field.TypeReferenceText, Field, field.Name, Multiplicity(language, field.Type), Evidence{
 				Member: field.Name, Type: field.Type, Source: field.Source, Line: field.Line, Inferred: field.Inferred,
 			})
 		}
@@ -457,12 +486,12 @@ func build(types, known []model.Type, explain bool, resolve func(model.Type, str
 				if explain {
 					parameterMember = parameter.Name + " of " + member
 				}
-				add(methodOwner, language, parameter.Type, Parameter, method.Name+"("+parameter.Name+")", Multiplicity(language, parameter.Type), Evidence{
+				add(methodOwner, language, parameter.TypeReferenceText, Parameter, method.Name+"("+parameter.Name+")", Multiplicity(language, parameter.Type), Evidence{
 					Member: parameterMember, Type: parameter.Type, Source: method.Source, Line: parameter.Line,
 				})
 			}
 			if !method.Constructor {
-				add(methodOwner, language, method.ReturnType, Return, method.Name, Multiplicity(language, method.ReturnType), Evidence{
+				add(methodOwner, language, method.ReturnReferenceText, Return, method.Name, Multiplicity(language, method.ReturnType), Evidence{
 					Member: member, Type: method.ReturnType, Source: method.Source, Line: method.Line,
 				})
 			}
@@ -510,14 +539,17 @@ func locateEvidence(owner model.Type, evidence Evidence) Evidence {
 	return evidence
 }
 
-// References returns the type names in text, skipping builtin types of
-// language (any registered language when nil) and wildcard keywords. In a
-// language with GenericArity, a name followed by N type arguments is
-// returned as its lookup name "name`N".
-func References(language *langspec.Spec, text string) []string {
+// extractReferences returns type names, ignoring Python Literal values.
+// In languages with GenericArity, names with type arguments carry their
+// arity suffix so the resolver can distinguish otherwise identical names.
+func extractReferences(language *langspec.Spec, text string, imports []model.Import) []string {
 	runes := []rune(text)
 	var result []string
 	for pos := 0; pos < len(runes); {
+		if language == langspec.Python && (runes[pos] == '\'' || runes[pos] == '"') {
+			pos = skipPythonString(runes, pos)
+			continue
+		}
 		if !unicode.IsLetter(runes[pos]) && runes[pos] != '_' && runes[pos] != '$' {
 			pos++
 			continue
@@ -528,6 +560,20 @@ func References(language *langspec.Spec, text string) []string {
 			pos++
 		}
 		word := string(runes[start:pos])
+		if language == langspec.Python {
+			if pos < len(runes) && (runes[pos] == '\'' || runes[pos] == '"') {
+				// A string prefix (r, u, b, ...) is part of its value.
+				continue
+			}
+			next := pos
+			for next < len(runes) && unicode.IsSpace(runes[next]) {
+				next++
+			}
+			if next < len(runes) && runes[next] == '[' && langspec.IsPythonLiteral(model.AliasedImportName(word, imports)) {
+				pos = skipPythonLiteral(runes, next)
+				continue
+			}
+		}
 		if typeKeyword(language, word) {
 			continue
 		}
@@ -586,6 +632,45 @@ func genericArity(text string) int {
 func bare(name string) string {
 	name, _, _ = strings.Cut(name, "`")
 	return name
+}
+
+// skipPythonLiteral consumes the value list, without treating brackets inside
+// strings as delimiters. The values may also be enum members or nested literals.
+func skipPythonLiteral(text []rune, start int) int {
+	depth := 1
+	for pos := start + 1; pos < len(text); {
+		switch text[pos] {
+		case '\'', '"':
+			pos = skipPythonString(text, pos)
+			continue
+		case '[':
+			depth++
+		case ']':
+			depth--
+			if depth == 0 {
+				return pos + 1
+			}
+		}
+		pos++
+	}
+	return len(text)
+}
+
+func skipPythonString(text []rune, start int) int {
+	quote, width := text[start], 1
+	if start+2 < len(text) && text[start+1] == quote && text[start+2] == quote {
+		width = 3
+	}
+	for pos := start + width; pos < len(text); pos++ {
+		if text[pos] == '\\' {
+			pos++
+			continue
+		}
+		if text[pos] == quote && (width == 1 || pos+2 < len(text) && text[pos+1] == quote && text[pos+2] == quote) {
+			return pos + width
+		}
+	}
+	return len(text)
 }
 
 func Base(text string) string {

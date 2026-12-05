@@ -101,7 +101,7 @@ func classifyBases(types []model.Type) {
 		var extends []model.TypeReference
 		moved := false
 		for _, reference := range t.Extends {
-			if target, ok := index.Resolve(*t, reference.Name); ok {
+			if target, ok := index.Resolve(*t, reference.Name, relations.Inheritance); ok {
 				if declaration, found := index.Type(target); found && declaration.Kind == model.Interface {
 					t.Implements = append(slices.Clip(t.Implements), reference)
 					moved = true

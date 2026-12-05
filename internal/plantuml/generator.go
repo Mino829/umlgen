@@ -454,8 +454,8 @@ func relationOwners(types []model.Type, aliases map[string]string) map[relationI
 					continue
 				}
 				scoped := index.Declaring(types[i])
-				resolve := func(owner model.Type, reference string, _ bool) (string, bool) {
-					return scoped.Resolve(owner, reference)
+				resolve := func(owner model.Type, reference string, kind relations.Kind, _ bool) (string, bool) {
+					return scoped.Resolve(owner, reference, kind)
 				}
 				for _, relation := range relations.AnalyzeWithResolver(types[i:i+1], resolve).Relations {
 					if owners == nil {

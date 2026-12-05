@@ -54,7 +54,7 @@ type resolutionResult struct {
 // references. A language without an entry cannot build a package graph.
 type languageResolver struct {
 	resolveImport func(*resolverIndex, Source, model.Import) resolutionResult
-	resolveType   func(index *resolverIndex, source Source, owner model.Type, reference string, inferred bool) resolutionResult
+	resolveType   func(index *resolverIndex, source Source, owner model.Type, reference string, inferred, pythonBase bool) resolutionResult
 	// prepareTypes, when set, returns a source's types as relations should
 	// see them; it must not modify the source unit.
 	prepareTypes func(*resolverIndex, Source, []model.Type) []model.Type
@@ -63,7 +63,7 @@ type languageResolver struct {
 var resolvers = map[string]languageResolver{
 	langspec.Java.Name: {
 		resolveImport: (*resolverIndex).resolveJavaImport,
-		resolveType: func(index *resolverIndex, source Source, owner model.Type, reference string, _ bool) resolutionResult {
+		resolveType: func(index *resolverIndex, source Source, owner model.Type, reference string, _, _ bool) resolutionResult {
 			return index.resolveJavaType(source, owner, reference)
 		},
 	},
@@ -71,33 +71,33 @@ var resolvers = map[string]languageResolver{
 	// handled by the shared resolver and default imports by ImplicitImports.
 	langspec.Kotlin.Name: {
 		resolveImport: (*resolverIndex).resolveJavaImport,
-		resolveType: func(index *resolverIndex, source Source, owner model.Type, reference string, _ bool) resolutionResult {
+		resolveType: func(index *resolverIndex, source Source, owner model.Type, reference string, _, _ bool) resolutionResult {
 			return index.resolveJavaType(source, owner, reference)
 		},
 	},
 	langspec.Go.Name: {
 		resolveImport: (*resolverIndex).resolveGoImport,
-		resolveType: func(index *resolverIndex, source Source, _ model.Type, reference string, inferred bool) resolutionResult {
+		resolveType: func(index *resolverIndex, source Source, _ model.Type, reference string, inferred, _ bool) resolutionResult {
 			return index.resolveGoType(source, reference, inferred)
 		},
 	},
 	langspec.CSharp.Name: {
 		resolveImport: (*resolverIndex).resolveCSharpImport,
-		resolveType: func(index *resolverIndex, source Source, owner model.Type, reference string, _ bool) resolutionResult {
+		resolveType: func(index *resolverIndex, source Source, owner model.Type, reference string, _, _ bool) resolutionResult {
 			return index.resolveCSharpType(source, owner, reference)
 		},
 		prepareTypes: (*resolverIndex).csharpClassifyBases,
 	},
 	langspec.TypeScript.Name: {
 		resolveImport: (*resolverIndex).resolveTypeScriptImport,
-		resolveType: func(index *resolverIndex, source Source, owner model.Type, reference string, _ bool) resolutionResult {
+		resolveType: func(index *resolverIndex, source Source, owner model.Type, reference string, _, _ bool) resolutionResult {
 			return index.resolveTypeScriptType(source, owner, reference)
 		},
 	},
 	langspec.Python.Name: {
 		resolveImport: (*resolverIndex).resolvePythonImport,
-		resolveType: func(index *resolverIndex, source Source, owner model.Type, reference string, _ bool) resolutionResult {
-			return index.resolvePythonType(source, owner, reference)
+		resolveType: func(index *resolverIndex, source Source, owner model.Type, reference string, _, base bool) resolutionResult {
+			return index.resolvePythonType(source, owner, reference, base)
 		},
 	},
 }

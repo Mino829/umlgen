@@ -73,6 +73,7 @@ C# support (`--language csharp`, files `*.cs`) reads source syntax only: no `.cs
 - A package is a directory below the nearest `package.json` or `tsconfig.json`, named after `package.json`'s `name` (else the directory), for example `shop/src/domain`. The search for these files stops at the root of the enclosing Git repository, or at the target directory outside a repository (the rule of Git diffs); names of directories above it are never used. Type names are qualified by file (`shop/src/domain/order.Order`), so same-named types in sibling files (each component's `Props`) stay distinct.
 - Imports resolve relative paths (`.ts`/`.tsx`/`index` inference, `.js` spellings) and `tsconfig.json` `baseUrl`/`paths`, following `extends` only by path within the repository (outside a repository: within the target directory), never through symlinks that leave it. Bare package names (`react`, `@scope/pkg`) are external; `node_modules` and `package.json` `exports` are never read. Default, named, and namespace imports, re-exports (`export { X } from`, `export * from`), and plain aliases (`type X = Y`) are followed to the declaration; aliases themselves are not drawn.
 - Only explicit `implements` creates implementation edges; structural compatibility is not inferred. `T[]`, `Array<T>`, `Map`, `Record`, … are `*`; `T | undefined`, `T | null`, and optional members (`x?: T`, shown as `T | undefined`) are `0..1`.
+- String literals and object property names do not create type relationships. Type references inside template substitutions still count.
 - `sequence`, `activity`, and `state` reject TypeScript with an argument error (exit 2).
 
 ### Kotlin notes
@@ -220,7 +221,9 @@ umlgen package . --language python --dependency-source both --external show
 - Only `.py` files are parsed (no `.pyi` stubs); code is never imported or executed. Relations come from type annotations, so unannotated code shows few relations.
 - Module names come from file locations: inside regular packages (`__init__.py`) from the parent of the outermost package; elsewhere (namespace packages) from the nearest `pyproject.toml`/`setup.py`/`setup.cfg` directory, or its `src`. Both searches stop at the root of the enclosing Git repository, or at the target directory outside a repository. Relative imports, `import a.b as c`, `from m import A as B`, wildcard imports, and imports under `if TYPE_CHECKING:` are resolved.
 - `Protocol` classes are interfaces, `ABC`/`ABCMeta` classes abstract, `Enum` subclasses enums. Annotated class-body attributes (including dataclass fields) are instance fields; `ClassVar` and unannotated class attributes are static. `@staticmethod`/`@classmethod` are static, `@property` is a field, `@abstractmethod` is abstract.
+- Base class names are resolved outside the new class body. A nested class with the same name does not become the inheritance target.
 - `Optional[X]` and `X | None` are `0..1`; `list[X]`, `Sequence[X]`, `dict[K, X]` are `*`. String forward references (`'Foo'`) are resolved.
+- `Literal[...]` values do not create type relationships.
 - `self.x = Foo()` and `self.x = param` (from an annotated parameter) become inferred attributes, marked as inferred by `--explain`, relationship reports, and package diagrams.
 - Not supported: `sequence`/`activity`/`state` (argument error, exit 2), re-exports through `__init__.py` (left unresolved), type aliases, and members generated at run time.
 

@@ -18,7 +18,7 @@ import (
 )
 
 // SchemaVersion identifies the persisted Python source-unit syntax model.
-const SchemaVersion = "python-tree-sitter-v1"
+const SchemaVersion = "python-tree-sitter-v2"
 
 // ParseFile parses one Python file.
 func ParseFile(path string) (*model.SourceUnit, error) {
@@ -665,9 +665,10 @@ func (p *fileParser) typeText(node *sitter.Node) string {
 		}
 	case "generic_type", "subscript":
 		name := compactText(subscriptValue(node), p.source)
-		switch lastSegment(name) {
-		case "Literal":
+		if langspec.IsPythonLiteral(model.AliasedImportName(name, p.imports)) {
 			return normalizedText(node, p.source)
+		}
+		switch lastSegment(name) {
 		case "Annotated":
 			if arguments := p.subscriptArguments(node); len(arguments) != 0 {
 				return p.typeText(arguments[0])

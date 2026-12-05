@@ -68,6 +68,20 @@ type Import struct {
 	Path string `json:"-"`
 }
 
+// AliasedImportName expands an explicit import alias at the head of a name.
+func AliasedImportName(name string, imports []Import) string {
+	head, _, _ := strings.Cut(name, ".")
+	if head == "" {
+		return name
+	}
+	for _, imported := range imports {
+		if imported.Alias == head {
+			return imported.Name + name[len(head):]
+		}
+	}
+	return name
+}
+
 type Type struct {
 	Package string
 	// PackageName is the declared Go package name; Package becomes the import
@@ -168,6 +182,8 @@ type Field struct {
 	// Inferred marks a type taken from an assigned value rather than declared,
 	// such as Python's self.x = Foo(); its relations keep Evidence.Inferred.
 	Inferred bool `json:",omitempty"`
+	// TypeReferenceText overrides Type only for relationship extraction.
+	TypeReferenceText string `json:",omitempty"`
 }
 
 type Method struct {
@@ -184,10 +200,13 @@ type Method struct {
 	// TypeParameterNames is the complete parameter scope for this signature.
 	// Go receiver parameters may rename, rather than extend, the type's scope.
 	TypeParameterNames []string
+	// ReturnReferenceText overrides ReturnType only for relationship extraction.
+	ReturnReferenceText string `json:",omitempty"`
 }
 
 type Parameter struct {
-	Name string
-	Type string
-	Line int
+	Name              string
+	Type              string
+	Line              int
+	TypeReferenceText string `json:",omitempty"`
 }

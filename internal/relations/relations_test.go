@@ -396,16 +396,16 @@ func TestParameterScopesApplyToIndexesResolversAndDiagnostics(t *testing.T) {
 	types := []model.Type{owner, {Package: "app", Name: "T"}, {Package: "app", Name: "Q"}}
 	index := NewIndex(types)
 	for reference, want := range map[string]string{"T": "", "Missing": "", "Q": "app.Q", "app.T": "app.T"} {
-		got, ok := index.Resolve(owner, reference)
+		got, ok := index.Resolve(owner, reference, Field)
 		if got != want || ok != (want != "") {
 			t.Fatalf("Resolve(%q) = %q, %v; want %q", reference, got, ok, want)
 		}
 	}
-	analysis := AnalyzeWithResolver(types, func(scope model.Type, reference string, _ bool) (string, bool) {
+	analysis := AnalyzeWithResolver(types, func(scope model.Type, reference string, kind Kind, _ bool) (string, bool) {
 		if reference == "T" || reference == "Missing" || reference == "Method" {
 			t.Fatalf("generic parameter escaped to the custom resolver: %q", reference)
 		}
-		return index.Resolve(scope, reference)
+		return index.Resolve(scope, reference, kind)
 	})
 	if len(analysis.Relations) != 2 || len(analysis.Diagnostics) != 0 {
 		t.Fatalf("scoped custom analysis = %#v", analysis)
