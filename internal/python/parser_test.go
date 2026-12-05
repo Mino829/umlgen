@@ -159,6 +159,11 @@ class Service:
         def inner(self):
             self.hidden = Hidden()
 
+    def swap(self, left: "Left", right):
+        self.p, self.q = Pair(), left
+        (self.r, *self.s) = Rest(), Rest()
+        self.u, self.v = make_pair()
+
     @staticmethod
     def build() -> None:
         self.ignored = Ignored()
@@ -201,6 +206,14 @@ class Service:
 		"later":      {Type: "Delta", Inferred: true, Visibility: model.Public, Line: 31},
 		"a":          {Type: "Beta", Inferred: true, Visibility: model.Public, Line: 27},
 		"b":          {Type: "Beta", Inferred: true, Visibility: model.Public, Line: 27},
+		// Unpacking pairs targets with a value sequence of the same length;
+		// a starred target or a single value leaves the attributes untyped.
+		"p": {Type: "Pair", Inferred: true, Visibility: model.Public, Line: 38},
+		"q": {Type: "Left", Inferred: true, Visibility: model.Public, Line: 38},
+		"r": {Visibility: model.Public, Line: 39},
+		"s": {Visibility: model.Public, Line: 39},
+		"u": {Visibility: model.Public, Line: 40},
+		"v": {Visibility: model.Public, Line: 40},
 	}
 	if len(service.Fields) != len(want) {
 		t.Fatalf("Service fields = %+v", service.Fields)

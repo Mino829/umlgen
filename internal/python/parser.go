@@ -18,7 +18,7 @@ import (
 )
 
 // SchemaVersion identifies the persisted Python source-unit syntax model.
-const SchemaVersion = "python-tree-sitter-v2"
+const SchemaVersion = "python-tree-sitter-v3"
 
 // ParseFile parses one Python file.
 func ParseFile(path string) (*model.SourceUnit, error) {
@@ -595,25 +595,59 @@ func (p *fileParser) instanceAssignments(node *sitter.Node, receiver string, par
 
 func (p *fileParser) instanceAssignment(assignment *sitter.Node, receiver string, parameterTypes map[string]string, attributes *instanceAttributes) {
 	left := assignment.ChildByFieldName("left")
-	if left == nil || left.Kind() != "attribute" {
-		return
-	}
-	object, attributeName := left.ChildByFieldName("object"), left.ChildByFieldName("attribute")
-	if object == nil || attributeName == nil || object.Kind() != "identifier" || object.Utf8Text(p.source) != receiver {
-		return
-	}
-	attribute := attributes.get(attributeName.Utf8Text(p.source), row(assignment))
-	if annotation := assignment.ChildByFieldName("type"); annotation != nil {
-		if attribute.annotated == "" {
-			if typeText, _, skip := p.fieldAnnotation(annotation); !skip && typeText != "" {
-				attribute.annotated, attribute.annotatedLine = typeText, row(assignment)
-			}
-		}
+	if left == nil {
 		return
 	}
 	value := assignment.ChildByFieldName("right")
 	for value != nil && value.Kind() == "assignment" {
 		value = value.ChildByFieldName("right")
+	}
+	switch left.Kind() {
+	case "attribute":
+		p.instanceTarget(left, assignment.ChildByFieldName("type"), value, row(assignment), receiver, parameterTypes, attributes)
+	case "pattern_list", "tuple_pattern", "list_pattern":
+		// self.a, self.b = A(), B() pairs targets and values by position; a
+		// starred target or a value that is not a literal sequence of the
+		// same length leaves the attributes untyped.
+		targets, values := namedChildren(left), []*sitter.Node(nil)
+		if value != nil && (value.Kind() == "expression_list" || value.Kind() == "tuple" || value.Kind() == "list") {
+			values = namedChildren(value)
+		}
+		for i, target := range targets {
+			if target.Kind() == "list_splat_pattern" || target.Kind() == "list_splat" {
+				targets[i], values = target.NamedChild(0), nil
+			}
+		}
+		for i, target := range targets {
+			var paired *sitter.Node
+			if len(values) == len(targets) {
+				paired = values[i]
+			}
+			if target != nil {
+				p.instanceTarget(target, nil, paired, row(assignment), receiver, parameterTypes, attributes)
+			}
+		}
+	}
+}
+
+// instanceTarget records one receiver attribute target assigned value, or
+// declared with annotation.
+func (p *fileParser) instanceTarget(target, annotation, value *sitter.Node, line int, receiver string, parameterTypes map[string]string, attributes *instanceAttributes) {
+	if target.Kind() != "attribute" {
+		return
+	}
+	object, attributeName := target.ChildByFieldName("object"), target.ChildByFieldName("attribute")
+	if object == nil || attributeName == nil || object.Kind() != "identifier" || object.Utf8Text(p.source) != receiver {
+		return
+	}
+	attribute := attributes.get(attributeName.Utf8Text(p.source), line)
+	if annotation != nil {
+		if attribute.annotated == "" {
+			if typeText, _, skip := p.fieldAnnotation(annotation); !skip && typeText != "" {
+				attribute.annotated, attribute.annotatedLine = typeText, line
+			}
+		}
+		return
 	}
 	inferred := p.constructedType(value)
 	if inferred == "" && value != nil && value.Kind() == "identifier" {
@@ -621,10 +655,21 @@ func (p *fileParser) instanceAssignment(assignment *sitter.Node, receiver string
 	}
 	if inferred != "" && !contains(attribute.inferred, inferred) {
 		if len(attribute.inferred) == 0 {
-			attribute.inferredLine = row(assignment)
+			attribute.inferredLine = line
 		}
 		attribute.inferred = append(attribute.inferred, inferred)
 	}
+}
+
+// namedChildren returns node's named children other than comments.
+func namedChildren(node *sitter.Node) []*sitter.Node {
+	var result []*sitter.Node
+	for i := uint(0); i < node.NamedChildCount(); i++ {
+		if child := node.NamedChild(i); child.Kind() != "comment" {
+			result = append(result, child)
+		}
+	}
+	return result
 }
 
 // constructedType returns the class name of a constructor call such as Foo()

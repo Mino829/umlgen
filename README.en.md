@@ -223,9 +223,9 @@ umlgen package . --language python --dependency-source both --external show
 - Module names come from file locations: inside regular packages (`__init__.py`) from the parent of the outermost package; elsewhere (namespace packages) from the nearest `pyproject.toml`/`setup.py`/`setup.cfg` directory, or its `src`. Both searches stop at the root of the enclosing Git repository, or at the target directory outside a repository. Relative imports, `import a.b as c`, `from m import A as B`, wildcard imports, and imports under `if TYPE_CHECKING:` are resolved.
 - `Protocol` classes are interfaces, `ABC`/`ABCMeta` classes abstract, `Enum` subclasses enums. Annotated class-body attributes (including dataclass fields) are instance fields; `ClassVar` and unannotated class attributes are static. `@staticmethod`/`@classmethod` are static, `@property` is a field, `@abstractmethod` is abstract.
 - Base class names are resolved outside the new class body. A nested class with the same name does not become the inheritance target.
-- `Optional[X]` and `X | None` are `0..1`; `list[X]`, `Sequence[X]`, `dict[K, X]` are `*`. String forward references (`'Foo'`) are resolved.
+- `Optional[X]`, `Union[X, None]`, and `X | None` are `0..1`; `list[X]`, `Sequence[X]`, `dict[K, X]` are `*`, also when optional (`Optional[list[X]]`). String forward references (`'Foo'`) are resolved.
 - `Literal[...]` values do not create type relationships.
-- `self.x = Foo()` and `self.x = param` (from an annotated parameter) become inferred attributes, marked as inferred by `--explain`, relationship reports, and package diagrams.
+- `self.x = Foo()` and `self.x = param` (from an annotated parameter) become inferred attributes (tuple assignments such as `self.a, self.b = A(), B()` pair targets and values by position), marked as inferred by `--explain`, relationship reports, and package diagrams.
 - Not supported: `sequence`/`activity`/`state` (argument error, exit 2), re-exports through `__init__.py` (left unresolved), type aliases, and members generated at run time.
 
 ### Package diagrams and cycles

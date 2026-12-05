@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/Mino829/umlgen/internal/java"
+	"github.com/Mino829/umlgen/internal/language/langspec"
 	"github.com/Mino829/umlgen/internal/model"
 	"github.com/Mino829/umlgen/internal/scanner"
 )
@@ -222,6 +223,26 @@ func TestMultiplicity(t *testing.T) {
 	}
 	for input, want := range cases {
 		if got := Multiplicity(nil, input); got != want {
+			t.Errorf("Multiplicity(%q) = %q, want %q", input, got, want)
+		}
+	}
+}
+
+func TestMultiplicityPythonTypingUnions(t *testing.T) {
+	cases := map[string]string{
+		"Optional[Item]":              "0..1",
+		"Item | None":                 "0..1",
+		"Union[Item, None]":           "0..1",
+		"typing.Union[None, Item]":    "0..1",
+		"Union[Item, Other]":          "1",
+		"Optional[List[Item]]":        "*",
+		"List[Item] | None":           "*",
+		"Union[List[Item], None]":     "*",
+		"Dict[str, Optional[Item]]":   "*",
+		"Optional[Union[Item, None]]": "0..1",
+	}
+	for input, want := range cases {
+		if got := Multiplicity(langspec.Python, input); got != want {
 			t.Errorf("Multiplicity(%q) = %q, want %q", input, got, want)
 		}
 	}
