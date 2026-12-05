@@ -1060,7 +1060,7 @@ git push origin v0.2.0
 
 ### Java
 
-Javaの宣言構文はTree-sitterの構文木から取得します。特定のフレームワークやビルドツールに依存せず、一般的なJavaソースからクラス図を生成することを基本方針としています。明示的import、ワイルドカードimport、同一パッケージ、入れ子型を使ってプロジェクト内の型を解決します。
+Javaの宣言構文はTree-sitterの構文木から取得します。特定のフレームワークやビルドツールに依存せず、一般的なJavaソースからクラス図を生成することを基本方針としています。明示的import、ワイルドカードimport、同一パッケージ、入れ子型（解析した親型から継承した入れ子型を含む）を使ってプロジェクト内の型を解決します。package図では、解析したpackageのワイルドカードimportが提供するpublicな型は、解析対象外のワイルドカードimport（`java.util.*`など）が並んでいても曖昧にしません。同じ単純名を2つのワイルドカードimportが提供すると、その名前の使用はコンパイルエラーになるためです。
 
 annotation宣言とその要素、enum定数、record、generic型パラメーター、abstract／final／sealed／non-sealed型、static／abstractメンバーを図へ反映します。generic型やwildcard型に含まれるプロジェクト内の型も、解決できる範囲で関係へ反映します。
 
@@ -1187,7 +1187,8 @@ Kotlinの宣言構文は[fwcd/tree-sitter-kotlin](https://github.com/fwcd/tree-s
 - `T?`は多重度`0..1`、`List`／`MutableList`／`Set`／`Map`／`Array`／`Iterator`などのコレクションと`vararg`は`*`です。`Int`・`String`・`Any`・`Unit`などの組み込み型は関係にしません
 - `: Base(), Iface`の判定は構文に従います。コンストラクター呼び出し（括弧付き）は継承、`by`委譲は実装、interfaceの親はinterfaceの継承です。括弧の無い親は、プライマリコンストラクターを持つ（または暗黙に持つ）classなら実装です。プライマリコンストラクターが無くセカンダリーコンストラクターで`super(...)`を呼ぶclassと`expect` classの括弧無しの親は、解析したinterfaceなら実装、それ以外は継承として扱い、未解決なら`--explain`の未解決参照として残します
 - Kotlin Multiplatformの`expect`宣言と各プラットフォームの`actual`宣言は1つの型に統合します。位置は最初に解析した宣言で、各部分のメンバーと親型は重複を除いて表示します
-- `package`／`import`（`*`、`import a.B as C`の別名を含む）はJavaと同じ規則で解決します。Kotlinの既定import（`kotlin.*`、`kotlin.collections.*`など）は解析したソースに含まれる場合だけ解決します。トップレベル関数・プロパティ・typealias・`object`／`companion object`のメンバー・enumの要素のimportは、それを修飾するpackageまたは型のpackageへの依存になります
+- `package`／`import`（`*`、`import a.B as C`の別名を含む）はJavaと同じ規則で解決します。クラス本体では、解析した親型が宣言・継承した入れ子型も解決します（`class Alias : Table()`の本体の`PrimaryKey`が`Table.PrimaryKey`になるなど）。その型自身の親型リストでは、自身が継承する入れ子型を参照しません。Kotlinの既定import（`kotlin.*`、`kotlin.collections.*`など）は解析したソースに含まれる場合だけ解決します。トップレベル関数・プロパティ・typealias・`object`／`companion object`のメンバー・enumの要素のimportは、それを修飾するpackageまたは型のpackageへの依存になります
+- 型の中のannotation（`EntityClass<ID, @UnsafeVariance T>`の`@UnsafeVariance`）は型の表示と関係に含めません
 - 入れ子のclassは外側の型パラメーターを引き継がず、`inner class`だけが引き継ぎます
 - トップレベルの関数・プロパティ・`typealias`は図へ出さず、診断にもしません。`typealias`を使った参照は未解決になる場合があります
 

@@ -86,8 +86,10 @@ func (i *resolverIndex) resolveJavaType(source Source, owner model.Type, referen
 // compilation unit itself, such as the header of a top-level declaration.
 func (i *resolverIndex) resolveJavaName(source Source, pkg string, scope []string, reference string) resolutionResult {
 	language := source.Unit.Language
+	inherits := langspec.ByName(language).InheritsMemberTypes
 	// Lexically enclosing declarations belong to this source root. A type in
 	// another compilation unit of the same package is considered after imports.
+	// Each body also sees the member types its declaration inherits.
 	parts := make([]string, 0, len(scope)+1)
 	if pkg != "" {
 		parts = append(parts, pkg)
@@ -101,6 +103,11 @@ func (i *resolverIndex) resolveJavaName(source Source, pkg string, scope []strin
 		name := strings.Join(parts[:depth], ".") + "." + reference
 		if targets := i.localTypes(source, name); len(targets) != 0 {
 			return resolveTargets(targets)
+		}
+		if inherits {
+			if targets := i.javaInheritedMember(source, pkg, scope[:depth-packageDepth], reference, nil); len(targets) != 0 {
+				return resolveTargets(targets)
+			}
 		}
 	}
 
@@ -203,6 +210,15 @@ func (i *resolverIndex) resolveJavaName(source Source, pkg string, scope []strin
 		}
 		onDemand = ambiguousOwners
 	}
+	// Two on-demand imports supplying one simple name make its use a compile
+	// error, so in compiling code an unknown on-demand import cannot supply
+	// the name a single analysed public declaration supplies; a less visible
+	// one may be inaccessible here and so not imported at all.
+	if unknownOnDemand && len(ambiguousOwners) == 0 {
+		if known := resolveTargets(onDemand); known.Status == Resolved && i.javaPublic(known.Target) {
+			unknownOnDemand = false
+		}
+	}
 	result := javaResolveKnown(onDemand, unknownOnDemand)
 	result.Exhaustive = result.Exhaustive && !unknownAnalyzed
 	if result.Status == Unresolved && !unknownAnalyzed {
@@ -234,6 +250,82 @@ func (i *resolverIndex) javaMayInherit(source Source, pkg string, scope []string
 		}
 	}
 	return false
+}
+
+// javaInheritedMember finds reference among the member types that the
+// declaration named by scope (outermost first) in source inherits: those its
+// supertypes declare or inherit, superclass and interfaces in declaration
+// order. Compiling code cannot inherit two distinct member types of one name
+// and use it, so the first match binds. A supertype that does not resolve to
+// analysed declarations contributes nothing; javaMayInherit keeps a miss
+// non-exhaustive then. visited guards against cyclic hierarchies.
+func (i *resolverIndex) javaInheritedMember(source Source, pkg string, scope []string, reference string, visited map[Target]bool) []Target {
+	for _, supertype := range i.javaResolvedSupertypes(source, pkg, scope) {
+		if visited[supertype] {
+			continue
+		}
+		var members []Target
+		for _, target := range i.javaTypes(source.Unit.Language, supertype.Type+"."+reference) {
+			if target.Package == supertype.Package {
+				members = append(members, target)
+			}
+		}
+		if len(members) != 0 {
+			return members
+		}
+		if visited == nil {
+			visited = make(map[Target]bool)
+		}
+		visited[supertype] = true
+		for _, declared := range i.declarations[supertype] {
+			scope := append(slices.Clone(declared.typ.Enclosing), declared.typ.Name)
+			if members := i.javaInheritedMember(declared.source, declared.typ.Package, scope, reference, visited); len(members) != 0 {
+				return members
+			}
+		}
+	}
+	return nil
+}
+
+// javaResolvedSupertypes returns the analysed supertypes of the declaration
+// named by scope in source, each resolved from its header as
+// javaSupertypesMayBeAnalyzed does, so the declaration's own inherited
+// members are not in scope there.
+func (i *resolverIndex) javaResolvedSupertypes(source Source, pkg string, scope []string) []Target {
+	key := javaScope{unit: source.Unit, name: strings.Join(scope, ".")}
+	if resolved, known := i.javaSupertypes[key]; known {
+		return resolved
+	}
+	if i.javaSupertypes == nil {
+		i.javaSupertypes = make(map[javaScope][]Target)
+	}
+	i.javaSupertypes[key] = nil
+	enclosing, name := scope[:len(scope)-1], scope[len(scope)-1]
+	var resolved []Target
+	for _, declared := range source.Unit.Types {
+		if declared.Name != name || !slices.Equal(declared.Enclosing, enclosing) {
+			continue
+		}
+		for _, supertype := range slices.Concat(declared.Extends, declared.Implements) {
+			if result := i.resolveJavaName(source, pkg, enclosing, relations.Base(supertype.Name)); result.Status == Resolved {
+				resolved = append(resolved, result.Target)
+			}
+		}
+		break
+	}
+	i.javaSupertypes[key] = resolved
+	return resolved
+}
+
+// javaPublic reports whether every declaration of target is public.
+func (i *resolverIndex) javaPublic(target Target) bool {
+	declarations := i.declarations[target]
+	for _, declared := range declarations {
+		if declared.typ.Visibility != model.Public {
+			return false
+		}
+	}
+	return len(declarations) != 0
 }
 
 // A declaration's own and inherited members are not in scope in its header,

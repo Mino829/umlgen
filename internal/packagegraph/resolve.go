@@ -24,6 +24,12 @@ type resolverIndex struct {
 	aliases      map[Target]struct{}
 	// javaInherits memoizes javaSupertypesMayBeAnalyzed per declaration.
 	javaInherits map[javaScope]bool
+	// declarations holds the declarations of each type of a language with
+	// InheritsMemberTypes, whose inherited member types javaInheritedMember
+	// looks up; javaSupertypes memoizes their resolved supertypes, and a
+	// declaration whose supertypes are being resolved maps to nil.
+	declarations   map[Target][]declaration
+	javaSupertypes map[javaScope][]Target
 	// kinds holds the kind of each declaration, for languages whose possible
 	// base classes are classified once resolved (prepareTypes).
 	kinds map[Target]model.TypeKind
@@ -42,6 +48,12 @@ type resolverIndex struct {
 // name.
 type fileType struct {
 	Path, Name string
+}
+
+// declaration is one declaration of a type, with the source declaring it.
+type declaration struct {
+	source Source
+	typ    model.Type
 }
 
 type javaScope struct {
@@ -193,6 +205,12 @@ func newResolverIndex(sources []Source) *resolverIndex {
 				index.fileTypes[fileType{Path: source.Unit.Path, Name: key.Name}] = []Target{target}
 			} else if !slices.Contains(index.types[key], target) {
 				index.types[key] = append(index.types[key], target)
+			}
+			if spec != nil && spec.InheritsMemberTypes {
+				if index.declarations == nil {
+					index.declarations = make(map[Target][]declaration)
+				}
+				index.declarations[target] = append(index.declarations[target], declaration{source: source, typ: typ})
 			}
 			if resolvers[id.Language].prepareTypes != nil {
 				if index.kinds == nil {

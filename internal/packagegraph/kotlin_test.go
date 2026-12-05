@@ -1,6 +1,7 @@
 package packagegraph
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/Mino829/umlgen/internal/kotlin"
@@ -101,6 +102,48 @@ class Server { fun configure(block: Config.() -> Unit) {} }`)
 		}
 	}
 	if len(graph.Diagnostics) != 0 {
+		t.Errorf("diagnostics = %+v", graph.Diagnostics)
+	}
+}
+
+// A body sees the member types its supertypes declare or inherit, also those
+// of another package, and a companion's header those of its containing
+// class. A public type an analysed on-demand import supplies binds despite an
+// unknown on-demand import, which cannot supply the same name in compiling
+// code; a less visible one may be inaccessible and stays ambiguous.
+func TestKotlinInheritedMemberTypesAndOnDemandImports(t *testing.T) {
+	core := kotlinSource(t, "Core.kt", `package core
+
+abstract class Root { interface Key }
+abstract class Dialect : Root() { abstract class NameProvider(val name: String) }
+open class Table
+internal class Secret`)
+	vendor := kotlinSource(t, "Vendor.kt", `package vendor
+
+import core.*
+import java.util.*
+
+class H2 : Dialect() {
+    val key: Key? = null
+    val secret: Secret? = null
+    companion object : NameProvider("H2")
+}
+class Users : Table()`)
+	graph := javaBuild(t, []Source{core, vendor}, DeclaredTypes)
+	got := map[string]bool{}
+	for _, relation := range javaDependency(t, graph, packageID(vendor), packageID(core)).TypeRelations {
+		got[relation.From+"|"+relation.Label+"|"+relation.To] = true
+	}
+	want := map[string]bool{
+		"vendor.H2||core.Dialect":                        true,
+		"vendor.H2|key|core.Root.Key":                    true,
+		"vendor.H2.Companion||core.Dialect.NameProvider": true,
+		"vendor.Users||core.Table":                       true,
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("relations = %v, want %v", got, want)
+	}
+	if len(graph.Diagnostics) != 1 || graph.Diagnostics[0].Reference != "Secret" || graph.Diagnostics[0].Status != Ambiguous {
 		t.Errorf("diagnostics = %+v", graph.Diagnostics)
 	}
 }

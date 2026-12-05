@@ -85,6 +85,8 @@ C# support (`--language csharp`, files `*.cs`) reads source syntax only: no `.cs
 
 Kotlin analyses `.kt` files only (`*.kts` build scripts are skipped). `object`, `companion object`, `data class`, and `value class` get stereotypes; `T?` has multiplicity `0..1`. A supertype with a constructor call (`: Base()`) is inheritance, other class supertypes are interfaces unless the class has no primary constructor or is an `expect` class, in which case analysed declarations decide. A Kotlin Multiplatform `expect` declaration and its `actual` declarations merge into one type. In a mixed Java/Kotlin repository each run analyses one language (`--language` is required when both are found), and Java types referenced from Kotlin stay unresolved; there is no cross-language resolution. In package diagrams, imports of top-level functions, properties, and typealiases, of `object` and `companion object` members, and of enum entries depend on the package or type that qualifies them.
 
+In Java and Kotlin, a class body also resolves the nested types that its analysed supertypes declare or inherit (`PrimaryKey` in the body of `class Alias : Table()` becomes `Table.PrimaryKey`); a type's own supertype list does not see the nested types it inherits. Kotlin annotations inside a type (`@UnsafeVariance` in `EntityClass<ID, @UnsafeVariance T>`) are left out of the displayed type and its relations. In package diagrams, a public type supplied by a wildcard import of an analysed package is not ambiguous because of a wildcard import outside the analysis (such as `java.util.*`): two wildcard imports supplying one simple name make its use a compile error.
+
 ## Installation
 
 ### macOS (Homebrew, recommended)
