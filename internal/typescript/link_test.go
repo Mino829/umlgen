@@ -255,6 +255,58 @@ export class Service {}`,
 	}
 }
 
+func TestLinkBindsExportedNamespacesAcrossFiles(t *testing.T) {
+	units := bindAll(t, newProject(filepath.FromSlash("/repo"), map[string]string{
+		"package.json": `{"name": "shop"}`,
+		"order.ts": `export namespace NS {
+  export class Inner {}
+  export namespace Deep { export class D {} }
+}
+export namespace A.B { export class C {} }
+export declare namespace Ambient { class Implicit {} }
+export class Merged {}
+export namespace Merged { export class Part {} }
+namespace Hidden { export class X {} }
+namespace Local { export class Y {} }
+export { Local as Shown };`,
+		"index.ts": "export * from './order';",
+		"service.ts": `import { NS, A, Ambient, Merged, Shown, Hidden } from './index';
+import * as order from './order';
+type Ref = NS.Deep.D;
+type ViaModule = order.NS.Inner;
+export class Service {}`,
+	}))
+	var service model.Type
+	for _, typ := range units["service.ts"].Types {
+		if typ.Name == "Service" {
+			service = typ
+		}
+	}
+	got := bindings(service)
+	want := map[string]string{
+		"NS.Inner":          "shop/order.NS.Inner",
+		"NS.Deep.D":         "shop/order.NS.Deep.D",
+		"A.B.C":             "shop/order.A.B.C",
+		"Ambient.Implicit":  "shop/order.Ambient.Implicit",
+		"Merged":            "shop/order.Merged",
+		"Merged.Part":       "shop/order.Merged.Part",
+		"Shown.Y":           "shop/order.Local.Y",
+		"order.NS.Inner":    "shop/order.NS.Inner",
+		"order.NS.Deep.D":   "shop/order.NS.Deep.D",
+		"order.Merged.Part": "shop/order.Merged.Part",
+		"Ref":               "shop/order.NS.Deep.D",
+		"ViaModule":         "shop/order.NS.Inner",
+		"NS":                "",
+		"Hidden.X":          "",
+		"order.Hidden.X":    "",
+	}
+	for alias, target := range want {
+		if got[alias] != target {
+			t.Errorf("binding %q = %q, want %q", alias, got[alias], target)
+		}
+	}
+}
+
 func TestLookupInfersExtensionsOfMissingModules(t *testing.T) {
 	files := map[string]*model.SourceUnit{
 		filepath.FromSlash("/p/a.tsx"):        {Path: "a"},

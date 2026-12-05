@@ -20,7 +20,7 @@ import (
 )
 
 // SchemaVersion identifies the persisted TypeScript source-unit syntax model.
-const SchemaVersion = "typescript-tree-sitter-v3"
+const SchemaVersion = "typescript-tree-sitter-v4"
 
 // ParseFile parses a TypeScript or TSX file.
 func ParseFile(path string) (*model.SourceUnit, error) {
@@ -165,8 +165,12 @@ func (p *fileParser) declaration(node *sitter.Node, enclosing []string, exported
 		if body == nil {
 			return
 		}
-		nested := append(append([]string(nil), enclosing...), strings.Split(compact(p.text(name)), ".")...)
-		p.statements(body, nested, false)
+		parts := strings.Split(compact(p.text(name)), ".")
+		if exported && len(enclosing) == 0 {
+			// export namespace A.B { } exports A like export { A }.
+			p.unit.Imports = append(p.unit.Imports, model.Import{Export: true, Symbol: parts[0], Alias: parts[0], Span: nodeSpan(node)})
+		}
+		p.statements(body, append(append([]string(nil), enclosing...), parts...), false)
 	case "ambient_declaration":
 		for i := uint(0); i < node.ChildCount(); i++ {
 			child := node.Child(i)
