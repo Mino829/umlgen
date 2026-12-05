@@ -11,13 +11,17 @@ import (
 // Finalize merges the parts of each partial type, possibly declared in several
 // files, and classifies base list entries from the declarations supplied.
 // Parts keep their member and base locations; the merged type is located at
-// its first part. Non-partial declarations sharing a name stay separate.
+// its first part. Non-partial declarations sharing a name stay separate, and
+// so do file-local types of different files, whose parts all lie in one.
 func Finalize(types []model.Type) []model.Type {
 	merged := make([]model.Type, 0, len(types))
 	parts := make(map[string]int)
 	for _, current := range types {
 		if current.Partial {
 			key := current.QualifiedName()
+			if current.FileLocal {
+				key += "\x00" + current.Source
+			}
 			if position, ok := parts[key]; ok {
 				mergePart(&merged[position], current)
 				continue
@@ -154,7 +158,7 @@ func classifyBases(types []model.Type) {
 		moved := false
 		for _, reference := range t.Extends {
 			if target, ok := index.Resolve(*t, reference.Name, relations.Inheritance); ok {
-				if declaration, found := index.Type(target); found && declaration.Kind == model.Interface {
+				if declaration, found := index.TypeFrom(*t, target); found && declaration.Kind == model.Interface {
 					t.Implements = append(slices.Clip(t.Implements), reference)
 					moved = true
 					continue

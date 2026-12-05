@@ -80,7 +80,7 @@ func (i *resolverIndex) resolveCSharpImport(source Source, imported model.Import
 		for _, id := range i.csharpPackages(source, name) {
 			targets = append(targets, Target{Package: id})
 		}
-		if len(targets) == 0 && !i.csharpNamesAnalyzed(name) && !i.namespacePrefixes[name] {
+		if len(targets) == 0 && !i.csharpNamesAnalyzed(source.Unit.Path, name) && !i.namespacePrefixes[name] {
 			// A using namespace directive names a namespace; one outside the
 			// analysed sources is an external package.
 			return resolutionResult{Status: External, Target: Target{Package: PackageID{
@@ -102,7 +102,7 @@ func (i *resolverIndex) resolveCSharpImport(source Source, imported model.Import
 	if result.Status == Unresolved {
 		// An analysed namespace that declares no type of its own has no
 		// package; anything else below analysed names may be missing.
-		result.Exhaustive = !i.csharpNamesAnalyzed(name)
+		result.Exhaustive = !i.csharpNamesAnalyzed(source.Unit.Path, name)
 	}
 	return result
 }
@@ -125,12 +125,12 @@ func (i *resolverIndex) resolveCSharpAliasArguments(source Source, imported mode
 // expandCSharpAlias spells reference with the using alias at its head replaced
 // by the alias target, as relations.ExpandUsingAlias does.
 func (i *resolverIndex) expandCSharpAlias(owner model.Type, reference string) (string, bool) {
-	return relations.ExpandUsingAlias(owner, reference, i.csharpExists)
+	return relations.ExpandUsingAlias(owner, reference, i.csharpVisible(owner.Source))
 }
 
 func (i *resolverIndex) resolveCSharpType(source Source, owner model.Type, reference string) resolutionResult {
 	var targets []Target
-	for _, name := range relations.NamespaceLookup(owner, reference, i.csharpExists) {
+	for _, name := range relations.NamespaceLookup(owner, reference, i.csharpVisible(source.Unit.Path)) {
 		targets = append(targets, i.csharpTargets(source, name)...)
 	}
 	result := resolveTargets(targets)
@@ -166,7 +166,7 @@ func (i *resolverIndex) csharpMayDenoteAnalyzed(source Source, owner model.Type,
 				qualifier = level + "." + head
 			}
 			if len(i.packages[qualifiedName{Language: "csharp", Name: qualifier}]) != 0 ||
-				len(i.csharpTypes(qualifier)) != 0 || i.namespacePrefixes[qualifier] {
+				len(i.csharpTypes(source.Unit.Path, qualifier)) != 0 || i.namespacePrefixes[qualifier] {
 				return true
 			}
 		}
@@ -175,8 +175,8 @@ func (i *resolverIndex) csharpMayDenoteAnalyzed(source Source, owner model.Type,
 				continue
 			}
 			name := relations.LookupName(langspec.CSharp, imported.Name)
-			searched := len(i.csharpTypes(name)) != 0 || imported.Alias == "" && !imported.Static && len(i.csharpPackages(source, name)) != 0
-			if !searched && i.csharpNamesAnalyzed(name) {
+			searched := len(i.csharpTypes(source.Unit.Path, name)) != 0 || imported.Alias == "" && !imported.Static && len(i.csharpPackages(source, name)) != 0
+			if !searched && i.csharpNamesAnalyzed(source.Unit.Path, name) {
 				return true
 			}
 		}
@@ -198,7 +198,7 @@ func (i *resolverIndex) csharpMayDenoteAnalyzed(source Source, owner model.Type,
 				return true
 			}
 			for _, base := range slices.Concat(declared.Extends, declared.Implements) {
-				if len(relations.NamespaceLookup(declared, relations.LookupName(langspec.CSharp, base.Name), i.csharpExists)) != 0 {
+				if len(relations.NamespaceLookup(declared, relations.LookupName(langspec.CSharp, base.Name), i.csharpVisible(source.Unit.Path))) != 0 {
 					return true
 				}
 			}
@@ -210,8 +210,12 @@ func (i *resolverIndex) csharpMayDenoteAnalyzed(source Source, owner model.Type,
 	return false
 }
 
-func (i *resolverIndex) csharpExists(name string) bool {
-	return len(i.csharpTypes(name)) != 0
+// csharpVisible returns whether a qualified name is a type that references
+// written in the source file at path can denote.
+func (i *resolverIndex) csharpVisible(path string) func(string) bool {
+	return func(name string) bool {
+		return len(i.csharpTypes(path, name)) != 0
+	}
 }
 
 // csharpClassifyBases moves a class's possible base class to Implements when
@@ -224,14 +228,20 @@ func (i *resolverIndex) csharpClassifyBases(source Source, types []model.Type) [
 	})
 }
 
-func (i *resolverIndex) csharpTypes(name string) []Target {
+// csharpTypes returns the declarations of a qualified name that references
+// written in the source file at path see: a file-local type of that file,
+// which shadows any other, or else the types that are not file-local.
+func (i *resolverIndex) csharpTypes(path, name string) []Target {
+	if targets, ok := i.fileTypes[fileType{Path: path, Name: name}]; ok {
+		return targets
+	}
 	return i.types[qualifiedName{Language: "csharp", Name: name}]
 }
 
 // csharpTargets prefers declarations of the referring source root; a name
 // declared only in other roots may come from any of them.
 func (i *resolverIndex) csharpTargets(source Source, name string) []Target {
-	all := i.csharpTypes(name)
+	all := i.csharpTypes(source.Unit.Path, name)
 	var local []Target
 	for _, target := range all {
 		if target.Package.Context == source.Context {
@@ -255,10 +265,11 @@ func (i *resolverIndex) csharpPackages(source Source, name string) []PackageID {
 }
 
 // csharpNamesAnalyzed reports whether name or a qualifier of it is an
-// analysed namespace or type, under which a missing declaration may belong.
-func (i *resolverIndex) csharpNamesAnalyzed(name string) bool {
+// analysed namespace or a type the source file at path sees, under which a
+// missing declaration may belong.
+func (i *resolverIndex) csharpNamesAnalyzed(path, name string) bool {
 	for ok := true; ok; name, _, ok = javaSplitLast(name) {
-		if len(i.packages[qualifiedName{Language: "csharp", Name: name}]) != 0 || len(i.csharpTypes(name)) != 0 {
+		if len(i.packages[qualifiedName{Language: "csharp", Name: name}]) != 0 || len(i.csharpTypes(path, name)) != 0 {
 			return true
 		}
 	}

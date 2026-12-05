@@ -320,15 +320,106 @@ public class Host {
 #endif
     class Fixed { }
 }`)
-	var namesakes []string
+	var namesakes, fileLocal []string
 	for _, typ := range unit.Types {
 		if typ.Namesake {
 			namesakes = append(namesakes, typ.QualifiedName())
+		}
+		if typ.FileLocal {
+			fileLocal = append(fileLocal, typ.QualifiedName())
 		}
 	}
 	want := []string{"App.Widget", "App.Widget.Part", "App.Widget", "App.Widget.Part", "App.Helper", "App.Helper.Inner", "App.Host.Probe"}
 	if !slices.Equal(namesakes, want) {
 		t.Fatalf("namesakes = %q, want %q", namesakes, want)
+	}
+	if want := []string{"App.Helper", "App.Helper.Inner"}; !slices.Equal(fileLocal, want) {
+		t.Fatalf("file-local = %q, want %q", fileLocal, want)
+	}
+}
+
+func TestFileLocalTypesAreSeenOnlyFromTheirFile(t *testing.T) {
+	a := parse(t, "a.cs", `namespace N;
+file class Helper { public int A; }
+public class UsesA { private Helper h; }
+file interface IShape { }
+public class Shape : IShape { }
+file partial class Part { int x; }
+file partial class Part { int y; }`)
+	b := parse(t, "b.cs", `namespace N;
+file class Helper { public string B; }
+public class UsesB { private Helper h; }
+file partial class Part { }`)
+	c := parse(t, "c.cs", `namespace N;
+public class IShape { }
+public class Square : IShape { }
+public class UsesC { private Helper h; }`)
+	d := parse(t, "d.cs", "namespace M; public class UsesD { private N.Helper h; }")
+	finalized := Finalize(slices.Concat(a.Types, b.Types, c.Types, d.Types))
+	var parts []int
+	for _, typ := range finalized {
+		if typ.Name == "Part" {
+			parts = append(parts, len(typ.Fields))
+		}
+	}
+	if !slices.Equal(parts, []int{2, 0}) {
+		t.Fatalf("file-local partial types of two files: fields %v, want one merged part per file", parts)
+	}
+	// A file-local declaration shadows a namesake of another file.
+	if shape := find(t, finalized, "N.Shape"); len(shape.Extends) != 0 || !slices.Equal(referenceNames(shape.Implements), []string{"IShape"}) {
+		t.Errorf("Shape bases = %+v / %+v, want the file-local interface", shape.Extends, shape.Implements)
+	}
+	if square := find(t, finalized, "N.Square"); !slices.Equal(referenceNames(square.Extends), []string{"IShape"}) {
+		t.Errorf("Square bases = %+v / %+v, want the class of its own file", square.Extends, square.Implements)
+	}
+	analysis := relations.Analyze(relations.Input{Types: finalized}, true)
+	var edges []string
+	for _, relation := range analysis.Relations {
+		if relation.Kind == relations.Field {
+			edges = append(edges, relation.From+" -> "+relation.To)
+		}
+	}
+	if want := []string{"N.UsesA -> N.Helper", "N.UsesB -> N.Helper"}; !slices.Equal(edges, want) {
+		t.Fatalf("field edges = %q, want %q", edges, want)
+	}
+	var unresolved []string
+	for _, diagnostic := range analysis.Diagnostics {
+		if diagnostic.Status == relations.StatusUnresolved {
+			unresolved = append(unresolved, diagnostic.From+" "+diagnostic.Reference)
+		}
+	}
+	if want := []string{"M.UsesD N.Helper", "N.UsesC Helper"}; !slices.Equal(unresolved, want) {
+		t.Fatalf("unresolved = %q, want %q", unresolved, want)
+	}
+}
+
+func TestAllowsRefStructAntiConstraintIsIgnored(t *testing.T) {
+	unit := parse(t, "Holder.cs", `namespace N;
+public class Item { }
+public class Holder<T> where T : allows ref struct { public Item I; }
+public class Many<T, U>
+    where T : class, /* allows ref struct */ allows ref struct
+    where U : allows
+        ref struct
+{
+    public void M<V>() where V : IDisposable, allows ref struct { }
+    public string Text = "where T : allows ref struct";
+}
+public delegate void Callback<T>(T value) where T : allows ref struct;
+public class After { public Item I; }`)
+	if after := find(t, unit.Types, "N.After"); after.Line != 13 || after.Fields[0].Line != 13 {
+		t.Fatalf("After moved: %+v", after)
+	}
+	if many := find(t, unit.Types, "N.Many`2"); len(many.Methods) != 1 || many.Methods[0].Line != 9 || len(many.Fields) != 1 {
+		t.Fatalf("Many = %+v", many)
+	}
+	find(t, unit.Types, "N.Callback`1")
+	analysis := relations.Analyze(relations.Input{Types: Finalize(unit.Types)}, false)
+	if len(analysis.Relations) != 2 || analysis.Relations[0].From != "N.After" || analysis.Relations[1].From != "N.Holder`1" || analysis.Relations[1].To != "N.Item" {
+		t.Fatalf("relations = %+v", analysis.Relations)
+	}
+	if _, err := ParseSource("Broken.cs", []byte("class H<T> where T : allows class { }")); err == nil {
+		t.Fatal("an anti-constraint other than ref struct parsed")
 	}
 }
 

@@ -71,9 +71,13 @@ func ApplyMany(analysis relations.Analysis, names []string, maxDepth int, direct
 	}
 	for _, relation := range analysis.Relations {
 		// Relations name types by qualified name, so every declaration sharing
-		// that name (e.g. a deleted and an added copy in a diff) is an endpoint.
+		// that name (e.g. a deleted and an added copy in a diff) that the
+		// referring file sees is an endpoint.
 		for _, from := range qualified[relation.From] {
-			for _, to := range qualified[relation.To] {
+			denoted := relations.Denoted(types[from].Source, qualified[relation.To], func(to int) (string, bool) {
+				return types[to].Source, types[to].FileLocal
+			})
+			for _, to := range denoted {
 				if direction == Outgoing || direction == Both {
 					adjacent[from][to] = true
 				}

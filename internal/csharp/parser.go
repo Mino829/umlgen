@@ -19,7 +19,7 @@ import (
 )
 
 // SchemaVersion identifies the persisted C# source-unit syntax model.
-const SchemaVersion = "csharp-tree-sitter-v4"
+const SchemaVersion = "csharp-tree-sitter-v5"
 
 // Diagnostic codes for syntax the parser records but does not apply.
 const (
@@ -47,18 +47,18 @@ func ParseFile(path string) (*model.SourceUnit, error) {
 // the content only, so it can be cached by content hash.
 func ParseSource(path string, source []byte) (*model.SourceUnit, error) {
 	unit := model.NewSourceUnit(langspec.CSharp.Name, path, source)
-	tree, err := parseTree(source)
+	tree, parsed, err := parseTree(source)
 	if err != nil {
 		return unit, err
 	}
 	defer tree.Close()
 	root := tree.RootNode()
 	if root.HasError() {
-		span, err := syntaxError(root, source)
+		span, err := syntaxError(root, parsed)
 		unit.Diagnostics = append(unit.Diagnostics, model.SourceDiagnostic{Code: "syntax-error", Span: span})
 		return unit, err
 	}
-	p := fileParser{source: source, path: path, unit: unit}
+	p := fileParser{source: parsed, path: path, unit: unit}
 	p.declarations(root, "")
 	switch {
 	case len(unit.Types) != 0:
@@ -74,17 +74,93 @@ func ParseSource(path string, source []byte) (*model.SourceUnit, error) {
 	return unit, nil
 }
 
-func parseTree(source []byte) (*sitter.Tree, error) {
+// parseTree parses source and returns the tree with the text it was parsed
+// from: source itself, or a copy in which unknownSyntax blanked what the
+// grammar does not know. Offsets and lines are the same in both.
+func parseTree(source []byte) (*sitter.Tree, []byte, error) {
 	parser := sitter.NewParser()
 	defer parser.Close()
 	if err := parser.SetLanguage(sitter.NewLanguage(tree_sitter_c_sharp.Language())); err != nil {
-		return nil, fmt.Errorf("initialize C# parser: %w", err)
+		return nil, nil, fmt.Errorf("initialize C# parser: %w", err)
 	}
 	tree := parser.Parse(source, nil)
 	if tree == nil {
-		return nil, fmt.Errorf("Tree-sitter returned no syntax tree")
+		return nil, nil, fmt.Errorf("Tree-sitter returned no syntax tree")
 	}
-	return tree, nil
+	if !tree.RootNode().HasError() {
+		return tree, source, nil
+	}
+	patched := unknownSyntax(tree.RootNode(), source)
+	if patched == nil {
+		return tree, source, nil
+	}
+	tree.Close()
+	if tree = parser.Parse(patched, nil); tree == nil {
+		return nil, nil, fmt.Errorf("Tree-sitter returned no syntax tree")
+	}
+	return tree, patched, nil
+}
+
+// unknownSyntax returns a copy of source in which syntax the grammar parses
+// as an error is replaced by spaces, or nil when there is none: the anti-
+// constraint allows ref struct (C# 13), which the grammar reads as an error
+// before a ref struct type constraint. Diagrams show no constraint, so it is
+// blanked with the comma before it, or with its whole where clause when it
+// is the clause's only constraint, which leaves the constraints a valid
+// list. It is found in the parsed tree, so strings and comments never match;
+// line breaks are kept, so offsets and lines do not change.
+func unknownSyntax(root *sitter.Node, source []byte) []byte {
+	var patched []byte
+	var visit func(*sitter.Node)
+	visit = func(node *sitter.Node) {
+		if node.Kind() == "type_parameter_constraints_clause" {
+			if start, end, ok := allowsRefStruct(node, source); ok {
+				if patched == nil {
+					patched = slices.Clone(source)
+				}
+				for b := start; b < end; b++ {
+					if patched[b] != '\n' && patched[b] != '\r' {
+						patched[b] = ' '
+					}
+				}
+				return
+			}
+		}
+		for i := uint(0); i < node.ChildCount(); i++ {
+			if child := node.Child(i); child.HasError() {
+				visit(child)
+			}
+		}
+	}
+	visit(root)
+	return patched
+}
+
+// allowsRefStruct returns the byte range to blank for the allows ref struct
+// anti-constraint of clause, a where clause, which must end it: an error
+// holding only the word allows, followed by a ref struct constraint.
+func allowsRefStruct(clause *sitter.Node, source []byte) (uint, uint, bool) {
+	// The last three children, comments aside.
+	var tail [3]*sitter.Node
+	for i := uint(0); i < clause.ChildCount(); i++ {
+		if child := clause.Child(i); child.Kind() != "comment" {
+			tail = [3]*sitter.Node{tail[1], tail[2], child}
+		}
+	}
+	separator, allows, constraint := tail[0], tail[1], tail[2]
+	if separator == nil || !allows.IsError() || allows.ChildCount() != 1 || allows.Child(0).Utf8Text(source) != "allows" || constraint.Kind() != "type_parameter_constraint" {
+		return 0, 0, false
+	}
+	if ref := constraint.NamedChild(0); ref == nil || ref.Kind() != "ref_type" || ref.NamedChildCount() != 1 || ref.NamedChild(0).Utf8Text(source) != "struct" {
+		return 0, 0, false
+	}
+	switch separator.Kind() {
+	case ",":
+		return separator.StartByte(), constraint.EndByte(), true
+	case ":":
+		return clause.StartByte(), clause.EndByte(), true
+	}
+	return 0, 0, false
 }
 
 type fileParser struct {
@@ -185,6 +261,7 @@ func isTypeDeclaration(kind string) bool {
 // Nested types see the type parameters of every enclosing declaration.
 func (p *fileParser) typeDeclaration(node *sitter.Node, namespace string, enclosing, enclosingParameters []string, inInterface bool) []model.Type {
 	modifiers := modifierSet(node, p.source)
+	fileLocal := p.fileLocal(node)
 	t := model.Type{
 		Package:    namespace,
 		Name:       nodeText(node.ChildByFieldName("name"), p.source),
@@ -194,7 +271,8 @@ func (p *fileParser) typeDeclaration(node *sitter.Node, namespace string, enclos
 		Abstract:   modifiers["abstract"],
 		Sealed:     modifiers["sealed"],
 		Partial:    modifiers["partial"],
-		Namesake:   p.namesake(node),
+		FileLocal:  fileLocal,
+		Namesake:   fileLocal || p.conditional(node),
 		Source:     p.path,
 		Line:       line(node),
 	}
@@ -364,15 +442,22 @@ func (p *fileParser) members(t *model.Type, body *sitter.Node) []*sitter.Node {
 	return nested
 }
 
-// namesake reports whether node, a type declaration, may share its qualified
-// name with another declaration: it is a file-local type, or it lies in a
-// conditional compilation branch or in a file-local type.
-func (p *fileParser) namesake(node *sitter.Node) bool {
+// fileLocal reports whether node, a type declaration, is a file-local type
+// or lies in one.
+func (p *fileParser) fileLocal(node *sitter.Node) bool {
 	for ; node != nil; node = node.Parent() {
-		switch kind := node.Kind(); {
-		case kind == "preproc_if" || kind == "preproc_elif" || kind == "preproc_else":
+		if isTypeDeclaration(node.Kind()) && modifierSet(node, p.source)["file"] {
 			return true
-		case isTypeDeclaration(kind) && modifierSet(node, p.source)["file"]:
+		}
+	}
+	return false
+}
+
+// conditional reports whether node lies in a conditional compilation
+// branch, which another branch may declare again under the same name.
+func (p *fileParser) conditional(node *sitter.Node) bool {
+	for ; node != nil; node = node.Parent() {
+		if kind := node.Kind(); kind == "preproc_if" || kind == "preproc_elif" || kind == "preproc_else" {
 			return true
 		}
 	}
@@ -783,7 +868,7 @@ func syntaxError(root *sitter.Node, source []byte) (model.SourceSpan, error) {
 // one, in an intact file-scoped or single non-nested block declaration, and no
 // type outside it. Otherwise the namespace cannot be identified.
 func RecoverDeclaredPackage(source []byte) string {
-	tree, err := parseTree(source)
+	tree, parsed, err := parseTree(source)
 	if err != nil {
 		return ""
 	}
@@ -802,7 +887,7 @@ func RecoverDeclaredPackage(source []byte) string {
 			if name != "" || nameNode == nil || nameNode.HasError() || nameNode.IsMissing() {
 				return ""
 			}
-			name = renderType(nameNode, source)
+			name = renderType(nameNode, parsed)
 			fileScoped = kind == "file_scoped_namespace_declaration"
 			// A malformed body may hide a nested namespace declaration.
 			if body := child.ChildByFieldName("body"); body != nil && (containsKind(body, "namespace_declaration") || body.HasError() && containsToken(body, "namespace")) {

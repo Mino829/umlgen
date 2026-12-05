@@ -208,6 +208,33 @@ func TestGenerateGivesSameNameDeclarationsOwnAliasesAndEdges(t *testing.T) {
 	}
 }
 
+func TestGenerateLinksFileLocalTypesOnlyFromTheirFile(t *testing.T) {
+	field := []model.Field{{Name: "h", Type: "Helper"}}
+	types := []model.Type{
+		{Package: "N", Name: "Helper", Kind: model.Class, Source: "a.cs", FileLocal: true, Namesake: true},
+		{Package: "N", Name: "Helper", Kind: model.Class, Source: "b.cs", FileLocal: true, Namesake: true},
+		{Package: "N", Name: "Helper", Kind: model.Class, Source: "c.cs"},
+		{Package: "N", Name: "UsesA", Kind: model.Class, Source: "a.cs", Fields: field},
+		{Package: "N", Name: "UsesB", Kind: model.Class, Source: "b.cs", Fields: field},
+		{Package: "N", Name: "UsesC", Kind: model.Class, Source: "c.cs", Fields: field},
+	}
+	got := Generate(relations.Analyze(relations.Input{Types: types}, false), Options{ShowRelations: true, FieldDependency: true})
+	var edges []string
+	for _, line := range strings.Split(got, "\n") {
+		if strings.Contains(line, "-->") {
+			edges = append(edges, strings.TrimSpace(line))
+		}
+	}
+	want := []string{
+		`T_N_UsesA --> "1" T_N_Helper`,
+		`T_N_UsesB --> "1" T_N_Helper_2`,
+		`T_N_UsesC --> "1" T_N_Helper_3`,
+	}
+	if !slices.Equal(edges, want) {
+		t.Fatalf("edges = %q, want %q", edges, want)
+	}
+}
+
 func indentFor(grouping string) string {
 	switch grouping {
 	case "flat":

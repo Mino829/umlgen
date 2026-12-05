@@ -98,6 +98,10 @@ type Analysis struct {
 type Index struct {
 	types     []model.Type
 	qualified map[string]int
+	// fileLocal maps the qualified name of each file-local declaration
+	// (Type.FileLocal) to its position by declaring source file; qualified
+	// never holds one.
+	fileLocal map[string]map[string]int
 	aliases   map[string]bool
 	// packageNames maps analysed Go import paths to their declared names.
 	packageNames map[string][]string
@@ -130,6 +134,16 @@ func NewIndex(types []model.Type) *Index {
 		if index.aliases[name] {
 			continue
 		}
+		if t.FileLocal {
+			if index.fileLocal == nil {
+				index.fileLocal = make(map[string]map[string]int)
+			}
+			if index.fileLocal[name] == nil {
+				index.fileLocal[name] = make(map[string]int)
+			}
+			index.fileLocal[name][t.Source] = i
+			continue
+		}
 		index.qualified[name] = i
 	}
 	return index
@@ -151,7 +165,7 @@ func (i *Index) Resolve(owner model.Type, reference string, kind Kind) (string, 
 	}
 	reference = LookupName(language, reference)
 	if language != nil && language.Namespaces {
-		if names := NamespaceLookup(owner, reference, i.has); len(names) == 1 {
+		if names := NamespaceLookup(owner, reference, i.visible(owner)); len(names) == 1 {
 			return names[0], true
 		}
 		return "", false
@@ -332,6 +346,20 @@ func (i *Index) has(name string) bool {
 	return ok
 }
 
+// visible returns whether a qualified name is a declaration that references
+// written in owner's source file can denote: one that is not file-local, or
+// a file-local one of that file.
+func (i *Index) visible(owner model.Type) func(string) bool {
+	if i.fileLocal == nil {
+		return i.has
+	}
+	return func(name string) bool {
+		_, local := i.fileLocal[name][owner.Source]
+		return local || i.has(name)
+	}
+}
+
+// Type returns the declaration of a qualified name that is not file-local.
 func (i *Index) Type(name string) (model.Type, bool) {
 	position, ok := i.qualified[name]
 	if !ok {
@@ -340,13 +368,51 @@ func (i *Index) Type(name string) (model.Type, bool) {
 	return i.types[position], true
 }
 
+// TypeFrom returns the declaration of a qualified name that a reference
+// written in owner's source file denotes: a file-local declaration of that
+// file shadows any other.
+func (i *Index) TypeFrom(owner model.Type, name string) (model.Type, bool) {
+	if position, ok := i.fileLocal[name][owner.Source]; ok {
+		return i.types[position], true
+	}
+	return i.Type(name)
+}
+
+// Denoted returns the declarations among candidates, which all share the
+// qualified name a reference written in source file resolved to, that the
+// reference denotes; scope gives a candidate's source file and whether it is
+// file-local. Relations name their endpoints by qualified name only. A
+// file-local declaration is denoted only from its own file, where it shadows
+// the declarations that are not file-local. Without a file-local candidate
+// every candidate is denoted, as a shared name cannot tell its copies apart,
+// and candidates is returned as is.
+func Denoted[T any](source string, candidates []T, scope func(T) (string, bool)) []T {
+	fileLocal, shadowed := false, false
+	for _, candidate := range candidates {
+		if file, local := scope(candidate); local {
+			fileLocal = true
+			shadowed = shadowed || file == source
+		}
+	}
+	if !fileLocal {
+		return candidates
+	}
+	var denoted []T
+	for _, candidate := range candidates {
+		if file, local := scope(candidate); local && file == source || !local && !shadowed {
+			denoted = append(denoted, candidate)
+		}
+	}
+	return denoted
+}
+
 // ExpandAlias spells reference with a C# using alias at its head replaced by
 // the alias target; see ExpandUsingAlias. Other languages expand nothing.
 func (i *Index) ExpandAlias(owner model.Type, reference string) (string, bool) {
 	if language := langspec.ForExtension(owner.Source); language == nil || !language.Namespaces {
 		return "", false
 	}
-	return ExpandUsingAlias(owner, reference, i.has)
+	return ExpandUsingAlias(owner, reference, i.visible(owner))
 }
 
 // Analyze builds the selected graph once. Details adds declaration evidence and

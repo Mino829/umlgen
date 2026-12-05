@@ -151,6 +151,25 @@ func TestCSharpRelationshipReportAcceptsNamesakes(t *testing.T) {
 	}
 }
 
+func TestCSharpAntiConstraintsAndFileLocalTypesInDiagrams(t *testing.T) {
+	root := t.TempDir()
+	packageCLIWrite(t, filepath.Join(root, "Holder.cs"), "namespace N; public class Item { } public class Holder<T> where T : allows ref struct { public Item I; }\n")
+	packageCLIWrite(t, filepath.Join(root, "a.cs"), "namespace N; file class Helper { public int A; } public class UsesA { private Helper h; }\n")
+	packageCLIWrite(t, filepath.Join(root, "b.cs"), "namespace N; file class Helper { public string B; } public class UsesB { private Helper h; }\n")
+	output := filepath.Join(t.TempDir(), "class.puml")
+	packageCLISuccess(t, "class", root, "--no-cache", "-o", output)
+	var edges []string
+	for _, line := range strings.Split(packageCLIRead(t, output), "\n") {
+		if strings.Contains(line, "-->") {
+			edges = append(edges, strings.TrimSpace(line))
+		}
+	}
+	want := []string{`T_N_Holder_1 --> "1" T_N_Item`, `T_N_UsesA --> "1" T_N_Helper`, `T_N_UsesB --> "1" T_N_Helper_2`}
+	if strings.Join(edges, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("edges = %q, want %q", edges, want)
+	}
+}
+
 func TestCSharpSemanticDiagramsAreUnsupported(t *testing.T) {
 	root := t.TempDir()
 	packageCLIWrite(t, filepath.Join(root, "Flow.cs"), "namespace App; public class Flow { public void Run() { } }\n")

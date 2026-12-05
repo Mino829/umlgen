@@ -74,6 +74,22 @@ func TestApplyKeepsEveryDeclarationSharingQualifiedName(t *testing.T) {
 	}
 }
 
+func TestApplyFollowsFileLocalTypesOnlyFromTheirFile(t *testing.T) {
+	types := []model.Type{
+		{Package: "N", Name: "Helper", Source: "a.cs", FileLocal: true},
+		{Package: "N", Name: "Helper", Source: "b.cs", FileLocal: true},
+		{Package: "N", Name: "UsesA", Source: "a.cs", Fields: []model.Field{{Type: "Helper"}}},
+		{Package: "N", Name: "UsesB", Source: "b.cs", Fields: []model.Field{{Type: "Helper"}}},
+	}
+	got, err := Apply(relations.Analyze(relations.Input{Types: types}, false), "UsesA", 2, Both)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if names(got.Project.Types) != "Helper,UsesA" || got.Project.Types[0].Source != "a.cs" {
+		t.Fatalf("types = %+v", got.Project.Types)
+	}
+}
+
 func TestApplyAmbiguityListsEachQualifiedNameOnce(t *testing.T) {
 	types := []model.Type{
 		{Package: "com.x", Name: "Foo", Source: "m1/com/x/Foo.java"},
