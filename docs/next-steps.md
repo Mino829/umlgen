@@ -1,6 +1,25 @@
 # 次にやること
 
-更新日: 2026-11-28
+更新日: 2026-12-06
+
+## 次の作業
+
+- **#288：TypeScriptの`accessor`という名前のメンバー** — 修飾子の無い`accessor: number;`はTree-sitter文法が解析できず、ファイル全体が抜ける。
+- Windowsのネイティブ配布検証（Scoop）で、ローカルPlantUMLの描画がまれに時間切れになる（再実行で成功）。継続して起きる場合は描画期限を見直す。
+
+## v0.8.1公開安定版
+
+[v0.8.1 Release](https://github.com/Mino829/umlgen/releases/tag/v0.8.1)、公開ソース `75b417e31033f301d58e5447e79a8719e90502b4`。[タグのRelease workflow](https://github.com/Mino829/umlgen/actions/runs/47534468336)で4環境のネイティブ配布物を検証し、公開後に全アーカイブのSHA-256とbuild provenanceを照合しました。v0.8.0で追加したC#／TypeScript／Kotlin／Pythonの解析の修正版です。
+
+- **#237〜#244・#257〜#268・#273・#275：言語別の解析の修正** — C#のジェネリクスの引数の数・partialメンバー・usingエイリアス・`extension`ブロック、TypeScriptの宣言マージ・namespace・`paths`・`export type *`・enumメンバー型、Kotlinの型以外のimport・レシーバー付き関数型・expect／actual、PythonのProtocol・`Union`／`Optional`の多重度など。
+- **#277：共有する図の絶対パス** — package／package差分／component図のソースルートを実行ディレクトリからの相対パスで表示します。
+- **#278：TypeScriptの型エイリアス参照** — union型などのエイリアスへの参照を未解決と分けて表示し、package図では依存として数えます。
+- **#283・#284・#285：未対応構文と`file`型** — TypeScriptの分散アノテーションと`accessor`、C#の`allows ref struct`でファイルが抜けなくなり、C#の`file`型は宣言したファイルからだけ参照されます。
+- **#281：CIの安定化** — PlantUML取得の再試行とGitHub Releaseへの切り替え、描画の出力待ちと期限テストの見直し。
+
+## v0.8.0公開安定版
+
+[v0.8.0 Release](https://github.com/Mino829/umlgen/releases/tag/v0.8.0)、公開ソース `a0f4f0a7d11566b88b2a632bb4f1530b169f19ac`。[タグのRelease workflow](https://github.com/Mino829/umlgen/actions/runs/46824114176)。C#・TypeScript・Kotlin・Pythonのclass／package／component図に対応し、クラス図の描画と自動設定の読み込みを安全にしました。
 
 ## v0.7.2公開安定版
 

@@ -26,7 +26,7 @@ on:
       umlgen-version:
         description: Released umlgen tag to download
         required: false
-        default: v0.8.0
+        default: v0.8.1
         type: string
       umlgen-sha256:
         description: Optional SHA-256 of umlgen-linux-amd64.tar.gz for umlgen-version; the downloaded archive must match it
@@ -338,8 +338,8 @@ jobs:
           # Archive digest recorded for the default umlgen-version.
           # scripts/update-package-managers.py rewrites that default and both
           # values together from the published release.
-          PINNED_UMLGEN_VERSION: v0.8.0
-          PINNED_UMLGEN_SHA256: 218721bbb989ac3348fb57631e7b28a9c1a9218caeb9c1819685a45cd04f6e9f
+          PINNED_UMLGEN_VERSION: v0.8.1
+          PINNED_UMLGEN_SHA256: 59c4d49348ba82a961b7d281c281d81ed664f256f5e57eba12657b2dd319db86
         run: |
           set -euo pipefail
           expected_sha256="$(tr 'A-F' 'a-f' <<< "$UMLGEN_SHA256")"
