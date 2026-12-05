@@ -248,7 +248,7 @@ umlgen package ./src --focus com.example.service --depth 2 --direction out
 umlgen package ./src --cycles only --format svg --renderer local
 ```
 
-`--dependency-source` is `declared-types` (default), `imports`, or `both`; `--external` is `hide` (default) or `show`; `--cycles` is `off`, `mark` (default), or `only`. Cycles describe the selected source model, not whether the code compiles. See the [package diagram examples](examples/package-diagrams/README.md) (Japanese).
+`--dependency-source` is `declared-types` (default), `imports`, or `both`; `--external` is `hide` (default) or `show`; `--cycles` is `off`, `mark` (default), or `only`. Cycles describe the selected source model, not whether the code compiles. Source roots (contexts) in legends and same-name package labels are shown relative to the working directory (such as `.`), so shared diagrams do not reveal local absolute paths. See the [package diagram examples](examples/package-diagrams/README.md) (Japanese).
 
 ### Sequence, activity, and state diagrams
 

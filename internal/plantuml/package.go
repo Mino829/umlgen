@@ -17,6 +17,18 @@ type PackageOptions struct {
 	Title           string
 	LayoutDirection string
 	SkinParams      map[string]string
+	// ContextLabel, when set, spells a package context (a source root
+	// directory) for display, such as relative to the working directory, so
+	// that shared diagrams do not reveal local absolute paths.
+	ContextLabel func(string) string
+}
+
+// contextText renders context with label, or as recorded without one.
+func contextText(label func(string) string, context string) string {
+	if label != nil {
+		context = label(context)
+	}
+	return packageText(context)
 }
 
 func (opts PackageOptions) Validate() error {
@@ -101,7 +113,7 @@ func GeneratePackage(view packagegraph.View, opts PackageOptions) (string, error
 		name := packageDisplayName(pkg.ID)
 		label := packageText(name)
 		if names[pkg.ID.Name] > 1 {
-			label += "\\n" + packageText(pkg.ID.Language+" / "+pkg.ID.Context)
+			label += "\\n" + packageText(pkg.ID.Language+" / ") + contextText(opts.ContextLabel, pkg.ID.Context)
 		}
 		color := ""
 		if pkg.Kind == packagegraph.ExternalPackage {
@@ -149,7 +161,7 @@ func GeneratePackage(view packagegraph.View, opts PackageOptions) (string, error
 		}
 		b.WriteByte('\n')
 	}
-	writePackageLegend(&b, view, cycles)
+	writePackageLegend(&b, view, cycles, opts.ContextLabel)
 	b.WriteString("\n@enduml\n")
 	return b.String(), nil
 }
@@ -166,7 +178,7 @@ func inferredOnly(relation relations.Relation) bool {
 	return true
 }
 
-func writePackageLegend(b *strings.Builder, view packagegraph.View, cycles []packagegraph.Cycle) {
+func writePackageLegend(b *strings.Builder, view packagegraph.View, cycles []packagegraph.Cycle, contextLabel func(string) string) {
 	b.WriteString("\nlegend bottom\n")
 	fmt.Fprintf(b, "Dependencies: %s; types = declaration relations, imports = source declarations\n", view.Scope.Source)
 	fmt.Fprintf(b, "Selected analysis scope: %d packages, %d dependencies\n", view.Scope.PackageCount, view.Scope.DependencyCount)
@@ -187,7 +199,7 @@ func writePackageLegend(b *strings.Builder, view packagegraph.View, cycles []pac
 	}
 	fmt.Fprintf(b, "Type relation selection: %s\n", packageText(relationsText))
 	if view.Scope.Focus != nil {
-		fmt.Fprintf(b, "Focus: %s\nContext: %s\nHops: depth=%d; direction=%s\n", packageText(packageDisplayName(*view.Scope.Focus)), packageText(view.Scope.Focus.Context), view.Scope.Depth, packageText(string(view.Scope.Direction)))
+		fmt.Fprintf(b, "Focus: %s\nContext: %s\nHops: depth=%d; direction=%s\n", packageText(packageDisplayName(*view.Scope.Focus)), contextText(contextLabel, view.Scope.Focus.Context), view.Scope.Depth, packageText(string(view.Scope.Direction)))
 	}
 	external := "hidden"
 	if view.Scope.ShowExternal {
@@ -210,7 +222,7 @@ func writePackageLegend(b *strings.Builder, view packagegraph.View, cycles []pac
 		for n, cycle := range cycles {
 			fmt.Fprintf(b, "%s SCC %d:\n", cycle.Kind, n+1)
 			for _, id := range cycle.Packages {
-				fmt.Fprintf(b, "  %s\n    context: %s\n", packageText(packageDisplayName(id)), packageText(id.Context))
+				fmt.Fprintf(b, "  %s\n    context: %s\n", packageText(packageDisplayName(id)), contextText(contextLabel, id.Context))
 			}
 		}
 		b.WriteString("Cycle analysis precedes focus/external hiding; omitted edges may hide the cycle\n")

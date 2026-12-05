@@ -454,7 +454,7 @@ diagrams:
 - 優先順位はCLI明示値→YAML→既定値。YAMLのsource／outputは設定ファイル基準、CLIのパスはcwd基準です。`--exclude`は設定リストを置き換えます。
 - `--include`とpackage名の除外は解決済みgraphへ適用します。非表示にした既知のpackageを外部・未解決へ再分類しません。
 - `--external hide|show`の既定は`hide`。Goの外部import pathは識別できますが、存在・型・build互換性は未検証です。Javaで所有packageが分からないimportは未解決として残します。
-- `--cycles off|mark|only`の既定は`mark`。通常宣言／importで成立する循環と、推定実装を必要とする候補循環を区別します。循環は関係選択後・focus／外部非表示前の解析範囲で判定し、`off`では判定しません。
+- `--cycles off|mark|only`の既定は`mark`。通常宣言／importで成立する循環と、推定実装を必要とする候補循環を区別します。循環は関係選択後・focus／外部非表示前の解析範囲で判定し、`off`では判定しません。凡例や同名packageの見出しに出すソースルート（context）は、実行時のカレントディレクトリからの相対パス（`.`など）で表示し、共有する図にローカルの絶対パスを含めません。
 - `--focus`は一意なcanonical package名を指定します。同名別文脈があれば、エラーに示す`絶対rootパス::package名`を使います。Javaは解析root、Goは最寄りのmodule root（moduleなしでは所在ディレクトリ）で区別します。`--depth 0`は指定packageだけです。`--external hide`では外部packageを経由して探索しないため、外部依存を共有するだけのpackageは表示されません。
 - `--relations inheritance,implementation,field,parameter,return`は型関係だけを絞ります。`imports`との併用は引数エラー、`both`ではimport宣言を消しません。
 - `--explain`は型／importの位置・hash・解析時のソース抜粋、失敗・未解決・既知の非表示対象、推定実装メソッド、表示前の循環範囲を説明します。通常図は変わらず、未指定時には詳細抜粋用のソース本文を保持しません。
