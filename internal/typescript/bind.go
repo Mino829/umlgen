@@ -3,6 +3,7 @@ package typescript
 import (
 	"bytes"
 	"encoding/json"
+	"io/fs"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -13,8 +14,9 @@ import (
 )
 
 // Files is the project content visible to binding: the working tree or an
-// immutable Git snapshot. Only project markers, tsconfig files and the
-// existence of module files are consulted; node_modules is never read.
+// immutable Git snapshot. Only project markers, tsconfig files, package
+// manifests and the existence of module files are consulted; node_modules is
+// never read.
 type Files interface {
 	// IsFile reports whether path names a regular file.
 	IsFile(path string) bool
@@ -24,6 +26,9 @@ type Files interface {
 	// unknown; project marker lookup, tsconfig lookup and extends never
 	// leave it.
 	Boundary(directory string) string
+	// Manifests lists the package.json files below directory, a boundary,
+	// that IsWorkspaceManifest accepts, in sorted order.
+	Manifests(directory string) []string
 }
 
 // WorkingTree reads the current filesystem. Root is the absolute scan target
@@ -74,13 +79,38 @@ func (w WorkingTree) Boundary(directory string) string {
 	return w.Root
 }
 
+// Manifests walks directory without following symbolic links below it.
+func (WorkingTree) Manifests(directory string) []string {
+	var result []string
+	_ = scanner.WalkDir(directory, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || path == directory {
+			return nil
+		}
+		relative, err := filepath.Rel(directory, path)
+		if err != nil {
+			return nil
+		}
+		if entry.IsDir() {
+			if excludedDirectory(relative) {
+				return filepath.SkipDir
+			}
+		} else if entry.Name() == "package.json" && entry.Type().IsRegular() {
+			result = append(result, path)
+		}
+		return nil
+	})
+	return result
+}
+
 // BindContext places unit in its directory package below the nearest
 // directory holding package.json or tsconfig.json (the package context), named
 // by package.json's "name" or that directory, and resolves each import
 // specifier to the project file it names: relative paths with .ts, .tsx and
-// index inference, then tsconfig paths and baseUrl. Package imports outside
-// the project keep an empty Path.
-func BindContext(unit *model.SourceUnit, files Files) {
+// index inference, then tsconfig paths and baseUrl, then the packages of the
+// workspace (see Workspace). Other package imports keep an empty Path.
+// workspace caches the package manifests across the files of one run; nil
+// reads them for every file.
+func BindContext(unit *model.SourceUnit, files Files, workspace *Workspace) {
 	directory := filepath.Dir(unit.Path)
 	root, name := ProjectRoot(directory, files)
 	pkg := name
@@ -93,7 +123,7 @@ func BindContext(unit *model.SourceUnit, files Files) {
 		unit.Types[i].Package = pkg
 		unit.Types[i].Module = module
 	}
-	b := binder{files: files, from: unit.Path, root: root}
+	b := binder{files: files, from: unit.Path, root: root, workspace: workspace}
 	for i := range unit.Imports {
 		if unit.Imports[i].Name != "" {
 			unit.Imports[i].Path = b.resolve(unit.Imports[i].Name)
@@ -163,6 +193,7 @@ func extension(path string) string {
 type binder struct {
 	files      Files
 	from, root string
+	workspace  *Workspace
 	loaded     bool
 	config     *config
 }
@@ -179,24 +210,25 @@ func (b *binder) resolve(specifier string) string {
 		b.loaded = true
 		b.config = governingConfig(b.files, filepath.Dir(b.from), b.root)
 	}
-	if b.config == nil {
-		return ""
-	}
-	// Like tsc, a matching paths pattern whose substitutions name no file
-	// falls through to baseUrl and then to an external package.
-	if substitutions, ok := b.config.match(specifier); ok {
-		for _, substitution := range substitutions {
-			if candidate := modulePath(b.files, substitution); b.files.IsFile(candidate) {
+	var conditions []string
+	if b.config != nil {
+		// Like tsc, a matching paths pattern whose substitutions name no file
+		// falls through to baseUrl and then to a package.
+		if substitutions, ok := b.config.match(specifier); ok {
+			for _, substitution := range substitutions {
+				if candidate := modulePath(b.files, substitution); b.files.IsFile(candidate) {
+					return candidate
+				}
+			}
+		}
+		if b.config.baseURL != "" {
+			if candidate := modulePath(b.files, filepath.Join(b.config.baseURL, filepath.FromSlash(specifier))); b.files.IsFile(candidate) {
 				return candidate
 			}
 		}
+		conditions = b.config.conditions
 	}
-	if b.config.baseURL != "" {
-		if candidate := modulePath(b.files, filepath.Join(b.config.baseURL, filepath.FromSlash(specifier))); b.files.IsFile(candidate) {
-			return candidate
-		}
-	}
-	return ""
+	return b.workspace.resolve(b.files, boundaryOf(b.files, b.root), specifier, conditions)
 }
 
 // modulePath returns the first existing file a module path names, trying it
@@ -231,6 +263,13 @@ type config struct {
 	baseURL   string
 	pathsBase string
 	paths     []mapping
+	// conditions are customConditions, nil when unset.
+	conditions []string
+	// directory holds the tsconfig itself; rootDir, outDir, declarationDir
+	// and include are absolute, include nil when unset.
+	directory                       string
+	rootDir, outDir, declarationDir string
+	include                         []string
 }
 
 type mapping struct {
@@ -239,13 +278,20 @@ type mapping struct {
 	targets        []string
 }
 
+// boundaryOf returns the directory that configuration and workspace lookups
+// for the project rooted at root never leave: its repository, else root.
+func boundaryOf(files Files, root string) string {
+	boundary := files.Boundary(root)
+	if boundary == "" || !within(boundary, root) {
+		return root
+	}
+	return boundary
+}
+
 // governingConfig loads the nearest tsconfig.json at or above directory,
 // staying within the repository (else the project root).
 func governingConfig(files Files, directory, root string) *config {
-	boundary := files.Boundary(root)
-	if boundary == "" || !within(boundary, root) {
-		boundary = root
-	}
+	boundary := boundaryOf(files, root)
 	for current := directory; within(boundary, current); current = filepath.Dir(current) {
 		path := filepath.Join(current, "tsconfig.json")
 		if files.IsFile(path) {
@@ -260,12 +306,20 @@ func governingConfig(files Files, directory, root string) *config {
 
 type rawConfig struct {
 	Extends         json.RawMessage `json:"extends"`
+	Include         *[]string       `json:"include"`
 	CompilerOptions struct {
-		BaseURL *string             `json:"baseUrl"`
-		Paths   map[string][]string `json:"paths"`
+		BaseURL          *string             `json:"baseUrl"`
+		Paths            map[string][]string `json:"paths"`
+		CustomConditions *[]string           `json:"customConditions"`
+		RootDir          *string             `json:"rootDir"`
+		OutDir           *string             `json:"outDir"`
+		DeclarationDir   *string             `json:"declarationDir"`
 	} `json:"compilerOptions"`
 }
 
+// loadConfig reads the tsconfig at path with what it inherits: a setting of
+// the file wins over its extends, a later extends over an earlier one, and
+// paths are relative to the file that sets them.
 func loadConfig(files Files, path, boundary string, seen map[string]bool) *config {
 	if seen[path] {
 		return nil
@@ -291,14 +345,43 @@ func loadConfig(files Files, path, boundary string, seen map[string]bool) *confi
 			if base.paths != nil {
 				result.paths, result.pathsBase = base.paths, base.pathsBase
 			}
+			if base.conditions != nil {
+				result.conditions = base.conditions
+			}
+			for _, setting := range [][2]*string{{&base.rootDir, &result.rootDir}, {&base.outDir, &result.outDir}, {&base.declarationDir, &result.declarationDir}} {
+				if *setting[0] != "" {
+					*setting[1] = *setting[0]
+				}
+			}
+			if base.include != nil {
+				result.include = base.include
+			}
 		}
 	}
 	directory := filepath.Dir(path)
-	if raw.CompilerOptions.BaseURL != nil {
-		result.baseURL = filepath.Join(directory, filepath.FromSlash(*raw.CompilerOptions.BaseURL))
+	result.directory = directory
+	options := raw.CompilerOptions
+	if options.BaseURL != nil {
+		result.baseURL = filepath.Join(directory, filepath.FromSlash(*options.BaseURL))
 	}
-	if raw.CompilerOptions.Paths != nil {
-		result.paths, result.pathsBase = mappings(raw.CompilerOptions.Paths), directory
+	if options.Paths != nil {
+		result.paths, result.pathsBase = mappings(options.Paths), directory
+	}
+	if options.CustomConditions != nil {
+		result.conditions = *options.CustomConditions
+	}
+	for _, setting := range []struct{ value, own *string }{
+		{options.RootDir, &result.rootDir}, {options.OutDir, &result.outDir}, {options.DeclarationDir, &result.declarationDir},
+	} {
+		if setting.value != nil {
+			*setting.own = filepath.Join(directory, filepath.FromSlash(*setting.value))
+		}
+	}
+	if raw.Include != nil {
+		result.include = make([]string, 0, len(*raw.Include))
+		for _, pattern := range *raw.Include {
+			result.include = append(result.include, filepath.Join(directory, filepath.FromSlash(pattern)))
+		}
 	}
 	return result
 }

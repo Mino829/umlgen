@@ -17,6 +17,7 @@ import (
 	"github.com/Mino829/umlgen/internal/model"
 	"github.com/Mino829/umlgen/internal/python"
 	"github.com/Mino829/umlgen/internal/scanner"
+	"github.com/Mino829/umlgen/internal/typescript"
 )
 
 func git(t *testing.T, root string, args ...string) string {
@@ -651,5 +652,39 @@ func TestPythonModulesBindFromSnapshotTree(t *testing.T) {
 	want := map[string]string{"src/shop/__init__.py": "shop", "src/shop/order.py": "shop.order", "src/ns/tool.py": "ns.tool"}
 	if !reflect.DeepEqual(modules, want) {
 		t.Fatalf("modules = %v, want %v", modules, want)
+	}
+}
+
+// Bare imports of a workspace package resolve from the commit's package.json
+// files and the tsconfig beside them, also for packages outside the
+// targets, never from the working tree or node_modules.
+func TestTypeScriptWorkspacePackagesBindFromSnapshotTree(t *testing.T) {
+	root := repository(t)
+	put(t, root, "package.json", `{"name": "mono"}`)
+	put(t, root, "packages/model/tsconfig.json", `{"compilerOptions": {"outDir": "dist", "rootDir": "src"}}`)
+	put(t, root, "packages/model/package.json", `{"name": "@acme/model", "types": "./dist/index.d.ts"}`)
+	put(t, root, "packages/model/src/index.ts", "export class User {}")
+	put(t, root, "node_modules/@acme/npm/package.json", `{"name": "@acme/npm", "main": "index.ts"}`)
+	put(t, root, "node_modules/@acme/npm/index.ts", "export class Npm {}")
+	put(t, root, "packages/app/src/a.ts", "import { User } from '@acme/model';\nimport { Npm } from '@acme/npm';\nexport class A {}")
+	revision := commit(t, root, "workspace")
+	if err := os.RemoveAll(filepath.Join(root, "packages", "model")); err != nil {
+		t.Fatal(err)
+	}
+	pair := load(t, revision+".."+revision, []string{filepath.Join("packages", "app")}, nil)
+	if len(pair.After.Files) != 1 {
+		t.Fatalf("files = %v", files(pair.After))
+	}
+	file := pair.After.Files[0]
+	unit, err := typescript.ParseSource(file.Path, file.Content)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pair.After.BindContext(unit)
+	want := []string{filepath.Join(root, "packages", "model", "src", "index.ts"), ""}
+	for i, imported := range unit.Imports {
+		if imported.Path != want[i] {
+			t.Errorf("%s bound to %q, want %q", imported.Name, imported.Path, want[i])
+		}
 	}
 }

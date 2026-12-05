@@ -45,7 +45,7 @@ func scanSourceFiles(targets, excludes []string, parser language.Parser) ([]stri
 }
 
 func newSourceAnalysis(opts sourceAnalysisOptions, stdout, stderr io.Writer) *sourceAnalysis {
-	a := &sourceAnalysis{parser: opts.Parser, capture: opts.CaptureSource, verbose: opts.Verbose, stdout: stdout, stderr: stderr}
+	a := &sourceAnalysis{parser: language.ForRun(opts.Parser), capture: opts.CaptureSource, verbose: opts.Verbose, stdout: stdout, stderr: stderr}
 	for _, target := range opts.Targets {
 		// A target that no longer exists has no working-tree files to bind.
 		if roots, err := packageSourceRoots([]string{target}); err == nil {

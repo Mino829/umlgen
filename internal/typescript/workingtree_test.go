@@ -29,7 +29,7 @@ func bindWorkingTree(t *testing.T, path, target string) *model.SourceUnit {
 	if err != nil {
 		t.Fatal(err)
 	}
-	BindContext(unit, WorkingTree{Root: target})
+	BindContext(unit, WorkingTree{Root: target}, nil)
 	return unit
 }
 
@@ -75,6 +75,38 @@ func TestWorkingTreeProjectMarkerSearchIsBounded(t *testing.T) {
 		}
 		if (imported != "") != (test.imported != "") {
 			t.Errorf("%s in target %s: import path %q, want %q", test.file, test.target, imported, test.imported)
+		}
+	}
+}
+
+// Workspace packages are found below the repository, outside node_modules,
+// root build output and directory links, even when the target is one
+// package.
+func TestWorkingTreeWorkspacePackagesStayInTheRepository(t *testing.T) {
+	outer := t.TempDir()
+	writeTree(t, outer, map[string]string{
+		"outside/package.json":                     `{"name": "@mono/outside", "main": "index.ts"}`,
+		"outside/index.ts":                         "export class Outside {}",
+		"mono/.git/HEAD":                           "ref: refs/heads/main\n",
+		"mono/packages/lib/package.json":           `{"name": "@mono/lib", "main": "src/index.ts"}`,
+		"mono/packages/lib/src/index.ts":           "export class Lib {}",
+		"mono/build/lib/package.json":              `{"name": "@mono/lib", "main": "index.ts"}`,
+		"mono/build/lib/index.ts":                  "export class Lib {}",
+		"mono/node_modules/@mono/npm/package.json": `{"name": "@mono/npm", "main": "index.ts"}`,
+		"mono/node_modules/@mono/npm/index.ts":     "export class Npm {}",
+		"mono/packages/app/src/a.ts":               "import { Lib } from '@mono/lib';\nimport { Npm } from '@mono/npm';\nimport { Outside } from '@mono/outside';\nimport { Linked } from '@mono/linked';\nexport class A {}",
+		"linked/package.json":                      `{"name": "@mono/linked", "main": "index.ts"}`,
+		"linked/index.ts":                          "export class Linked {}",
+	})
+	if err := os.Symlink(filepath.Join(outer, "linked"), filepath.Join(outer, "mono", "packages", "linked")); err != nil {
+		t.Skipf("symbolic links are unavailable: %v", err)
+	}
+	target := filepath.Join(outer, "mono", "packages", "app")
+	unit := bindWorkingTree(t, filepath.Join(target, "src", "a.ts"), target)
+	want := []string{filepath.Join(outer, "mono", "packages", "lib", "src", "index.ts"), "", "", ""}
+	for i, imported := range unit.Imports {
+		if imported.Path != want[i] {
+			t.Errorf("%s bound to %q, want %q", imported.Name, imported.Path, want[i])
 		}
 	}
 }

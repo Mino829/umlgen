@@ -42,9 +42,11 @@ type Snapshot struct {
 	root     string
 	modules  map[string]string
 	// tree and configs serve TypeScript binding: file existence for module
-	// resolution and the project markers and tsconfig files it reads.
-	tree    map[string]entry
-	configs map[string][]byte
+	// resolution and the project markers, tsconfig files and workspace
+	// package manifests it reads; workspace caches the manifests.
+	tree      map[string]entry
+	configs   map[string][]byte
+	workspace *typescript.Workspace
 	// pythonPaths holds the absolute paths of the __init__.py and project
 	// marker files that name the snapshot's Python modules.
 	pythonPaths map[string]bool
@@ -206,7 +208,7 @@ func load(rangeSpec string, targets, excludes []string, fromRoot bool) (Pair, er
 			snapshot.modules[directory] = golang.ModuleName(blobs[oid])
 		}
 		if selected.configs != nil {
-			snapshot.tree = selected.tree
+			snapshot.tree, snapshot.workspace = selected.tree, typescript.NewWorkspace()
 			snapshot.configs = make(map[string][]byte, len(selected.configs))
 			for path, oid := range selected.configs {
 				snapshot.configs[path] = blobs[oid]
@@ -636,11 +638,26 @@ func selectFiles(root string, tree map[string]entry, targets []target, excludes 
 			}
 		}
 	}
+	if result.configs != nil {
+		// Bare imports resolve to the workspace packages of the commit, whose
+		// build output maps back to source through the tsconfig beside them.
+		for path, file := range tree {
+			if file.kind != "blob" || (file.mode != "100644" && file.mode != "100755") || !typescript.IsWorkspaceManifest(path) {
+				continue
+			}
+			result.configs[filepath.Join(root, filepath.FromSlash(path))] = file.oid
+			config := strings.TrimSuffix(path, "package.json") + "tsconfig.json"
+			if file, ok := tree[config]; ok && file.kind == "blob" && (file.mode == "100644" || file.mode == "100755") {
+				result.configs[filepath.Join(root, filepath.FromSlash(config))] = file.oid
+			}
+		}
+	}
 	return result, nil
 }
 
 // snapshotFiles presents one commit's tree to TypeScript binding. Only the
-// collected project markers and tsconfig files have content.
+// collected project markers, tsconfig files and package manifests have
+// content.
 type snapshotFiles struct {
 	root    string
 	tree    map[string]entry
@@ -662,6 +679,18 @@ func (f snapshotFiles) ReadFile(path string) ([]byte, bool) {
 }
 
 func (f snapshotFiles) Boundary(string) string { return f.root }
+
+// Manifests lists the collected package manifests below directory.
+func (f snapshotFiles) Manifests(directory string) []string {
+	var result []string
+	for path := range f.configs {
+		if relative, ok := within(directory, path); ok && typescript.IsWorkspaceManifest(filepath.ToSlash(relative)) && f.IsFile(path) {
+			result = append(result, path)
+		}
+	}
+	sort.Strings(result)
+	return result
+}
 
 // readBlobs uses object IDs only, so newline/tab bytes in paths never enter the
 // line-oriented batch protocol. Both snapshots share a single Git process and
@@ -740,7 +769,7 @@ func (s Snapshot) BindContext(unit *model.SourceUnit) {
 		return
 	}
 	if unit.Language == langspec.TypeScript.Name {
-		typescript.BindContext(unit, snapshotFiles{root: s.root, tree: s.tree, configs: s.configs})
+		typescript.BindContext(unit, snapshotFiles{root: s.root, tree: s.tree, configs: s.configs}, s.workspace)
 		return
 	}
 	if unit.Language == langspec.Python.Name {
