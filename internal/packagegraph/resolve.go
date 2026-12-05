@@ -102,6 +102,7 @@ var resolvers = map[string]languageResolver{
 		resolveType: func(index *resolverIndex, source Source, owner model.Type, reference string, _, base bool) resolutionResult {
 			return index.resolvePythonType(source, owner, reference, base)
 		},
+		prepareTypes: (*resolverIndex).pythonClassifyBases,
 	},
 }
 

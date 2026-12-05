@@ -5,6 +5,7 @@ package python
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/Mino829/umlgen/internal/language/langspec"
 	"github.com/Mino829/umlgen/internal/model"
+	"github.com/Mino829/umlgen/internal/relations"
 	"github.com/Mino829/umlgen/internal/scanner"
 )
 
@@ -73,11 +75,36 @@ func parseTree(source []byte) (*sitter.Tree, error) {
 	return tree, nil
 }
 
-// SortTypes orders declarations by qualified name.
-func SortTypes(types []model.Type) {
+// Finalize classifies explicit Protocol subclasses as implementations: a
+// base of a class (not of a Protocol) that resolves to an analysed Protocol
+// moves to Implements. It orders declarations by qualified name and leaves
+// the source units' slices unmodified.
+func Finalize(types []model.Type) []model.Type {
+	types = slices.Clone(types)
+	index := relations.NewIndex(types)
+	for i := range types {
+		t := &types[i]
+		if t.Kind == model.Interface || len(t.Extends) == 0 {
+			continue
+		}
+		var extends, implemented []model.TypeReference
+		for _, base := range t.Extends {
+			if name, ok := index.Resolve(*t, base.Name, relations.Inheritance); ok {
+				if target, ok := index.Type(name); ok && target.Kind == model.Interface {
+					implemented = append(implemented, base)
+					continue
+				}
+			}
+			extends = append(extends, base)
+		}
+		if len(implemented) != 0 {
+			t.Extends, t.Implements = extends, append(slices.Clip(t.Implements), implemented...)
+		}
+	}
 	sort.SliceStable(types, func(i, j int) bool {
 		return types[i].QualifiedName() < types[j].QualifiedName()
 	})
+	return types
 }
 
 type fileParser struct {

@@ -488,7 +488,7 @@ class Service:
 		BindContext(unit, root)
 		types = append(types, unit.Types...)
 	}
-	SortTypes(types)
+	types = Finalize(types)
 	analysis := relations.Analyze(relations.Input{Types: types}, true)
 	var got []string
 	for _, relation := range analysis.Relations {
@@ -561,5 +561,42 @@ func TestWorkingTreeMarkersAreRegularFiles(t *testing.T) {
 		if unit.Package.Name != want {
 			t.Errorf("%s: module %q, want %q: linked markers are not project files", file, unit.Package.Name, want)
 		}
+	}
+}
+
+func TestFinalizeClassifiesProtocolBases(t *testing.T) {
+	unit := parse(t, `
+from typing import Protocol
+
+class Repo(Protocol):
+    def get(self) -> int: ...
+
+class Base:
+    pass
+
+class SqlRepo(Base, Repo):
+    pass
+
+class Sub(Repo, Protocol):
+    pass
+`)
+	types := Finalize(unit.Types)
+	find := func(name string) model.Type {
+		for _, typ := range types {
+			if typ.Name == name {
+				return typ
+			}
+		}
+		t.Fatalf("missing %s", name)
+		return model.Type{}
+	}
+	if sql := find("SqlRepo"); len(sql.Extends) != 1 || sql.Extends[0].Name != "Base" || len(sql.Implements) != 1 || sql.Implements[0].Name != "Repo" {
+		t.Errorf("SqlRepo extends %+v implements %+v", sql.Extends, sql.Implements)
+	}
+	if sub := find("Sub"); len(sub.Extends) != 1 || len(sub.Implements) != 0 {
+		t.Errorf("Sub extends %+v implements %+v", sub.Extends, sub.Implements)
+	}
+	if original := typeNamed(t, unit, "SqlRepo"); len(original.Implements) != 0 {
+		t.Errorf("Finalize modified the source unit: %+v", original)
 	}
 }

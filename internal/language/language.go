@@ -412,6 +412,5 @@ func (pythonParser) BindContext(unit *model.SourceUnit, root string) {
 }
 func (pythonParser) Link([]*model.SourceUnit) {}
 func (pythonParser) Finalize(types []model.Type, _ bool) []model.Type {
-	python.SortTypes(types)
-	return types
+	return python.Finalize(types)
 }
