@@ -43,9 +43,9 @@ type Parser interface {
 	// from project markers search them up to the enclosing Git repository
 	// root, or up to root outside a repository.
 	BindContext(unit *model.SourceUnit, root string)
-	// Link binds names across the bound units of one snapshot. Languages with
-	// FileScopedNames need it before types are filtered, copied or finalized;
-	// it does nothing for the others.
+	// Link binds names across the bound units of one snapshot. Languages
+	// whose Spec is Linked need it before types are filtered, copied or
+	// finalized; it does nothing for the others.
 	Link([]*model.SourceUnit)
 	Finalize([]model.Type, bool) []model.Type
 }
@@ -410,7 +410,7 @@ func (pythonParser) RecoverDeclaredPackage(path string, _ []byte) string {
 func (pythonParser) BindContext(unit *model.SourceUnit, root string) {
 	python.BindContext(unit, root)
 }
-func (pythonParser) Link([]*model.SourceUnit) {}
+func (pythonParser) Link(units []*model.SourceUnit) { python.Link(units) }
 func (pythonParser) Finalize(types []model.Type, _ bool) []model.Type {
 	return python.Finalize(types)
 }

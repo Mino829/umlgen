@@ -53,8 +53,9 @@ const (
 	StatusOutsideDiagram ReferenceStatus = "outside-diagram"
 	// StatusTypeAlias marks a reference to a type alias declared in the
 	// analysed sources whose target is no class declaration: a TypeScript
-	// union, object or primitive type, or any Go alias (Go aliases are not
-	// expanded). Aliases are not diagram nodes.
+	// union, object or primitive type, any Go alias (Go aliases are not
+	// expanded), or a Python alias of no class name, TypeVar or NewType.
+	// Aliases are not diagram nodes.
 	StatusTypeAlias ReferenceStatus = "type-alias"
 )
 
@@ -331,13 +332,14 @@ func renamesDeclaration(owner model.Type, imported model.Import) bool {
 	return language != nil && !language.ModulePackages()
 }
 
+// isTypeParameter reports whether reference names one of owner's type
+// parameters, including the components P.args and P.kwargs of a Python
+// ParamSpec P.
 func isTypeParameter(owner model.Type, reference string) bool {
-	for _, name := range owner.TypeParameterNames {
-		if reference == name {
-			return true
-		}
+	if head, member, ok := strings.Cut(reference, "."); ok && (member == "args" || member == "kwargs") {
+		reference = head
 	}
-	return false
+	return slices.Contains(owner.TypeParameterNames, reference)
 }
 
 func (i *Index) has(name string) bool {

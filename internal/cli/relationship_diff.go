@@ -176,8 +176,8 @@ func relationshipSnapshot(snapshot gitsnapshot.Snapshot, analysis *sourceAnalysi
 		selected = append(selected, types...)
 		return nil
 	}
-	// File-scoped names bind across the snapshot before types are copied.
-	link := analysis.parser.Spec().FileScopedNames
+	// Linked names bind across the snapshot before types are copied.
+	link := analysis.parser.Spec().Linked()
 	var units []*model.SourceUnit
 	for _, file := range snapshot.Files {
 		if !analysis.parser.MatchesPath(file.Path) {
