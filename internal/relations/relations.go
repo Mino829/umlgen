@@ -559,7 +559,9 @@ func extractReferences(language *langspec.Spec, text string, imports []model.Imp
 			runes[pos] == '_' || runes[pos] == '$' || runes[pos] == '.') {
 			pos++
 		}
-		word := string(runes[start:pos])
+		// Kotlin's receiver function type Config.() -> Unit ends the name
+		// with a dot that qualifies nothing.
+		word := strings.TrimRight(string(runes[start:pos]), ".")
 		if language == langspec.Python {
 			if pos < len(runes) && (runes[pos] == '\'' || runes[pos] == '"') {
 				// A string prefix (r, u, b, ...) is part of its value.

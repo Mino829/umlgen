@@ -190,30 +190,11 @@ func (i *resolverIndex) csharpMayDenoteAnalyzed(source Source, owner model.Type,
 // csharpClassifyBases moves a class's possible base class to Implements when
 // it binds to an analysed interface, as Finalize does for class diagrams.
 func (i *resolverIndex) csharpClassifyBases(source Source, types []model.Type) []model.Type {
-	copied := false
-	for n, typ := range types {
-		if len(typ.Extends) == 0 || typ.Kind != model.Class && typ.Kind != model.Record {
-			continue
-		}
-		var extends, implemented []model.TypeReference
-		for _, reference := range typ.Extends {
-			result := i.resolveCSharpType(source, typ, relations.LookupName(langspec.CSharp, reference.Name))
-			if result.Status == Resolved && i.kinds[result.Target] == model.Interface {
-				implemented = append(implemented, reference)
-			} else {
-				extends = append(extends, reference)
-			}
-		}
-		if len(implemented) == 0 {
-			continue
-		}
-		if !copied {
-			types, copied = slices.Clone(types), true
-		}
-		types[n].Extends = extends
-		types[n].Implements = append(slices.Clip(typ.Implements), implemented...)
-	}
-	return types
+	return i.classifyBases(types, func(typ model.Type) bool {
+		return typ.Kind == model.Class || typ.Kind == model.Record
+	}, func(typ model.Type, name string) resolutionResult {
+		return i.resolveCSharpType(source, typ, relations.LookupName(langspec.CSharp, name))
+	})
 }
 
 func (i *resolverIndex) csharpTypes(name string) []Target {
