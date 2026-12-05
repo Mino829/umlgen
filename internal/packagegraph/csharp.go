@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Mino829/umlgen/internal/language/langspec"
 	"github.com/Mino829/umlgen/internal/model"
 	"github.com/Mino829/umlgen/internal/relations"
 )
@@ -73,7 +74,7 @@ func usingApplies(imported model.Import, namespace string) bool {
 }
 
 func (i *resolverIndex) resolveCSharpImport(source Source, imported model.Import) resolutionResult {
-	name := relations.Base(imported.Name)
+	name := relations.LookupName(langspec.CSharp, imported.Name)
 	var targets []Target
 	if imported.Alias == "" && !imported.Static {
 		for _, id := range i.csharpPackages(source, name) {
@@ -152,7 +153,7 @@ func (i *resolverIndex) csharpMayDenoteAnalyzed(source Source, owner model.Type,
 			if imported.Scope != level || imported.Alias != "" && imported.Alias != head {
 				continue
 			}
-			name := relations.Base(imported.Name)
+			name := relations.LookupName(langspec.CSharp, imported.Name)
 			searched := len(i.csharpTypes(name)) != 0 || imported.Alias == "" && !imported.Static && len(i.csharpPackages(source, name)) != 0
 			if !searched && i.csharpNamesAnalyzed(name) {
 				return true
@@ -174,7 +175,7 @@ func (i *resolverIndex) csharpMayDenoteAnalyzed(source Source, owner model.Type,
 			}
 			exists := func(name string) bool { return len(i.csharpTypes(name)) != 0 }
 			for _, base := range slices.Concat(declared.Extends, declared.Implements) {
-				if len(relations.NamespaceLookup(declared, relations.Base(base.Name), exists)) != 0 {
+				if len(relations.NamespaceLookup(declared, relations.LookupName(langspec.CSharp, base.Name), exists)) != 0 {
 					return true
 				}
 			}
@@ -196,7 +197,7 @@ func (i *resolverIndex) csharpClassifyBases(source Source, types []model.Type) [
 		}
 		var extends, implemented []model.TypeReference
 		for _, reference := range typ.Extends {
-			result := i.resolveCSharpType(source, typ, relations.Base(reference.Name))
+			result := i.resolveCSharpType(source, typ, relations.LookupName(langspec.CSharp, reference.Name))
 			if result.Status == Resolved && i.kinds[result.Target] == model.Interface {
 				implemented = append(implemented, reference)
 			} else {

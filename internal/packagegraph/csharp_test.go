@@ -153,6 +153,29 @@ namespace Shop.App {
 	}
 }
 
+func TestCSharpMissingGenericReferencesStayUnresolved(t *testing.T) {
+	models := csharpSource(t, "Models.cs", "namespace Models; public class Result { }")
+	consumer := csharpSource(t, "Consumer.cs", `using Models;
+namespace App;
+public class Consumer : Result<int> { public Result<int> Value; }`)
+	graph := javaBuild(t, []Source{models, consumer}, DeclaredTypes)
+	if len(graph.Dependencies) != 0 {
+		t.Fatalf("generic references matched the non-generic declaration: %v", csharpEdges(graph))
+	}
+	want := []relations.Kind{relations.Field, relations.Inheritance}
+	var kinds []relations.Kind
+	for _, diagnostic := range graph.Diagnostics {
+		if diagnostic.Status != Unresolved || diagnostic.Code != "unresolved-type" || diagnostic.Reference != "Result" {
+			t.Fatalf("generic reference diagnostic = %+v", diagnostic)
+		}
+		kinds = append(kinds, diagnostic.Kind)
+	}
+	slices.Sort(kinds)
+	if !slices.Equal(kinds, want) {
+		t.Fatalf("diagnostics = %+v, want one field and one inheritance diagnostic", graph.Diagnostics)
+	}
+}
+
 func TestCSharpBaseListKindsFollowAnalysedDeclarations(t *testing.T) {
 	app := csharpSource(t, "App.cs", `using Shop.Contracts;
 namespace Shop.App {

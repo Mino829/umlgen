@@ -18,7 +18,7 @@ import (
 )
 
 // SchemaVersion identifies the persisted Kotlin source-unit syntax model.
-const SchemaVersion = "kotlin-tree-sitter-v1"
+const SchemaVersion = "kotlin-tree-sitter-v2"
 
 // ParseFile parses one Kotlin source file.
 func ParseFile(path string) (*model.SourceUnit, error) {
@@ -142,9 +142,12 @@ func (p parser) parseType(node *sitter.Node, enclosing, enclosingParameters []st
 		Abstract:   modifiers["abstract"],
 		Final:      modifiers["final"],
 		Sealed:     modifiers["sealed"],
-		Imports:    p.imports,
-		Source:     p.path,
-		Line:       p.line(node),
+		// The expect declaration and its actual ones, one per platform,
+		// declare a single type.
+		Partial: modifiers["expect"] || modifiers["actual"],
+		Imports: p.imports,
+		Source:  p.path,
+		Line:    p.line(node),
 	}
 	if name := firstChild(node, "type_identifier"); name != nil {
 		t.Name = p.text(name)
@@ -186,10 +189,11 @@ func (p parser) parseType(node *sitter.Node, enclosing, enclosingParameters []st
 		p.parsePrimaryConstructor(&t, constructor)
 	}
 	// Without a primary constructor, a class whose secondary constructors call
-	// super(...) may name its superclass without parentheses; Finalize then
-	// moves analysed interfaces to Implements.
-	bareIsAmbiguous := t.Kind == model.Class && node.Kind() == "class_declaration" &&
-		constructor == nil && body != nil && firstChild(body, "secondary_constructor") != nil
+	// super(...) may name its superclass without parentheses, and an expect
+	// class never calls one; Finalize then moves analysed interfaces to
+	// Implements.
+	bareIsAmbiguous := t.Kind == model.Class && (modifiers["expect"] || node.Kind() == "class_declaration" &&
+		constructor == nil && body != nil && firstChild(body, "secondary_constructor") != nil)
 	for i := uint(0); i < node.NamedChildCount(); i++ {
 		specifier := node.NamedChild(i)
 		if specifier.Kind() != "delegation_specifier" {
@@ -573,11 +577,13 @@ func syntaxError(root *sitter.Node, source []byte) (model.SourceSpan, error) {
 	return nodeSpan(root), fmt.Errorf("Kotlin syntax error")
 }
 
-// Finalize orders types by qualified name and moves a parent named without a
-// constructor call (see parseSupertype) from Extends to Implements when it
-// resolves to an analysed interface. Unresolved parents stay where the syntax
-// put them and remain reference diagnostics.
+// Finalize merges the expect and actual declarations of each type, orders
+// types by qualified name and moves a parent named without a constructor call
+// (see parseSupertype) from Extends to Implements when it resolves to an
+// analysed interface. Unresolved parents stay where the syntax put them and
+// remain reference diagnostics.
 func Finalize(types []model.Type) []model.Type {
+	types = mergeParts(types)
 	index := relations.NewIndex(types)
 	for i := range types {
 		t := &types[i]
@@ -588,7 +594,10 @@ func Finalize(types []model.Type) []model.Type {
 		for _, parent := range t.Extends {
 			if name, ok := index.Resolve(*t, parent.Name, relations.Inheritance); ok {
 				if target, ok := index.Type(name); ok && target.Kind == model.Interface {
-					t.Implements = append(slices.Clip(t.Implements), parent)
+					// A merged actual declaration may already implement it.
+					if !slices.ContainsFunc(t.Implements, func(r model.TypeReference) bool { return r.Name == parent.Name }) {
+						t.Implements = append(slices.Clip(t.Implements), parent)
+					}
 					continue
 				}
 			}
@@ -598,4 +607,76 @@ func Finalize(types []model.Type) []model.Type {
 	}
 	sort.Slice(types, func(i, j int) bool { return types[i].QualifiedName() < types[j].QualifiedName() })
 	return types
+}
+
+// mergeParts merges the expect and actual declarations sharing a qualified
+// name into the first of them; members and supertypes they repeat appear
+// once. Other types are kept as they are, and the input is not modified.
+func mergeParts(types []model.Type) []model.Type {
+	merged := make([]model.Type, 0, len(types))
+	parts := make(map[string]int)
+	for _, current := range types {
+		if current.Partial {
+			key := current.QualifiedName()
+			if position, ok := parts[key]; ok {
+				mergePart(&merged[position], current)
+				continue
+			}
+			parts[key] = len(merged)
+			// Merging must never append into a source unit's canonical slices.
+			current.Imports = slices.Clip(current.Imports)
+			current.Fields = slices.Clip(current.Fields)
+			current.Methods = slices.Clip(current.Methods)
+			current.Extends = slices.Clip(current.Extends)
+			current.Implements = slices.Clip(current.Implements)
+			current.EnumValues = slices.Clip(current.EnumValues)
+			current.Stereotypes = slices.Clip(current.Stereotypes)
+		}
+		merged = append(merged, current)
+	}
+	return merged
+}
+
+func mergePart(target *model.Type, part model.Type) {
+	target.Abstract = target.Abstract || part.Abstract
+	target.Sealed = target.Sealed || part.Sealed
+	if target.TypeParameters == "" {
+		target.TypeParameters = part.TypeParameters
+		target.TypeParameterNames = part.TypeParameterNames
+	}
+	target.Stereotypes = appendMissing(target.Stereotypes, part.Stereotypes, func(a, b string) bool { return a == b })
+	target.EnumValues = appendMissing(target.EnumValues, part.EnumValues, func(a, b string) bool { return a == b })
+	target.Fields = appendMissing(target.Fields, part.Fields, func(a, b model.Field) bool { return a.Name == b.Name })
+	target.Methods = appendMissing(target.Methods, part.Methods, sameSignature)
+	sameName := func(a, b model.TypeReference) bool { return a.Name == b.Name }
+	target.Extends = appendMissing(target.Extends, part.Extends, sameName)
+	target.Implements = appendMissing(target.Implements, part.Implements, sameName)
+	// An actual declaration resolves names with its own file's imports.
+	target.Imports = appendMissing(target.Imports, part.Imports, func(a, b model.Import) bool { return a == b })
+	// Parts from files with different changes mean the type existed before
+	// and still exists, so it was modified regardless of merge order.
+	if part.Change != target.Change {
+		target.Change = model.Modified
+	}
+}
+
+func appendMissing[T any](target, additions []T, same func(T, T) bool) []T {
+	for _, addition := range additions {
+		if !slices.ContainsFunc(target, func(existing T) bool { return same(existing, addition) }) {
+			target = append(target, addition)
+		}
+	}
+	return target
+}
+
+func sameSignature(a, b model.Method) bool {
+	if a.Name != b.Name || a.ReturnType != b.ReturnType || a.Constructor != b.Constructor || len(a.Parameters) != len(b.Parameters) {
+		return false
+	}
+	for i := range a.Parameters {
+		if a.Parameters[i].Type != b.Parameters[i].Type {
+			return false
+		}
+	}
+	return true
 }

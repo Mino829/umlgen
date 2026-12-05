@@ -3,6 +3,7 @@ package relations
 import (
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -59,6 +60,17 @@ type ReferenceDiagnostic struct {
 	Target    string
 	Evidence  Evidence
 	Status    ReferenceStatus
+
+	lookupName string
+}
+
+// LookupName returns the resolver key, which can include generic arity even
+// when Reference contains only the displayed name.
+func (d ReferenceDiagnostic) LookupName() string {
+	if d.lookupName != "" {
+		return d.lookupName
+	}
+	return d.Reference
 }
 
 // Input separates the selected class declarations from the complete parsed
@@ -129,11 +141,11 @@ func (i *Index) Declaring(owner model.Type) *Index {
 }
 
 func (i *Index) Resolve(owner model.Type, reference string, kind Kind) (string, bool) {
-	reference = Base(reference)
 	language := langspec.ForExtension(owner.Source)
-	if reference == "" || language.IsBuiltinType(reference) || isTypeParameter(owner, reference) {
+	if name := bare(Base(reference)); name == "" || language.IsBuiltinType(name) || isTypeParameter(owner, name) {
 		return "", false
 	}
+	reference = LookupName(language, reference)
 	if language != nil && language.Namespaces {
 		if names := NamespaceLookup(owner, reference, i.has); len(names) == 1 {
 			return names[0], true
@@ -335,21 +347,27 @@ func build(types, known []model.Type, explain bool, resolve func(model.Type, str
 	}
 	var diagnostics []ReferenceDiagnostic
 	var references []ReferenceDiagnostic
-	capture := func(owner model.Type, ref, target string, kind Kind, evidence Evidence) {
+	capture := func(owner model.Type, language *langspec.Spec, ref, target string, kind Kind, evidence Evidence) {
 		if captureReferences {
+			lookup := LookupName(language, ref)
 			references = append(references, ReferenceDiagnostic{
-				From: owner.QualifiedName(), Kind: kind, Reference: ref,
+				From: owner.QualifiedName(), Kind: kind, Reference: bare(lookup), lookupName: lookup,
 				Target: target, Evidence: evidence, Status: StatusOutsideDiagram,
 			})
 		}
 	}
 	var seenDiagnostics map[ReferenceDiagnostic]bool
-	diagnose := func(owner model.Type, ref string, kind Kind, evidence Evidence) {
-		if !explain || ref == "" || langspec.ForExtension(owner.Source).IsBuiltinType(Base(ref)) || isTypeParameter(owner, Base(ref)) {
+	diagnose := func(owner model.Type, language *langspec.Spec, ref string, kind Kind, evidence Evidence) {
+		if !explain {
+			return
+		}
+		lookup := LookupName(language, ref)
+		name := bare(lookup)
+		if name == "" || language.IsBuiltinType(name) || isTypeParameter(owner, name) {
 			return
 		}
 		diagnostic := ReferenceDiagnostic{
-			From: owner.QualifiedName(), Kind: kind, Reference: ref,
+			From: owner.QualifiedName(), Kind: kind, Reference: name, lookupName: lookup,
 			Evidence: evidence, Status: StatusUnresolved,
 		}
 		if target, ok := knownResolve(owner, ref, kind, evidence.Inferred); ok {
@@ -392,13 +410,13 @@ func build(types, known []model.Type, explain bool, resolve func(model.Type, str
 			}
 			target, ok := resolve(owner, ref, kind, evidence.Inferred)
 			if !ok {
-				diagnose(owner, ref, kind, evidence)
+				diagnose(owner, language, ref, kind, evidence)
 				continue
 			}
 			if target == owner.QualifiedName() {
 				continue
 			}
-			capture(owner, ref, target, kind, evidence)
+			capture(owner, language, ref, target, kind, evidence)
 			store(Relation{
 				From: owner.QualifiedName(), To: target, Kind: kind,
 				Label: label, Multiplicity: multiplicity,
@@ -423,7 +441,7 @@ func build(types, known []model.Type, explain bool, resolve func(model.Type, str
 					evidence = locateEvidence(t, evidence)
 				}
 				if target, ok := resolve(t, parent.Name, parents.kind, parent.Inferred); ok && target != t.QualifiedName() {
-					capture(t, Base(parent.Name), target, parents.kind, evidence)
+					capture(t, language, parent.Name, target, parents.kind, evidence)
 					relation := Relation{From: t.QualifiedName(), To: target, Kind: parents.kind}
 					store(relation, evidence)
 					if explain && parent.Inferred {
@@ -437,7 +455,7 @@ func build(types, known []model.Type, explain bool, resolve func(model.Type, str
 						}
 					}
 				} else if !ok {
-					diagnose(t, Base(parent.Name), parents.kind, evidence)
+					diagnose(t, language, parent.Name, parents.kind, evidence)
 				}
 			}
 		}
@@ -521,8 +539,9 @@ func locateEvidence(owner model.Type, evidence Evidence) Evidence {
 	return evidence
 }
 
-// extractReferences extracts type names from annotation text. Python's parser keeps
-// Literal values quoted but unquotes string forward references.
+// extractReferences returns type names, ignoring Python Literal values.
+// In languages with GenericArity, names with type arguments carry their
+// arity suffix so the resolver can distinguish otherwise identical names.
 func extractReferences(language *langspec.Spec, text string, imports []model.Import) []string {
 	runes := []rune(text)
 	var result []string
@@ -555,11 +574,64 @@ func extractReferences(language *langspec.Spec, text string, imports []model.Imp
 				continue
 			}
 		}
-		if !typeKeyword(language, word) {
-			result = append(result, word)
+		if typeKeyword(language, word) {
+			continue
 		}
+		if language != nil && language.GenericArity {
+			next := pos
+			for next < len(runes) && unicode.IsSpace(runes[next]) {
+				next++
+			}
+			if next < len(runes) && runes[next] == '<' {
+				word += "`" + strconv.Itoa(genericArity(string(runes[next:])))
+			}
+		}
+		result = append(result, word)
 	}
 	return result
+}
+
+// LookupName returns the declared name a type reference denotes: Base(text),
+// followed by "`N" for N type arguments in a language with GenericArity.
+func LookupName(language *langspec.Spec, text string) string {
+	name := Base(text)
+	if language != nil && language.GenericArity {
+		if arity := genericArity(text); arity != 0 {
+			name += "`" + strconv.Itoa(arity)
+		}
+	}
+	return name
+}
+
+// genericArity counts the arguments of the first type argument list in
+// text: one more than its top-level commas, so Result<,> has two.
+func genericArity(text string) int {
+	open := strings.IndexByte(text, '<')
+	if open < 0 {
+		return 0
+	}
+	depth, arity := 0, 1
+	for _, r := range text[open:] {
+		switch r {
+		case '<', '(', '[':
+			depth++
+		case '>', ')', ']':
+			if depth--; depth == 0 {
+				return arity
+			}
+		case ',':
+			if depth == 1 {
+				arity++
+			}
+		}
+	}
+	return arity
+}
+
+// bare strips the arity of a lookup name, giving the name as written.
+func bare(name string) string {
+	name, _, _ = strings.Cut(name, "`")
+	return name
 }
 
 // skipPythonLiteral consumes the value list, without treating brackets inside

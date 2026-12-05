@@ -214,8 +214,9 @@ func (b *graphBuilder) addTypes(index *resolverIndex, source Source) {
 	tokens := make(map[Target]string)
 	targets := make(map[string]resolutionResult)
 	resolveType := resolvers[source.Unit.Language].resolveType
+	language := langspec.ByName(source.Unit.Language)
 	resolve := func(owner model.Type, reference string, kind relations.Kind, inferred bool) (string, bool) {
-		reference = relations.Base(reference)
+		reference = relations.LookupName(language, reference)
 		key := lookupKey(owner.QualifiedName(), reference, kind, inferred)
 		result, exists := resolved[key]
 		if !exists {
@@ -254,7 +255,7 @@ func (b *graphBuilder) addTypes(index *resolverIndex, source Source) {
 	analysis := relations.AnalyzeWithResolver(types, resolve)
 	from, file := packageID(source), sourceFile(source)
 	for _, diagnostic := range analysis.Diagnostics {
-		result := resolved[lookupKey(diagnostic.From, diagnostic.Reference, diagnostic.Kind, diagnostic.Evidence.Inferred)]
+		result := resolved[lookupKey(diagnostic.From, diagnostic.LookupName(), diagnostic.Kind, diagnostic.Evidence.Inferred)]
 		b.addDiagnostic(Diagnostic{
 			From: from, Status: result.Status, Code: string(result.Status) + "-type", Reference: diagnostic.Reference,
 			File: file, Line: diagnostic.Evidence.Line, Kind: diagnostic.Kind,
