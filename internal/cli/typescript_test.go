@@ -42,6 +42,65 @@ func TestTypeScriptFixtureGoldenDiagrams(t *testing.T) {
 	}
 }
 
+func TestTypeScriptLiteralTypesDoNotCreateRelationships(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("UMLGEN_CACHE_DIR", filepath.Join(t.TempDir(), "cache"))
+	packageCLIWrite(t, filepath.Join(root, "package.json"), `{"name":"app"}`)
+	packageCLIWrite(t, filepath.Join(root, "models", "types.ts"), `
+export class Customer {}
+export class Address {}
+export class Actual { id: string }
+`)
+	packageCLIWrite(t, filepath.Join(root, "service", "events.ts"), `
+import { Customer, Address, Actual } from "../models/types";
+declare const UnknownKey: unique symbol;
+export interface Events {
+    tag: "Customer" | 'UnknownTag';
+    meta: { Customer?: Actual; "Address": Actual; [UnknownKey]: number };
+    path: `+"`Address/${Actual['id']}/Customer`"+`;
+    transform(value: "Customer" | Actual): 'Address' | Actual;
+}
+`)
+
+	for _, mode := range []struct {
+		name  string
+		flags []string
+	}{
+		{"cold", nil},
+		{"warm", nil},
+		{"uncached", []string{"--no-cache"}},
+	} {
+		t.Run(mode.name, func(t *testing.T) {
+			out := filepath.Join(t.TempDir(), "class.puml")
+			args := []string{"class", root, "--language", "typescript", "--explain", "-o", out}
+			class := packageCLISuccess(t, append(args, mode.flags...)...)
+			for _, want := range []string{
+				`app/service/events.Events -> app/models/types.Actual [field, label="meta"`,
+				`app/service/events.Events -> app/models/types.Actual [field, label="path"`,
+				`app/service/events.Events -> app/models/types.Actual [parameter, label="transform(value)"`,
+				`app/service/events.Events -> app/models/types.Actual [return, label="transform"`,
+			} {
+				if !strings.Contains(class.stdout, want) {
+					t.Errorf("explanation lacks %q:\n%s", want, class.stdout)
+				}
+			}
+			diagram := packageCLIRead(t, out)
+			if !strings.Contains(diagram, "tag: <U+0022>Customer<U+0022>") {
+				t.Errorf("literal value disappeared from the displayed type:\n%s", diagram)
+			}
+			if strings.Contains(class.stdout, "Events -> app/models/types.Customer") ||
+				strings.Contains(class.stdout, "Events -> app/models/types.Address") ||
+				strings.Contains(class.stdout, "Events [field, unresolved]") {
+				t.Errorf("literal text became a relationship or diagnostic:\n%s", class.stdout)
+			}
+		})
+	}
+
+	out := filepath.Join(t.TempDir(), "package.puml")
+	packageCLISuccess(t, "package", root, "--language", "typescript", "--dependency-source", "declared-types", "-o", out)
+	packageCLIRequireEdge(t, packageCLIRead(t, out), "app/service", "app/models", 4, 0)
+}
+
 func TestTypeScriptAutoDetectionAndExcludedFiles(t *testing.T) {
 	root := t.TempDir()
 	packageCLIWrite(t, filepath.Join(root, "tsconfig.json"), "{}")

@@ -149,6 +149,11 @@ var (
 	)
 )
 
+// IsPythonLiteral recognizes the type form whose arguments are values.
+func IsPythonLiteral(name string) bool {
+	return name == "Literal" || name == "typing.Literal" || name == "typing_extensions.Literal"
+}
+
 var (
 	Java = &Spec{
 		Name:             "java",

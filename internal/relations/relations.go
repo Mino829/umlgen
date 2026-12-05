@@ -379,11 +379,14 @@ func build(types, known []model.Type, explain bool, resolve func(model.Type, str
 		}
 		unique[key] = r
 	}
-	add := func(owner model.Type, language *langspec.Spec, raw string, kind Kind, label, multiplicity string, evidence Evidence) {
+	add := func(owner model.Type, language *langspec.Spec, refText string, kind Kind, label, multiplicity string, evidence Evidence) {
 		if explain {
 			evidence = locateEvidence(owner, evidence)
 		}
-		for _, ref := range References(language, raw) {
+		if refText == "" {
+			refText = evidence.Type
+		}
+		for _, ref := range extractReferences(language, refText, owner.Imports) {
 			if isTypeParameter(owner, ref) {
 				continue
 			}
@@ -439,7 +442,7 @@ func build(types, known []model.Type, explain bool, resolve func(model.Type, str
 			}
 		}
 		for _, field := range t.Fields {
-			add(t, language, field.Type, Field, field.Name, Multiplicity(language, field.Type), Evidence{
+			add(t, language, field.TypeReferenceText, Field, field.Name, Multiplicity(language, field.Type), Evidence{
 				Member: field.Name, Type: field.Type, Source: field.Source, Line: field.Line, Inferred: field.Inferred,
 			})
 		}
@@ -465,12 +468,12 @@ func build(types, known []model.Type, explain bool, resolve func(model.Type, str
 				if explain {
 					parameterMember = parameter.Name + " of " + member
 				}
-				add(methodOwner, language, parameter.Type, Parameter, method.Name+"("+parameter.Name+")", Multiplicity(language, parameter.Type), Evidence{
+				add(methodOwner, language, parameter.TypeReferenceText, Parameter, method.Name+"("+parameter.Name+")", Multiplicity(language, parameter.Type), Evidence{
 					Member: parameterMember, Type: parameter.Type, Source: method.Source, Line: parameter.Line,
 				})
 			}
 			if !method.Constructor {
-				add(methodOwner, language, method.ReturnType, Return, method.Name, Multiplicity(language, method.ReturnType), Evidence{
+				add(methodOwner, language, method.ReturnReferenceText, Return, method.Name, Multiplicity(language, method.ReturnType), Evidence{
 					Member: member, Type: method.ReturnType, Source: method.Source, Line: method.Line,
 				})
 			}
@@ -518,12 +521,16 @@ func locateEvidence(owner model.Type, evidence Evidence) Evidence {
 	return evidence
 }
 
-// References returns the type names in text, skipping builtin types of
-// language (any registered language when nil) and wildcard keywords.
-func References(language *langspec.Spec, text string) []string {
+// extractReferences extracts type names from annotation text. Python's parser keeps
+// Literal values quoted but unquotes string forward references.
+func extractReferences(language *langspec.Spec, text string, imports []model.Import) []string {
 	runes := []rune(text)
 	var result []string
 	for pos := 0; pos < len(runes); {
+		if language == langspec.Python && (runes[pos] == '\'' || runes[pos] == '"') {
+			pos = skipPythonString(runes, pos)
+			continue
+		}
 		if !unicode.IsLetter(runes[pos]) && runes[pos] != '_' && runes[pos] != '$' {
 			pos++
 			continue
@@ -534,11 +541,64 @@ func References(language *langspec.Spec, text string) []string {
 			pos++
 		}
 		word := string(runes[start:pos])
+		if language == langspec.Python {
+			if pos < len(runes) && (runes[pos] == '\'' || runes[pos] == '"') {
+				// A string prefix (r, u, b, ...) is part of its value.
+				continue
+			}
+			next := pos
+			for next < len(runes) && unicode.IsSpace(runes[next]) {
+				next++
+			}
+			if next < len(runes) && runes[next] == '[' && langspec.IsPythonLiteral(model.AliasedImportName(word, imports)) {
+				pos = skipPythonLiteral(runes, next)
+				continue
+			}
+		}
 		if !typeKeyword(language, word) {
 			result = append(result, word)
 		}
 	}
 	return result
+}
+
+// skipPythonLiteral consumes the value list, without treating brackets inside
+// strings as delimiters. The values may also be enum members or nested literals.
+func skipPythonLiteral(text []rune, start int) int {
+	depth := 1
+	for pos := start + 1; pos < len(text); {
+		switch text[pos] {
+		case '\'', '"':
+			pos = skipPythonString(text, pos)
+			continue
+		case '[':
+			depth++
+		case ']':
+			depth--
+			if depth == 0 {
+				return pos + 1
+			}
+		}
+		pos++
+	}
+	return len(text)
+}
+
+func skipPythonString(text []rune, start int) int {
+	quote, width := text[start], 1
+	if start+2 < len(text) && text[start+1] == quote && text[start+2] == quote {
+		width = 3
+	}
+	for pos := start + width; pos < len(text); pos++ {
+		if text[pos] == '\\' {
+			pos++
+			continue
+		}
+		if text[pos] == quote && (width == 1 || pos+2 < len(text) && text[pos+1] == quote && text[pos+2] == quote) {
+			return pos + width
+		}
+	}
+	return len(text)
 }
 
 func Base(text string) string {

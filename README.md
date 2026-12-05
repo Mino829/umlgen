@@ -1152,6 +1152,7 @@ TypeScriptの宣言構文はTree-sitterのTypeScript／TSX文法（`.ts`／`.tsx
 - class、abstract class、interface、enum（`const enum`を含む）、namespace内の宣言（`Outer.Inner.Type`と表示）、`declare class`を図にする
 - フィールド（constructorの`private`／`public`／`protected`／`readonly`付き引数プロパティを含む）、メソッド、getter／setter、constructor、static、abstract、可視性（`#private`は`-`）、generic型パラメーターを反映する。overloadは宣言したシグネチャを表示し、実装シグネチャは省略する
 - `extends`は継承、`implements`は実装、interfaceの`extends`は継承として表示する。**構造的に互換なだけのclassから実装関係は推定しない**（明示した`implements`のみ）
+- 文字列リテラルやobject型のプロパティ名は型への関係に含めない。テンプレートリテラル型では `${...}` 内の型参照だけを使う
 - `T[]`・`Array<T>`・`ReadonlyArray<T>`・`Set`・`Map`・`Record`などは多重度`*`、`T | undefined`・`T | null`と省略可能なプロパティ・引数（`name?: T`は`T | undefined`と表示）は`0..1`
 - importは相対パス（`./x`、`../y`、`.ts`／`.tsx`／`index.ts`の補完、`./x.js`のような`.js`表記）と、`tsconfig.json`の`baseUrl`／`paths`（`extends`はリポジトリ内のパス指定だけをたどる。リポジトリ外では指定した対象ディレクトリ内だけ。symlinkの設定ファイルや、symlinkのディレクトリを経由して対象・リポジトリの外に出る設定ファイルは読まない）で解決する。相互に`export *`し合う循環したmoduleは、循環内の名前を互いにexportするものとして解決する。それ以外のpackage名（`react`、`@scope/pkg`）は外部とし、`package.json`の`exports`や`node_modules`は読まない
 - default／named／namespace import、`import x = require()`、`export { X } from`・`export * from`・`export * as ns from`による再export（barrel）、`export default`、`export { A as B }`をたどって参照先の宣言を特定する。複数の`export *`が同名を公開する曖昧な場合は解決しない
@@ -1217,6 +1218,7 @@ umlgen class . --language python --focus shop.service.orders.OrderService --expl
 - メソッド内の`self.x: Foo = ...`は注釈どおりの属性です。`self.x = Foo()`（大文字で始まるclassの呼び出し）と、注釈付きの引数をそのまま代入する`self.x = repo`は推定（Inferred）の属性として表示し、`--explain`・関係レポート・package図では推定として区別します。同じ属性へ異なる型を代入する場合と、`make_repo()`のような関数呼び出しは型を付けません。
 - `@staticmethod`・`@classmethod`はstaticメソッド（`self`／`cls`は引数に含めない）、`@property`・`@cached_property`は属性、`@abstractmethod`はabstractメソッドです。`@overload`の宣言とsetter／deleterは重ねて表示しません。`__init__`はコンストラクター、`_name`はprotected、`__name`（dunderを除く）はprivateです。
 - `Optional[X]`・`X | None`は多重度`0..1`、`list[X]`・`List[X]`・`Sequence[X]`・`set[X]`・`tuple[X, ...]`・`dict[K, X]`などは`*`です（`list[X] | None`は`*`）。`'Foo'`のような文字列の前方参照は引用符を外して解決し、`Annotated[X, ...]`は`X`として表示します。
+- `Literal["Foo"]` の引数は値なので関係線を作りません。型の前方参照 `"Foo"` は従来どおり解決します。
 - 入れ子のclassは`Outer.Inner`として表示します。
 
 現在、次の要素はPythonの解析対象外です。

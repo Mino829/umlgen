@@ -20,7 +20,7 @@ import (
 )
 
 // SchemaVersion identifies the persisted TypeScript source-unit syntax model.
-const SchemaVersion = "typescript-tree-sitter-v2"
+const SchemaVersion = "typescript-tree-sitter-v3"
 
 // ParseFile parses a TypeScript or TSX file.
 func ParseFile(path string) (*model.SourceUnit, error) {
@@ -504,13 +504,15 @@ func (p *fileParser) field(t *model.Type, member *sitter.Node, visibility model.
 	if name == "" {
 		return
 	}
+	typ, refs := p.annotation(member.ChildByFieldName("type"), hasToken(member, "?"))
 	t.Fields = append(t.Fields, model.Field{
-		Name:       name,
-		Type:       p.annotation(member.ChildByFieldName("type"), hasToken(member, "?")),
-		Visibility: visibility,
-		Static:     static,
-		Source:     p.path,
-		Line:       line(member),
+		Name:              name,
+		Type:              typ,
+		TypeReferenceText: refs,
+		Visibility:        visibility,
+		Static:            static,
+		Source:            p.path,
+		Line:              line(member),
 	})
 }
 
@@ -521,13 +523,13 @@ func (p *fileParser) method(t *model.Type, member *sitter.Node, visibility model
 		Constructor: name == "constructor" && t.Kind == model.Class,
 		Visibility:  visibility,
 		Parameters:  p.parameters(member.ChildByFieldName("parameters")),
-		ReturnType:  p.annotation(member.ChildByFieldName("return_type"), false),
 		Source:      p.path,
 		Line:        line(member),
 	}
 	if m.Constructor {
 		m.Name = t.Name
-		m.ReturnType = ""
+	} else {
+		m.ReturnType, m.ReturnReferenceText = p.annotation(member.ChildByFieldName("return_type"), false)
 	}
 	m.TypeParameterNames = t.TypeParameterNames
 	if parameters := member.ChildByFieldName("type_parameters"); parameters != nil {
@@ -550,10 +552,12 @@ func (p *fileParser) parameters(list *sitter.Node) []model.Parameter {
 		if name == "" || name == "this" {
 			continue
 		}
+		typ, refs := p.annotation(parameter.ChildByFieldName("type"), parameter.Kind() == "optional_parameter")
 		result = append(result, model.Parameter{
-			Name: name,
-			Type: p.annotation(parameter.ChildByFieldName("type"), parameter.Kind() == "optional_parameter"),
-			Line: line(parameter),
+			Name:              name,
+			Type:              typ,
+			TypeReferenceText: refs,
+			Line:              line(parameter),
 		})
 	}
 	return result
@@ -596,28 +600,72 @@ func (p *fileParser) parameterProperties(t *model.Type, constructor *sitter.Node
 		if name == "" {
 			continue
 		}
+		typ, refs := p.annotation(parameter.ChildByFieldName("type"), parameter.Kind() == "optional_parameter")
 		t.Fields = append(t.Fields, model.Field{
-			Name:       name,
-			Type:       p.annotation(parameter.ChildByFieldName("type"), parameter.Kind() == "optional_parameter"),
-			Visibility: visibility,
-			Source:     p.path,
-			Line:       line(parameter),
+			Name:              name,
+			Type:              typ,
+			TypeReferenceText: refs,
+			Visibility:        visibility,
+			Source:            p.path,
+			Line:              line(parameter),
 		})
 	}
 }
 
-// annotation returns the type of a ": T" annotation. An optional declaration
-// adds "| undefined" unless the type already admits undefined.
-func (p *fileParser) annotation(node *sitter.Node, optional bool) string {
+// annotation returns the displayed type and, if different, the text used to
+// extract relationships. Optional declarations display "| undefined".
+func (p *fileParser) annotation(node *sitter.Node, optional bool) (string, string) {
 	if node == nil {
-		return ""
+		return "", ""
 	}
-	text := compact(p.text(node))
-	text = strings.TrimSpace(strings.TrimPrefix(text, ":"))
+	raw := p.text(node)
+	text := strings.TrimSpace(strings.TrimPrefix(compact(raw), ":"))
 	if optional && text != "" && !admitsUndefined(text) {
 		text += " | undefined"
 	}
-	return text
+	if !strings.ContainsAny(raw, "'\"`{/") {
+		return text, ""
+	}
+	return text, p.annotationReferenceText(node)
+}
+
+// annotationReferenceText masks values and object member names using the parsed
+// tree, leaving type expressions, including template substitutions, intact.
+func (p *fileParser) annotationReferenceText(node *sitter.Node) string {
+	var out strings.Builder
+	start := node.StartByte()
+	mask := func(value *sitter.Node) {
+		out.Write(p.source[start:value.StartByte()])
+		out.WriteByte(' ')
+		start = value.EndByte()
+	}
+	var visit func(*sitter.Node)
+	visit = func(current *sitter.Node) {
+		var key *sitter.Node
+		switch current.Kind() {
+		case "string", "string_fragment", "escape_sequence", "comment":
+			mask(current)
+			return
+		case "template_type":
+			mask(current.Child(0)) // "${" is syntax, not an identifier.
+		case "property_signature", "method_signature", "index_signature":
+			key = current.ChildByFieldName("name")
+		}
+		for i := uint(0); i < current.NamedChildCount(); i++ {
+			child := current.NamedChild(i)
+			if key != nil && child.Id() == key.Id() {
+				mask(child)
+			} else {
+				visit(child)
+			}
+		}
+	}
+	visit(node)
+	if out.Len() == 0 {
+		return ""
+	}
+	out.Write(p.source[start:node.EndByte()])
+	return out.String()
 }
 
 func admitsUndefined(text string) bool {
