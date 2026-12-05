@@ -19,7 +19,7 @@ import (
 	sourcefiles "github.com/Mino829/umlgen/internal/scanner"
 )
 
-const SchemaVersion = "go-ast-v8"
+const SchemaVersion = "go-ast-v9"
 
 func ParseFile(path string) (*model.SourceUnit, error) {
 	source, err := sourcefiles.ReadSource(path)
@@ -131,8 +131,8 @@ func parseType(spec *ast.TypeSpec, fset *token.FileSet, pkg, path string, import
 		parseInterface(&t, declared, fset)
 	default:
 		t.Fields = append(t.Fields, model.Field{
-			Name: "value", Type: expressionText(fset, spec.Type), Visibility: model.Private,
-			Source: path, Line: fset.PositionFor(spec.Pos(), false).Line,
+			Name: "value", Type: expressionText(fset, spec.Type), TypeReferenceText: referenceText(spec.Type),
+			Visibility: model.Private, Source: path, Line: fset.PositionFor(spec.Pos(), false).Line,
 		})
 	}
 	return t
@@ -147,9 +147,10 @@ func parseStruct(t *model.Type, declared *ast.StructType, fset *token.FileSet) {
 			})
 			continue
 		}
+		reference := referenceText(field.Type)
 		for _, name := range field.Names {
 			t.Fields = append(t.Fields, model.Field{
-				Name: name.Name, Type: fieldType, Visibility: visibility(name.Name),
+				Name: name.Name, Type: fieldType, TypeReferenceText: reference, Visibility: visibility(name.Name),
 				Source: t.Source, Line: fset.PositionFor(name.Pos(), false).Line,
 			})
 		}
@@ -179,11 +180,12 @@ func parseInterface(t *model.Type, declared *ast.InterfaceType, fset *token.File
 }
 
 func parseMethod(name string, function *ast.FuncType, fset *token.FileSet, source string, position token.Pos) model.Method {
+	returnType, returnReferenceText := parseResults(function.Results, fset)
 	return model.Method{
 		Name: name, Visibility: visibility(name),
 		Source: source, Line: fset.PositionFor(position, false).Line,
 		Parameters: parseParameters(function.Params, fset),
-		ReturnType: parseResults(function.Results, fset),
+		ReturnType: returnType, ReturnReferenceText: returnReferenceText,
 	}
 }
 
@@ -195,42 +197,103 @@ func parseParameters(fields *ast.FieldList, fset *token.FileSet) []model.Paramet
 	unnamed := 0
 	for _, field := range fields.List {
 		parameterType := expressionText(fset, field.Type)
+		reference := referenceText(field.Type)
 		if len(field.Names) == 0 {
 			unnamed++
 			result = append(result, model.Parameter{
-				Name: fmt.Sprintf("arg%d", unnamed), Type: parameterType,
+				Name: fmt.Sprintf("arg%d", unnamed), Type: parameterType, TypeReferenceText: reference,
 				Line: fset.PositionFor(field.Type.Pos(), false).Line,
 			})
 			continue
 		}
 		for _, name := range field.Names {
 			result = append(result, model.Parameter{
-				Name: name.Name, Type: parameterType, Line: fset.PositionFor(name.Pos(), false).Line,
+				Name: name.Name, Type: parameterType, TypeReferenceText: reference,
+				Line: fset.PositionFor(name.Pos(), false).Line,
 			})
 		}
 	}
 	return result
 }
 
-func parseResults(fields *ast.FieldList, fset *token.FileSet) string {
+// parseResults returns the displayed result types and, when a result type
+// holds names that are no type references, the text to extract them from.
+func parseResults(fields *ast.FieldList, fset *token.FileSet) (string, string) {
 	if fields == nil || len(fields.List) == 0 {
-		return ""
+		return "", ""
 	}
-	var result []string
+	var result, references []string
+	masked := false
 	for _, field := range fields.List {
 		resultType := expressionText(fset, field.Type)
+		reference := referenceText(field.Type)
+		if reference == "" {
+			reference = resultType
+		} else {
+			masked = true
+		}
 		count := len(field.Names)
 		if count == 0 {
 			count = 1
 		}
 		for range count {
 			result = append(result, resultType)
+			references = append(references, reference)
 		}
 	}
-	if len(result) == 1 {
-		return result[0]
+	text := ""
+	if masked {
+		text = strings.Join(references, " ")
 	}
-	return "(" + strings.Join(result, ", ") + ")"
+	if len(result) == 1 {
+		return result[0], text
+	}
+	return "(" + strings.Join(result, ", ") + ")", text
+}
+
+// referenceText returns the names of the types expression refers to, space
+// separated, when its displayed text also holds names that denote no type:
+// parameter and result names of function types, field names and tags of
+// struct types, method names of interface types and array lengths. Composite
+// type literals contribute their keyword, so the text is never empty. It
+// returns "" when the displayed text names types only.
+func referenceText(expression ast.Expr) string {
+	var names []string
+	masked := false
+	var visit func(ast.Node) bool
+	visit = func(node ast.Node) bool {
+		switch node := node.(type) {
+		case *ast.Field:
+			masked = masked || len(node.Names) != 0 || node.Tag != nil
+			ast.Inspect(node.Type, visit)
+			return false
+		case *ast.ArrayType:
+			if node.Len != nil {
+				masked = true
+				ast.Inspect(node.Elt, visit)
+				return false
+			}
+		case *ast.FuncType:
+			names = append(names, "func")
+		case *ast.StructType:
+			names = append(names, "struct")
+		case *ast.InterfaceType:
+			names = append(names, "interface")
+		case *ast.SelectorExpr:
+			if qualifier, ok := node.X.(*ast.Ident); ok {
+				names = append(names, qualifier.Name+"."+node.Sel.Name)
+			}
+			return false
+		case *ast.Ident:
+			names = append(names, node.Name)
+		}
+		return true
+	}
+	ast.Inspect(expression, visit)
+	if !masked {
+		return ""
+	}
+	return strings.Join(names, " ")
 }
 
 func parseImports(file *ast.File, fset *token.FileSet) []model.Import {

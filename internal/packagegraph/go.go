@@ -107,12 +107,18 @@ func (i *resolverIndex) goCanonicalType(source Source, reference string) resolut
 	return i.goTypesFromPackages(packages, reference)
 }
 
+// goTypesInPackage returns the declarations of name in package id. An alias
+// binds as itself, as a TypeScript alias of no class does: it is no diagram
+// node, but its package is a dependency.
 func (i *resolverIndex) goTypesInPackage(id PackageID, name string) []Target {
 	var targets []Target
 	for _, target := range i.types[qualifiedName{Language: "go", Name: name}] {
 		if target.Package == id {
 			targets = append(targets, target)
 		}
+	}
+	if alias := (Target{Package: id, Type: name}); len(targets) == 0 && i.isAlias(alias) {
+		targets = append(targets, alias)
 	}
 	return targets
 }

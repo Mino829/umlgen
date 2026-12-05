@@ -297,14 +297,15 @@ func TestPackageDiffExternalReferencesDoNotBlockRemoval(t *testing.T) {
 			// The JDK import is external; Model is ambiguous only because the
 			// unknown on-demand import may also declare it, and still reaches b.
 			after := "package a;\nimport java.time.Instant;\nimport b.*;\nimport missing.*;\nclass First { Instant at; Model model; }\n"
-			// Go removes both edges first; a later selector reaching b through an
-			// unindexed alias declaration may denote any package again.
+			// Go removes both edges first; a later selector reaching b without
+			// an analyzed declaration may denote any package again, while one
+			// naming an analyzed alias binds to b.
 			reaching := ""
 			if language == "go" {
 				first = filepath.Join(root, "a", "first.go")
 				before = "package a\nimport (\n    \"time\"\n    \"example.test/diff/b\"\n    \"example.test/diff/c\"\n)\ntype First struct {\n    At time.Time\n    Model b.Model\n    Other c.Other\n}\n"
 				after = "package a\nimport \"time\"\ntype First struct {\n    At time.Time\n}\n"
-				reaching = "package a\nimport (\n    \"time\"\n    \"example.test/diff/b\"\n)\ntype First struct {\n    At time.Time\n    Model b.Alias\n}\n"
+				reaching = "package a\nimport (\n    \"time\"\n    \"example.test/diff/b\"\n)\ntype First struct {\n    At time.Time\n    Model b.%s\n}\n"
 			}
 			packageCLIWrite(t, first, before)
 			packageDiffSource(t, root, language, "b", "Model", "")
@@ -337,11 +338,16 @@ func TestPackageDiffExternalReferencesDoNotBlockRemoval(t *testing.T) {
 			if reaching == "" {
 				return
 			}
-			packageCLIWrite(t, first, reaching)
-			packageCLIWrite(t, filepath.Join(root, "b", "alias.go"), "package b\ntype Alias = Model\n")
-			last := packageDiffCommit(t, root, "reference b through an alias")
+			packageCLIWrite(t, first, fmt.Sprintf(reaching, "Missing"))
+			last := packageDiffCommit(t, root, "reference b through an undeclared name")
 			if toB, toC = kinds(base + ".." + last); toB != "uncertain; incomplete analysis" || toC != "uncertain; incomplete analysis" {
 				t.Errorf("selector reaching b proved removals: a -> b %q, a -> c %q", toB, toC)
+			}
+			packageCLIWrite(t, first, fmt.Sprintf(reaching, "Alias"))
+			packageCLIWrite(t, filepath.Join(root, "b", "alias.go"), "package b\ntype Alias = Model\n")
+			last = packageDiffCommit(t, root, "reference b through an alias")
+			if toB, toC = kinds(base + ".." + last); toB != "modified evidence; edge retained" || toC != "removed" {
+				t.Errorf("alias selector: a -> b %q, a -> c %q", toB, toC)
 			}
 		})
 	}

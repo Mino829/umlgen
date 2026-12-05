@@ -1024,3 +1024,60 @@ func (s *Stack[T]) Push(item T) {}
 		}
 	}
 }
+
+func TestNamesInTypeLiteralsAreNoReferences(t *testing.T) {
+	unit, err := ParseSource("command.go", []byte(`package sample
+import "io"
+type Command struct {
+	Run func(cmd *Command, args []string) error
+	called struct {
+		name   string
+		target *Target `+"`json:\"target\"`"+`
+	}
+	buffer [size]Event
+	hook   interface{ Handle(event Event) }
+	Valid  []Completion
+	Done   CompletionFunc
+}
+type Target struct{}
+type Event struct{}
+type PositionalArgs func(cmd *Command, args []string) error
+type Completion = string
+type CompletionFunc = func(cmd *Command, toComplete string) ([]Completion, error)
+func (c *Command) SetHelp(f func(c *Command, w io.Writer)) (next func(name string) Target) { return nil }
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	types := unit.Types
+	analysis := relations.Analyze(relations.Input{Types: Finalize(types), Known: types}, true)
+	diagnostics := map[string]relations.ReferenceStatus{}
+	for _, diagnostic := range analysis.Diagnostics {
+		diagnostics[diagnostic.Reference] = diagnostic.Status
+	}
+	if want := map[string]relations.ReferenceStatus{
+		"io.Writer":      relations.StatusUnresolved,
+		"Completion":     relations.StatusTypeAlias,
+		"CompletionFunc": relations.StatusTypeAlias,
+	}; !reflect.DeepEqual(diagnostics, want) {
+		t.Fatalf("diagnostics = %#v, want %#v", analysis.Diagnostics, want)
+	}
+	var edges []string
+	for _, relation := range analysis.Relations {
+		edges = append(edges, relation.From+" -> "+relation.To+" "+relation.Label)
+	}
+	if want := []string{
+		"sample.Command -> sample.Event buffer",
+		"sample.Command -> sample.Event hook",
+		"sample.Command -> sample.Target called",
+		"sample.Command -> sample.Target SetHelp",
+		"sample.PositionalArgs -> sample.Command value",
+	}; !reflect.DeepEqual(edges, want) {
+		t.Fatalf("relations = %#v, want %#v", edges, want)
+	}
+	command := types[0]
+	if command.Name != "Command" || command.Fields[0].Type != "func(cmd *Command, args []string) error" ||
+		command.Methods[0].ReturnType != "func(name string) Target" {
+		t.Fatalf("displayed types lost their names: %#v", command)
+	}
+}
