@@ -51,6 +51,10 @@ type ReferenceStatus string
 const (
 	StatusUnresolved     ReferenceStatus = "unresolved"
 	StatusOutsideDiagram ReferenceStatus = "outside-diagram"
+	// StatusTypeAlias marks a reference to a type alias declared in the
+	// analysed sources whose target is no class declaration (a TypeScript
+	// union, object or primitive type). Aliases are not diagram nodes.
+	StatusTypeAlias ReferenceStatus = "type-alias"
 )
 
 type ReferenceDiagnostic struct {
@@ -244,16 +248,34 @@ func (i *Index) Resolve(owner model.Type, reference string, kind Kind) (string, 
 // at the top level an import or a namespace member. Same-directory
 // declarations are never visible without an import.
 func (i *Index) resolveFileScoped(owner model.Type, reference string) (string, bool) {
+	return fileScoped(owner, reference, i.has)
+}
+
+// Alias returns the type alias that reference names in a language with file
+// scoped names (TypeScript), found as resolveFileScoped finds declarations.
+// Aliases are no diagram nodes, so Resolve never returns them.
+func (i *Index) Alias(owner model.Type, reference string) (string, bool) {
+	language := langspec.ForExtension(owner.Source)
+	if i == nil || i.aliases == nil || language == nil || !language.FileScopedNames {
+		return "", false
+	}
+	return fileScoped(owner, LookupName(language, reference), func(name string) bool { return i.aliases[name] })
+}
+
+// fileScoped looks reference up from owner's innermost enclosing namespace
+// out to its file's top level, where known names a declaration; see
+// resolveFileScoped.
+func fileScoped(owner model.Type, reference string, known func(string) bool) (string, bool) {
 	for depth := len(owner.Enclosing); depth >= 0; depth-- {
 		name := strings.Join(append(slices.Clone(owner.Enclosing[:depth]), reference), ".")
 		if owner.Module != "" {
-			if candidate := owner.Module + "." + name; i.has(candidate) {
+			if candidate := owner.Module + "." + name; known(candidate) {
 				return candidate, true
 			}
 		}
 		for _, binding := range owner.Imports {
 			if binding.Alias == name {
-				if binding.Path != "" && i.has(binding.Name) {
+				if binding.Path != "" && known(binding.Name) {
 					return binding.Name, true
 				}
 				return "", false
@@ -352,10 +374,13 @@ func build(types, known []model.Type, explain bool, resolve func(model.Type, str
 		expand = index.ExpandAlias
 	}
 	knownResolve := resolve
+	// aliases recognises references to type aliases for diagnostics; a
+	// scoped resolver (package graphs) reports its own.
+	aliases := index
 	if explain && known != nil {
-		index := NewIndex(known)
+		aliases = NewIndex(known)
 		knownResolve = func(owner model.Type, reference string, kind Kind, _ bool) (string, bool) {
-			return index.Resolve(owner, reference, kind)
+			return aliases.Resolve(owner, reference, kind)
 		}
 	}
 	var diagnostics []ReferenceDiagnostic
@@ -386,6 +411,9 @@ func build(types, known []model.Type, explain bool, resolve func(model.Type, str
 		if target, ok := knownResolve(owner, ref, kind, evidence.Inferred); ok {
 			diagnostic.Target = target
 			diagnostic.Status = StatusOutsideDiagram
+		} else if target, ok := aliases.Alias(owner, ref); ok {
+			diagnostic.Target = target
+			diagnostic.Status = StatusTypeAlias
 		}
 		if seenDiagnostics == nil {
 			seenDiagnostics = make(map[ReferenceDiagnostic]bool)

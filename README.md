@@ -1160,7 +1160,7 @@ TypeScriptの宣言構文はTree-sitterのTypeScript／TSX文法（`.ts`／`.tsx
 - importは相対パス（`./x`、`../y`、`.ts`／`.tsx`／`index.ts`の補完、`./x.js`のような`.js`表記）と、`tsconfig.json`の`baseUrl`／`paths`（`extends`はリポジトリ内のパス指定だけをたどる。リポジトリ外では指定した対象ディレクトリ内だけ。symlinkの設定ファイルや、symlinkのディレクトリを経由して対象・リポジトリの外に出る設定ファイルは読まない）で解決する。`paths`の置換先にファイルが無いimportは、`baseUrl`、次に外部packageとして扱う。相互に`export *`し合う循環したmoduleは、循環内の名前を互いにexportするものとして解決する。それ以外のpackage名（`react`、`@scope/pkg`）は外部とし、`package.json`の`exports`や`node_modules`は読まない
 - default／named／namespace import、`import x = require()`、`export { X } from`・`export * from`・`export * as ns from`（`export type * from`・`export type * as ns from`を含む）による再export（barrel）、`export default`、`export { A as B }`をたどって参照先の宣言を特定する。複数の`export *`が同名を公開する曖昧な場合は解決しない。exportした`namespace`（`export namespace NS`、`export { NS }`）はimport先で`NS.Inner`・`NS.Deep.D`のようなドット付き参照も解決する。enumの値の型（`ActionType.Add`）はそのenumへの関係にする
 - 型名は内側のnamespaceから外側へ、各段の宣言・aliasをimportより先に探して解決する
-- `type X = Y`（`Y`が型名だけの単純なalias）は`Y`へ解決する。aliasそのものとobject型・union型などのaliasは図に出さない
+- `type X = Y`（`Y`が型名だけの単純なalias）は`Y`へ解決する。aliasそのものとobject型・union型などのaliasは図に出さない。object型・union型などのaliasへの参照は、`--explain`では未解決ではなく「Type alias references」に分けて表示し、package図ではaliasを宣言したpackageへの依存として数える
 - 型注釈のないプロパティは型なしで表示し、初期値から型を推論しない
 
 現在、次の要素はTypeScriptの解析対象外です。

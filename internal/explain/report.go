@@ -88,6 +88,7 @@ func Format(report Report) string {
 	}{
 		{relations.StatusUnresolved, "Unresolved references", "These references could not be resolved from analyzed declarations. Their cause is not established; this does not prove a type or dependency is absent."},
 		{relations.StatusOutsideDiagram, "Known references outside diagram", "These references resolved to known types that are not displayed in this diagram."},
+		{relations.StatusTypeAlias, "Type alias references", "These references name type aliases declared in the analyzed sources whose target is not a class declaration (such as a union or object type). Aliases are not drawn, so they create no relation."},
 	} {
 		shown := false
 		for _, diagnostic := range report.Analysis.Diagnostics {
