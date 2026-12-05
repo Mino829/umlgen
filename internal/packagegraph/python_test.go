@@ -3,6 +3,7 @@ package packagegraph
 import (
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strings"
 	"testing"
 
@@ -105,5 +106,29 @@ func TestPythonImportResolutionPrefersAnalyzedPrefix(t *testing.T) {
 		if got := result.Target.Package.Name; got != want {
 			t.Errorf("%s resolved to %q (%s), want %q", name, got, result.Status, want)
 		}
+	}
+}
+
+// A class naming an analysed Protocol as its base implements it, as in class
+// diagrams; a Protocol extending another stays inheritance.
+func TestPythonProtocolBasesAreImplementations(t *testing.T) {
+	root := filepath.FromSlash("/repo")
+	packages := []string{"pyproject.toml"}
+	api := pythonSource(t, root, "api.py", "from typing import Protocol\n\nclass Repo(Protocol):\n    def get(self) -> int: ...\n\nclass Base:\n    pass\n", packages...)
+	app := pythonSource(t, root, "app.py", "from typing import Protocol\nfrom api import Base, Repo\n\nclass SqlRepo(Base, Repo):\n    pass\n\nclass Sub(Repo, Protocol):\n    pass\n", packages...)
+	graph, err := Build([]Source{api, app}, DeclaredTypes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, dependency := range graph.Dependencies {
+		for _, relation := range dependency.TypeRelations {
+			got = append(got, relation.From+" "+string(relation.Kind)+" "+relation.To)
+		}
+	}
+	sort.Strings(got)
+	want := []string{"app.SqlRepo implementation api.Repo", "app.SqlRepo inheritance api.Base", "app.Sub inheritance api.Repo"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("relations = %q, want %q", got, want)
 	}
 }

@@ -6,6 +6,7 @@ import (
 
 	"github.com/Mino829/umlgen/internal/language/langspec"
 	"github.com/Mino829/umlgen/internal/model"
+	"github.com/Mino829/umlgen/internal/relations"
 )
 
 // Python packages are modules: Package.Name is the dotted module name bound
@@ -47,6 +48,16 @@ func (i *resolverIndex) pythonModule(source Source, name string) (resolutionResu
 		targets[n] = Target{Package: id}
 	}
 	return resolveTargets(targets), true
+}
+
+// pythonClassifyBases moves a class's base that binds to an analysed Protocol
+// to Implements, as python.Finalize does for class diagrams.
+func (i *resolverIndex) pythonClassifyBases(source Source, types []model.Type) []model.Type {
+	return i.classifyBases(types, func(typ model.Type) bool {
+		return typ.Kind != model.Interface
+	}, func(typ model.Type, name string) resolutionResult {
+		return i.resolvePythonType(source, typ, relations.LookupName(langspec.Python, name), true)
+	})
 }
 
 // resolvePythonType follows the class-diagram name binding: a fully qualified
