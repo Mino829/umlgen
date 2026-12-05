@@ -458,6 +458,37 @@ func (i *Index) TypeFrom(owner model.Type, name string) (model.Type, bool) {
 	return i.Type(name)
 }
 
+// collection reports whether reference, written in owner, names an analysed
+// type that derives from a collection type of language, such as
+// ObservableCollectionEx<T> : ObservableCollection<T>. Supertypes are
+// followed through analysed declarations only; seen memoizes declarations
+// and stops cycles.
+func (i *Index) collection(owner model.Type, language *langspec.Spec, reference string, seen map[string]bool) bool {
+	name, ok := i.Resolve(owner, reference, Field)
+	if !ok {
+		return false
+	}
+	if result, done := seen[name]; done {
+		return result
+	}
+	seen[name] = false
+	declaration, ok := i.TypeFrom(owner, name)
+	if !ok {
+		return false
+	}
+	for _, parent := range slices.Concat(declaration.Extends, declaration.Implements) {
+		base := bare(LookupName(language, parent.Name))
+		if dot := strings.LastIndex(base, "."); dot >= 0 {
+			base = base[dot+1:]
+		}
+		if language.IsCollectionType(base) || i.collection(declaration, language, parent.Name, seen) {
+			seen[name] = true
+			return true
+		}
+	}
+	return false
+}
+
 // Denoted returns the declarations among candidates, which all share the
 // qualified name a reference written in source file resolved to, that the
 // reference denotes; scope gives a candidate's source file and whether it is
@@ -584,6 +615,7 @@ func build(types, known []model.Type, explain bool, resolve func(model.Type, str
 		}
 		unique[key] = r
 	}
+	collections := make(map[string]bool)
 	add := func(owner model.Type, language *langspec.Spec, refText string, kind Kind, label, multiplicity string, evidence Evidence) {
 		if explain {
 			evidence = locateEvidence(owner, evidence)
@@ -607,7 +639,15 @@ func build(types, known []model.Type, explain bool, resolve func(model.Type, str
 				}
 			}
 		}
-		for _, ref := range refs {
+		// An analysed type deriving from a collection type, such as
+		// ObservableCollectionEx<T> : ObservableCollection<T>, holds many of
+		// its type arguments; the spelling cannot show that, and the
+		// relation to the container itself stays single.
+		elements := multiplicity
+		if multiplicity == "1" && len(refs) > 1 && aliases != nil && aliases.collection(owner, language, evidence.Type, collections) {
+			elements = "*"
+		}
+		for n, ref := range refs {
 			if isTypeParameter(owner, ref) {
 				continue
 			}
@@ -620,10 +660,11 @@ func build(types, known []model.Type, explain bool, resolve func(model.Type, str
 				continue
 			}
 			capture(owner, language, ref, target, kind, evidence)
-			store(Relation{
-				From: owner.QualifiedName(), To: target, Kind: kind,
-				Label: label, Multiplicity: multiplicity,
-			}, evidence)
+			relation := Relation{From: owner.QualifiedName(), To: target, Kind: kind, Label: label, Multiplicity: multiplicity}
+			if n > 0 {
+				relation.Multiplicity = elements
+			}
+			store(relation, evidence)
 		}
 	}
 	for _, t := range types {
@@ -690,9 +731,10 @@ func build(types, known []model.Type, explain bool, resolve func(model.Type, str
 					parameterMember = parameter.Name + " of " + member
 				}
 				multiplicity := Multiplicity(language, parameter.Type)
-				if language == langspec.Python && strings.HasPrefix(parameter.Name, "*") {
+				if base := Base(parameter.Type); language == langspec.Python && strings.HasPrefix(parameter.Name, "*") && base[strings.LastIndexByte(base, '.')+1:] != "Unpack" {
 					// *args and **kwargs annotate each of any number of values,
-					// like a Kotlin vararg or a Java X... parameter.
+					// like a Kotlin vararg or a Java X... parameter; **kwargs:
+					// Unpack[T] (PEP 692) is one T.
 					multiplicity = "*"
 				}
 				add(methodOwner, language, parameter.TypeReferenceText, Parameter, method.Name+"("+parameter.Name+")", multiplicity, Evidence{

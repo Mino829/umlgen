@@ -109,8 +109,15 @@ var (
 		"int8", "int16", "int32", "int64", "float32", "float64", "complex64", "complex128",
 		"any", "error", "map", "chan", "func", "interface", "struct",
 	)
-	javaGoCollectionTypes = set("List", "Set", "Collection", "Iterable", "Map", "Queue", "Deque", "Stream")
-	javaGoOptionalTypes   = set("Optional")
+	javaGoCollectionTypes = set(
+		"List", "Set", "Collection", "Iterable", "Map", "Queue", "Deque", "Stream",
+		// java.util and java.util.concurrent implementations and views.
+		"ArrayList", "LinkedList", "Vector", "CopyOnWriteArrayList", "HashSet", "LinkedHashSet", "TreeSet",
+		"SortedSet", "NavigableSet", "EnumSet", "HashMap", "LinkedHashMap", "TreeMap", "SortedMap",
+		"NavigableMap", "EnumMap", "ConcurrentMap", "ConcurrentHashMap", "ArrayDeque", "PriorityQueue",
+		"BlockingQueue", "Iterator", "ListIterator",
+	)
+	javaGoOptionalTypes = set("Optional")
 )
 
 // TypeScript's builtin table also lists type-operator keywords and global
@@ -234,6 +241,8 @@ var (
 			"IQueryable", "IOrderedEnumerable", "IOrderedQueryable", "ILookup", "IGrouping",
 			"Span", "ReadOnlySpan", "Memory", "ReadOnlyMemory", "ArraySegment",
 			"IEnumerator", "IAsyncEnumerator", "DbSet",
+			// Google.Protobuf's repeated and map fields.
+			"RepeatedField", "MapField",
 		),
 		OptionalTypes: set("Nullable"),
 		WrapperTypes:  set("Task", "ValueTask"),

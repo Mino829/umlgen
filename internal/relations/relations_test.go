@@ -473,14 +473,46 @@ func TestPythonVariadicParametersAreMany(t *testing.T) {
 		{Package: "m", Name: "Point", Source: "m.py"},
 		{Package: "m", Name: "Shape", Source: "m.py", Methods: []model.Method{{
 			Name: "add", Source: "m.py",
-			Parameters: []model.Parameter{{Name: "*points", Type: "Point"}, {Name: "**named", Type: "Point"}, {Name: "origin", Type: "Point"}},
+			Parameters: []model.Parameter{{Name: "*points", Type: "Point"}, {Name: "**named", Type: "Point"}, {Name: "origin", Type: "Point"}, {Name: "**options", Type: "Unpack[Point]"}},
 		}}},
 	}
 	got := map[string]string{}
 	for _, relation := range Analyze(Input{Types: types}, false).Relations {
 		got[relation.Label] = relation.Multiplicity
 	}
-	want := map[string]string{"add(*points)": "*", "add(**named)": "*", "add(origin)": "1"}
+	// **kwargs: Unpack[T] (PEP 692) is one T.
+	want := map[string]string{"add(*points)": "*", "add(**named)": "*", "add(origin)": "1", "add(**options)": "1"}
+	if !maps.Equal(got, want) {
+		t.Fatalf("multiplicities = %v, want %v", got, want)
+	}
+}
+
+// An analysed type deriving from a collection type holds many of its type
+// arguments, also through other analysed types; the relation to the
+// container itself stays single.
+func TestDerivedCollectionsHoldManyElements(t *testing.T) {
+	types := []model.Type{
+		{Package: "app", Name: "Item", Source: "Item.java"},
+		{Package: "app", Name: "Coll", Source: "Coll.java", TypeParameterNames: []string{"T"}, Extends: []model.TypeReference{{Name: "ArrayList<T>"}}},
+		{Package: "app", Name: "Sorted", Source: "Sorted.java", TypeParameterNames: []string{"T"}, Extends: []model.TypeReference{{Name: "Coll<T>"}}},
+		{Package: "app", Name: "Box", Source: "Box.java", TypeParameterNames: []string{"T"}},
+		{Package: "app", Name: "Holder", Source: "Holder.java", Fields: []model.Field{
+			{Name: "items", Type: "Coll<Item>"}, {Name: "sorted", Type: "Sorted<Item>"}, {Name: "box", Type: "Box<Item>"},
+			{Name: "map", Type: "ConcurrentMap<String, Item>"},
+		}},
+	}
+	got := map[string]string{}
+	for _, relation := range Analyze(Input{Types: types}, false).Relations {
+		if relation.From == "app.Holder" {
+			got[relation.Label+"->"+relation.To] = relation.Multiplicity
+		}
+	}
+	want := map[string]string{
+		"items->app.Coll": "1", "items->app.Item": "*",
+		"sorted->app.Sorted": "1", "sorted->app.Item": "*",
+		"box->app.Box": "1", "box->app.Item": "1",
+		"map->app.Item": "*",
+	}
 	if !maps.Equal(got, want) {
 		t.Fatalf("multiplicities = %v, want %v", got, want)
 	}
