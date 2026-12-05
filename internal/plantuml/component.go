@@ -9,7 +9,11 @@ import (
 	"github.com/Mino829/umlgen/internal/packagegraph"
 )
 
-type ComponentOptions struct{ Title string }
+type ComponentOptions struct {
+	Title string
+	// ContextLabel spells package contexts for display; see PackageOptions.
+	ContextLabel func(string) string
+}
 
 func GenerateComponent(graph component.Graph, opts ComponentOptions) (string, error) {
 	if err := graph.Definition.Validate(); err != nil {
@@ -47,7 +51,7 @@ func GenerateComponent(graph component.Graph, opts ComponentOptions) (string, er
 			if name == "" {
 				name = "(default package)"
 			}
-			label := packageText(name) + "\\n" + packageText(node.ID.Package.Language+" / "+node.ID.Package.Context)
+			label := packageText(name) + "\\n" + packageText(node.ID.Package.Language+" / ") + contextText(opts.ContextLabel, node.ID.Package.Context)
 			fmt.Fprintf(&out, "package \"%s\" as %s <<%s>> {\n}\n", label, alias, node.ID.Kind)
 		default:
 			return "", fmt.Errorf("unknown component node kind %q", node.ID.Kind)

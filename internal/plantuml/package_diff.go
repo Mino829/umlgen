@@ -106,7 +106,7 @@ func GeneratePackageDiff(result packagediff.Result, opts PackageOptions) (string
 	for _, change := range packages {
 		label := packageText(packageDisplayName(change.ID))
 		if names[change.ID.Name] > 1 {
-			label += "\\n" + packageText(change.ID.Language+" / "+change.ID.Context)
+			label += "\\n" + packageText(change.ID.Language+" / ") + contextText(opts.ContextLabel, change.ID.Context)
 		}
 		label += "\\n[" + packageDiffLabel(change.Kind, false) + "]"
 		if change.Before != nil && change.Before.Kind == packagegraph.ExternalPackage || change.After != nil && change.After.Kind == packagegraph.ExternalPackage {
@@ -125,7 +125,7 @@ func GeneratePackageDiff(result packagediff.Result, opts PackageOptions) (string
 		}
 		out.WriteByte('\n')
 	}
-	writePackageDiffLegend(&out, result, cycles)
+	writePackageDiffLegend(&out, result, cycles, opts.ContextLabel)
 	out.WriteString("\n@enduml\n")
 	return out.String(), nil
 }
@@ -219,7 +219,7 @@ func packageDiffCycle(change packagediff.CycleChange) *packagegraph.Cycle {
 	return change.Before
 }
 
-func writePackageDiffLegend(out *strings.Builder, result packagediff.Result, cycles []packagediff.CycleChange) {
+func writePackageDiffLegend(out *strings.Builder, result packagediff.Result, cycles []packagediff.CycleChange, contextLabel func(string) string) {
 	out.WriteString("\nlegend bottom\n")
 	fmt.Fprintf(out, "Before Git commit: %s\nAfter Git commit: %s\n", packageText(result.Before.Revision), packageText(result.After.Revision))
 	out.WriteString("Immutable Git trees only; dirty, staged and untracked content excluded\nCurrent invocation configuration applies identically to both snapshots\n")
@@ -270,7 +270,7 @@ func writePackageDiffLegend(out *strings.Builder, result packagediff.Result, cyc
 			cycle := packageDiffCycle(change)
 			fmt.Fprintf(out, "Cycle group: %s; %s; before=%t; after=%t\n", cycle.Kind, packageDiffLabel(kind, false), change.Before != nil, change.After != nil)
 			for _, id := range cycle.Packages {
-				fmt.Fprintf(out, "  %s / %s / %s\n", packageText(id.Language), packageText(id.Context), packageText(packageDisplayName(id)))
+				fmt.Fprintf(out, "  %s / %s / %s\n", packageText(id.Language), contextText(contextLabel, id.Context), packageText(packageDisplayName(id)))
 			}
 		}
 		out.WriteString("Cycle groups are SCC member sets, not ordered paths or compiler findings\nCycle comparison uses both full selected graphs before display hiding\n")

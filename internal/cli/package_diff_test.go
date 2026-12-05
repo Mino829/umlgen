@@ -346,3 +346,28 @@ func TestPackageDiffExternalReferencesDoNotBlockRemoval(t *testing.T) {
 		})
 	}
 }
+
+// Package contexts are local source roots; diagrams spell them relative to the
+// working directory so that shared images do not reveal absolute paths.
+func TestPackageDiagramsShowContextsRelativeToWorkingDirectory(t *testing.T) {
+	root := packageDiffRepo(t, "go")
+	packageCLIWrite(t, filepath.Join(root, "a", "a.go"), "package a\nimport \"example.test/diff/b\"\ntype A struct{ B *b.B }\n")
+	packageCLIWrite(t, filepath.Join(root, "b", "b.go"), "package b\nimport \"example.test/diff/a\"\ntype B struct{ A *a.A }\n")
+	base := packageDiffCommit(t, root, "cycle")
+	packageCLIWrite(t, filepath.Join(root, "b", "c.go"), "package b\nimport \"example.test/diff/a\"\ntype C struct{ A *a.A }\n")
+	head := packageDiffCommit(t, root, "more")
+	output := filepath.Join(t.TempDir(), "out.puml")
+	packageCLISuccess(t, "package", ".", "--cycles", "mark", "--no-cache", "-o", output)
+	if diagram := packageCLIRead(t, output); strings.Count(diagram, "    context: <U+002E>\n") != 2 {
+		t.Fatalf("package legend contexts are not relative:\n%s", diagram)
+	}
+	packageCLISuccess(t, "diff", base+".."+head, "--diagram", "package", "--cycles", "mark", "-o", output)
+	if diagram := packageCLIRead(t, output); strings.Count(diagram, "  go / <U+002E> / ") != 2 {
+		t.Fatalf("package diff legend contexts are not relative:\n%s", diagram)
+	}
+	t.Chdir(filepath.Join(root, "a"))
+	packageCLISuccess(t, "package", root, "--cycles", "mark", "--no-cache", "-o", output)
+	if diagram := packageCLIRead(t, output); strings.Count(diagram, "    context: <U+002E><U+002E>\n") != 2 {
+		t.Fatalf("package legend contexts are not relative to a subdirectory:\n%s", diagram)
+	}
+}

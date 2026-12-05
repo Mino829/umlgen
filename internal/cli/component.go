@@ -188,7 +188,7 @@ func runComponent(args []string, inherited commonOptions, stdout, stderr io.Writ
 		textsafe.Fprintf(stderr, "Warning: %s:%d: %s: %s\n", definition.Source, d.Line, d.Code, d.Message)
 	}
 	result := diagramResult{summary: textsafe.Sprintf("Configured components: %d; displayed nodes: %d; inter-boundary dependencies: %d\n", len(definition.Components), len(graph.Nodes), len(graph.Dependencies))}
-	if result.content, err = plantuml.GenerateComponent(graph, plantuml.ComponentOptions{Title: o.title}); err != nil {
+	if result.content, err = plantuml.GenerateComponent(graph, plantuml.ComponentOptions{Title: o.title, ContextLabel: workingDirectoryContext()}); err != nil {
 		return exitError, err
 	}
 	if o.explain {

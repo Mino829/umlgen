@@ -329,8 +329,40 @@ func loadPackageConfiguration(o packageOptions, targets bool, revision string) (
 	if style, err = applySkinParams(style, o.skinParams); err != nil {
 		return s, err
 	}
-	s.plant = plantuml.PackageOptions{Title: o.title, LayoutDirection: cfg.Layout.Direction, SkinParams: style}
+	s.plant = plantuml.PackageOptions{Title: o.title, LayoutDirection: cfg.Layout.Direction, SkinParams: style, ContextLabel: workingDirectoryContext()}
 	return s, s.plant.Validate()
+}
+
+// workingDirectoryContext spells a package context relative to the working
+// directory (forward slashes, "." for the directory itself), so that shared
+// diagrams do not reveal local absolute paths; a relative spelling is also a
+// valid --focus context. Git snapshot contexts have symbolic links resolved,
+// so the resolved working directory is tried too and the shorter spelling
+// wins. A context with no relative spelling (another Windows volume) shows
+// its last element only.
+func workingDirectoryContext() func(string) string {
+	var bases []string
+	if directory, err := os.Getwd(); err == nil {
+		bases = append(bases, directory)
+		if resolved, err := filepath.EvalSymlinks(directory); err == nil && resolved != directory {
+			bases = append(bases, resolved)
+		}
+	}
+	return func(context string) string {
+		if !filepath.IsAbs(context) {
+			return context
+		}
+		best := ""
+		for _, base := range bases {
+			if relative, err := filepath.Rel(base, context); err == nil && (best == "" || len(relative) < len(best)) {
+				best = relative
+			}
+		}
+		if best == "" {
+			return filepath.Base(context)
+		}
+		return filepath.ToSlash(best)
+	}
 }
 
 func emptyPackageView(mode packagegraph.DependencySource, opts packagegraph.ViewOptions) packagegraph.View {
