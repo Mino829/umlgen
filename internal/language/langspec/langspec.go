@@ -69,6 +69,10 @@ type Spec struct {
 	// every file of its compilation, as C#'s global using directives do: the
 	// parser's Link copies them into the units of the compilation.
 	CompilationImports bool
+	// InheritsMemberTypes reports that a type's body sees the member types
+	// its supertypes declare or inherit, after its own member types and
+	// before those of enclosing types, as in Java and Kotlin.
+	InheritsMemberTypes bool
 	// BuiltinTypes are type names that never resolve to a declaration.
 	BuiltinTypes map[string]bool
 	// CollectionTypes and OptionalTypes are simple type names whose relations
@@ -169,15 +173,16 @@ func IsPythonLiteral(name string) bool {
 
 var (
 	Java = &Spec{
-		Name:             "java",
-		DisplayName:      "Java",
-		Extensions:       []string{".java"},
-		ProjectMarkers:   []string{"pom.xml", "build.gradle", "build.gradle.kts"},
-		PackageSeparator: ".",
-		BuiltinTypes:     javaGoBuiltinTypes,
-		CollectionTypes:  javaGoCollectionTypes,
-		OptionalTypes:    javaGoOptionalTypes,
-		ImplicitImports:  []string{"java.lang"},
+		Name:                "java",
+		DisplayName:         "Java",
+		Extensions:          []string{".java"},
+		ProjectMarkers:      []string{"pom.xml", "build.gradle", "build.gradle.kts"},
+		PackageSeparator:    ".",
+		InheritsMemberTypes: true,
+		BuiltinTypes:        javaGoBuiltinTypes,
+		CollectionTypes:     javaGoCollectionTypes,
+		OptionalTypes:       javaGoOptionalTypes,
+		ImplicitImports:     []string{"java.lang"},
 	}
 	Go = &Spec{
 		Name:                      "go",
@@ -249,11 +254,12 @@ var (
 	// a shared marker keeps selecting Java; only settings.gradle.kts alone
 	// selects Kotlin. Build scripts (*.kts) are not analysed.
 	Kotlin = &Spec{
-		Name:             "kotlin",
-		DisplayName:      "Kotlin",
-		Extensions:       []string{".kt"},
-		ProjectMarkers:   []string{"build.gradle.kts", "settings.gradle.kts"},
-		PackageSeparator: ".",
+		Name:                "kotlin",
+		DisplayName:         "Kotlin",
+		Extensions:          []string{".kt"},
+		ProjectMarkers:      []string{"build.gradle.kts", "settings.gradle.kts"},
+		PackageSeparator:    ".",
+		InheritsMemberTypes: true,
 		// "in", "out" and "suspend" are variance and function-type keywords
 		// that remain in declared type text.
 		BuiltinTypes: set(

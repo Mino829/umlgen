@@ -18,7 +18,7 @@ import (
 )
 
 // SchemaVersion identifies the persisted Kotlin source-unit syntax model.
-const SchemaVersion = "kotlin-tree-sitter-v2"
+const SchemaVersion = "kotlin-tree-sitter-v3"
 
 // ParseFile parses one Kotlin source file.
 func ParseFile(path string) (*model.SourceUnit, error) {
@@ -30,8 +30,8 @@ func ParseFile(path string) (*model.SourceUnit, error) {
 }
 
 // ParseSource parses Kotlin source supplied by the caller. Top-level
-// functions, properties and type aliases are not class declarations and are
-// skipped without diagnostics.
+// functions and properties are not class declarations and are skipped
+// without diagnostics; type aliases are recorded but never drawn.
 func ParseSource(path string, source []byte) (*model.SourceUnit, error) {
 	unit := model.NewSourceUnit("kotlin", path, source)
 	tree, err := parseTree(source)
@@ -49,8 +49,13 @@ func ParseSource(path string, source []byte) (*model.SourceUnit, error) {
 	}
 	p := parser{source: source, pkg: unit.Package.Name, path: path, imports: unit.Imports}
 	for i := uint(0); i < root.NamedChildCount(); i++ {
-		if child := root.NamedChild(i); isTypeDeclaration(child.Kind()) {
+		switch child := root.NamedChild(i); {
+		case isTypeDeclaration(child.Kind()):
 			unit.Types = append(unit.Types, p.parseType(child, nil, nil)...)
+		case child.Kind() == "type_alias":
+			if alias, ok := p.parseAlias(child); ok {
+				unit.Types = append(unit.Types, alias)
+			}
 		}
 	}
 	return unit, nil
@@ -215,6 +220,21 @@ func (p parser) parseType(node *sitter.Node, enclosing, enclosingParameters []st
 		}
 	}
 	return result
+}
+
+// parseAlias records a typealias so that references naming it are told from
+// unresolved ones; aliases are not drawn and create no relation. An actual
+// typealias implements an expect class, which remains the declared type.
+func (p parser) parseAlias(node *sitter.Node) (model.Type, bool) {
+	modifiers := p.modifierWords(node)
+	name := firstChild(node, "type_identifier")
+	if name == nil || modifiers["actual"] {
+		return model.Type{}, false
+	}
+	return model.Type{
+		Package: p.pkg, Name: p.text(name), Kind: model.Alias, Visibility: visibility(modifiers),
+		Imports: p.imports, Source: p.path, Line: p.line(node),
+	}, true
 }
 
 // parseSupertype classifies one entry of `: Base(), Iface`. A constructor
@@ -529,9 +549,29 @@ var typeSpacing = strings.NewReplacer(
 	" . ", ".", " .", ".", ". ", ".",
 )
 
-// typeText normalizes spacing; function-type arrows keep one space each side.
+// typeText spells a type without the annotations and comments inside it,
+// such as @UnsafeVariance in Box<@UnsafeVariance T>, which name no type of
+// the declaration. Spacing is normalized; function-type arrows keep one space
+// each side.
 func typeText(node *sitter.Node, source []byte) string {
-	text := strings.ReplaceAll(strings.Join(strings.Fields(node.Utf8Text(source)), " "), "->", "\x00")
+	var spelled strings.Builder
+	start := node.StartByte()
+	var omit func(*sitter.Node)
+	omit = func(parent *sitter.Node) {
+		for i := uint(0); i < parent.ChildCount(); i++ {
+			switch child := parent.Child(i); child.Kind() {
+			case "annotation", "line_comment", "multiline_comment":
+				spelled.Write(source[start:child.StartByte()])
+				spelled.WriteByte(' ')
+				start = child.EndByte()
+			default:
+				omit(child)
+			}
+		}
+	}
+	omit(node)
+	spelled.Write(source[start:node.EndByte()])
+	text := strings.ReplaceAll(strings.Join(strings.Fields(spelled.String()), " "), "->", "\x00")
 	text = typeSpacing.Replace(text)
 	text = strings.NewReplacer(" \x00 ", " -> ", " \x00", " -> ", "\x00 ", " -> ", "\x00", " -> ").Replace(text)
 	return text
@@ -577,11 +617,11 @@ func syntaxError(root *sitter.Node, source []byte) (model.SourceSpan, error) {
 	return nodeSpan(root), fmt.Errorf("Kotlin syntax error")
 }
 
-// Finalize merges the expect and actual declarations of each type, orders
-// types by qualified name and moves a parent named without a constructor call
-// (see parseSupertype) from Extends to Implements when it resolves to an
-// analysed interface. Unresolved parents stay where the syntax put them and
-// remain reference diagnostics.
+// Finalize merges the expect and actual declarations of each type, drops the
+// type aliases, which are not drawn, orders types by qualified name and moves
+// a parent named without a constructor call (see parseSupertype) from Extends
+// to Implements when it resolves to an analysed interface. Unresolved parents
+// stay where the syntax put them and remain reference diagnostics.
 func Finalize(types []model.Type) []model.Type {
 	types = mergeParts(types)
 	index := relations.NewIndex(types)
@@ -611,11 +651,15 @@ func Finalize(types []model.Type) []model.Type {
 
 // mergeParts merges the expect and actual declarations sharing a qualified
 // name into the first of them; members and supertypes they repeat appear
-// once. Other types are kept as they are, and the input is not modified.
+// once. Type aliases are dropped, other types are kept as they are, and the
+// input is not modified.
 func mergeParts(types []model.Type) []model.Type {
 	merged := make([]model.Type, 0, len(types))
 	parts := make(map[string]int)
 	for _, current := range types {
+		if current.Kind == model.Alias {
+			continue
+		}
 		if current.Partial {
 			key := current.QualifiedName()
 			if position, ok := parts[key]; ok {

@@ -145,8 +145,8 @@ fun topLevel(): Order<Int> = TODO()
 val topLevelProperty = 1
 typealias Orders = List<Order<Int>>
 `)
-	if len(unit.Types) != 2 {
-		t.Fatalf("top-level functions, properties, aliases, local and anonymous classes must not be types: %+v", unit.Types)
+	if drawn := Finalize(unit.Types); len(drawn) != 2 {
+		t.Fatalf("top-level functions, properties, aliases, local and anonymous classes must not be drawn types: %+v", drawn)
 	}
 	order := typeNamed(t, unit.Types, "p.Order")
 	if order.TypeParameters != "<T : Comparable<T>>" || !reflect.DeepEqual(order.TypeParameterNames, []string{"T"}) {
@@ -330,6 +330,89 @@ func TestRelationsResolveAliasesAndMultiplicities(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("field relations = %v, want %v", got, want)
+	}
+}
+
+// A body sees the member types its supertypes declare or inherit, before
+// imports and enclosing types' inherited ones; a type's header does not see
+// its own inherited members. Annotations inside a type name no type.
+func TestRelationsResolveInheritedMemberTypes(t *testing.T) {
+	var types []model.Type
+	for path, source := range map[string]string{
+		"core/Table.kt": `package core
+open class Table { inner class PrimaryKey; enum class Version { V4 } }
+abstract class Provider { data class DataType(val name: String); interface Marker }
+annotation class Unsafe
+class Loop1 : Loop2()
+open class Loop2 : Loop1()
+`,
+		"vendor/H2.kt": `package vendor
+import core.Provider
+import core.Table
+import core.Unsafe
+import other.Version
+class Alias : Table() {
+    val key: PrimaryKey? = null
+    val version: Version = Version.V4
+    class Nested { val key: PrimaryKey? = null }
+}
+object H2 : Provider(), Marker {
+    val types: Set<DataType> = emptySet()
+    val boxed: List<@Unsafe DataType> = emptyList()
+}
+class Cycle : core.Loop1() { val missing: Missing? = null }
+`,
+	} {
+		unit, err := ParseSource(path, []byte(source))
+		if err != nil {
+			t.Fatal(err)
+		}
+		types = append(types, unit.Types...)
+	}
+	analysis := relations.Analyze(relations.Input{Types: Finalize(types)}, true)
+	got := map[string]bool{}
+	for _, r := range analysis.Relations {
+		got[r.From+"|"+r.Label+"|"+r.To] = true
+	}
+	for _, want := range []string{
+		"vendor.Alias|key|core.Table.PrimaryKey",
+		"vendor.Alias|version|core.Table.Version",
+		"vendor.Alias.Nested|key|core.Table.PrimaryKey",
+		"vendor.H2|types|core.Provider.DataType",
+		"vendor.H2|boxed|core.Provider.DataType",
+	} {
+		if !got[want] {
+			t.Errorf("missing relation %s in %v", want, got)
+		}
+	}
+	if got["vendor.H2|boxed|core.Unsafe"] {
+		t.Error("an annotation inside a type became a relation")
+	}
+	var unresolved []string
+	for _, diagnostic := range analysis.Diagnostics {
+		if diagnostic.Status == relations.StatusUnresolved && diagnostic.Reference != "Set" && diagnostic.Reference != "List" {
+			unresolved = append(unresolved, diagnostic.From+"|"+diagnostic.Reference)
+		}
+	}
+	if want := []string{"vendor.Cycle|Missing", "vendor.H2|Marker"}; !reflect.DeepEqual(unresolved, want) {
+		t.Errorf("unresolved = %q, want %q", unresolved, want)
+	}
+}
+
+// Type aliases are recorded, so references to them can be told from
+// unresolved ones, but never drawn; an actual typealias implements its
+// expect class, which stays the declared type.
+func TestTypeAliasesAreRecordedButNotDrawn(t *testing.T) {
+	unit := parse(t, "package p\ninternal typealias Condition<T> = Pair<T, Int>\nactual typealias Platform = String\nclass Join(val condition: Condition<Int>)\n")
+	var kinds []string
+	for _, typ := range unit.Types {
+		kinds = append(kinds, typ.QualifiedName()+" "+string(typ.Kind)+" "+string(typ.Visibility))
+	}
+	if want := []string{"p.Condition alias package", "p.Join class public"}; !reflect.DeepEqual(kinds, want) {
+		t.Fatalf("types = %q, want %q", kinds, want)
+	}
+	if finalized := Finalize(unit.Types); len(finalized) != 1 || finalized[0].Name != "Join" {
+		t.Fatalf("finalized = %+v", finalized)
 	}
 }
 

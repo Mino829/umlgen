@@ -109,12 +109,24 @@ type Index struct {
 	// declared names a type resolved as a plain declaration even when a
 	// namesake in types is an alias; see Declaring.
 	declared string
+	// supertypes memoizes the resolved supertypes of each type for languages
+	// with InheritsMemberTypes; views from Declaring share it.
+	supertypes *supertypeCache
+}
+
+// supertypeCache holds each type's resolved supertypes by qualified name.
+// pending marks types whose supertypes are being resolved, where resolution
+// through a cyclic hierarchy or nesting of invalid code ends.
+type supertypeCache struct {
+	resolved map[string][]string
+	pending  map[string]bool
 }
 
 func NewIndex(types []model.Type) *Index {
 	index := &Index{
-		types:     types,
-		qualified: make(map[string]int, len(types)),
+		types:      types,
+		qualified:  make(map[string]int, len(types)),
+		supertypes: &supertypeCache{},
 	}
 	for _, t := range types {
 		if t.PackageName != "" && !slices.Contains(index.packageNames[t.Package], t.PackageName) {
@@ -187,21 +199,29 @@ func (i *Index) resolve(owner model.Type, reference string, kind Kind, has func(
 	}
 
 	// Member types of the owner and its enclosing types (innermost first)
-	// shadow imports and same-package types.
+	// shadow imports and same-package types; in a language that inherits
+	// member types, each level also sees those of its supertypes, except the
+	// owner's own in its header, where its supertypes are being named.
 	scope := owner.Enclosing
 	// Python evaluates bases before it enters the new class's body.
 	if language != langspec.Python || !kind.IsParent() {
 		scope = append(slices.Clip(scope), owner.Name)
 	}
+	inherits := language != nil && language.InheritsMemberTypes
 	for depth := len(scope); depth > 0; depth-- {
 		parts := []string{}
 		if owner.Package != "" {
 			parts = append(parts, owner.Package)
 		}
 		parts = append(parts, scope[:depth]...)
-		parts = append(parts, reference)
-		if candidate := strings.Join(parts, "."); has(candidate) {
+		enclosing := strings.Join(parts, ".")
+		if candidate := enclosing + "." + reference; has(candidate) {
 			return candidate, true
+		}
+		if inherits && (depth < len(scope) || !kind.IsParent()) {
+			if candidate, ok := i.inheritedMember(enclosing, reference, has, nil); ok {
+				return candidate, true
+			}
 		}
 	}
 
@@ -260,6 +280,62 @@ func (i *Index) resolve(owner model.Type, reference string, kind Kind, has func(
 		}
 	}
 	return "", false
+}
+
+// inheritedMember finds reference among the member types that the supertypes
+// of the analysed type named typeName declare or inherit, superclass and
+// interfaces in declaration order, where has names a member (see resolve).
+// Compiling code cannot inherit two distinct member types of one name and
+// use it, so the first match is the binding. visited guards against cyclic
+// hierarchies.
+func (i *Index) inheritedMember(typeName, reference string, has func(string) bool, visited map[string]bool) (string, bool) {
+	for _, supertype := range i.resolvedSupertypes(typeName) {
+		if visited[supertype] {
+			continue
+		}
+		if candidate := supertype + "." + reference; has(candidate) {
+			return candidate, true
+		}
+		if visited == nil {
+			visited = map[string]bool{typeName: true}
+		}
+		visited[supertype] = true
+		if candidate, ok := i.inheritedMember(supertype, reference, has, visited); ok {
+			return candidate, true
+		}
+	}
+	return "", false
+}
+
+// resolvedSupertypes resolves the parents of the analysed type typeName from
+// its header, once per index.
+func (i *Index) resolvedSupertypes(typeName string) []string {
+	if resolved, ok := i.supertypes.resolved[typeName]; ok || i.supertypes.pending[typeName] {
+		return resolved
+	}
+	position, ok := i.qualified[typeName]
+	if !ok {
+		return nil
+	}
+	t := i.types[position]
+	if i.supertypes.resolved == nil {
+		i.supertypes.resolved, i.supertypes.pending = make(map[string][]string), make(map[string]bool)
+	}
+	i.supertypes.pending[typeName] = true
+	var resolved []string
+	for _, parents := range []struct {
+		refs []model.TypeReference
+		kind Kind
+	}{{t.Extends, Inheritance}, {t.Implements, Implementation}} {
+		for _, parent := range parents.refs {
+			if target, ok := i.Resolve(t, parent.Name, parents.kind); ok && target != typeName && !slices.Contains(resolved, target) {
+				resolved = append(resolved, target)
+			}
+		}
+	}
+	delete(i.supertypes.pending, typeName)
+	i.supertypes.resolved[typeName] = resolved
+	return resolved
 }
 
 // Alias returns the type alias that reference names, found as Resolve finds
