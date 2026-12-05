@@ -286,6 +286,44 @@ func TestTypeScriptGitDiffs(t *testing.T) {
 	}
 }
 
+// Bare imports of the repository's own packages bind to their sources, in the
+// working tree and in Git snapshots; absent build output named by the
+// manifest maps back through the package's tsconfig.
+func TestTypeScriptWorkspacePackages(t *testing.T) {
+	root := t.TempDir()
+	runGit(t, root, "init")
+	runGit(t, root, "config", "user.email", "umlgen@example.test")
+	runGit(t, root, "config", "user.name", "umlgen test")
+	packageCLIWrite(t, filepath.Join(root, "package.json"), `{"name": "mono", "private": true}`)
+	packageCLIWrite(t, filepath.Join(root, "packages", "model", "package.json"), `{"name": "@acme/model", "types": "./dist/index.d.ts"}`)
+	packageCLIWrite(t, filepath.Join(root, "packages", "model", "tsconfig.json"), `{"compilerOptions": {"outDir": "dist"}, "include": ["src"]}`)
+	packageCLIWrite(t, filepath.Join(root, "packages", "model", "src", "index.ts"), "export * from './user';")
+	packageCLIWrite(t, filepath.Join(root, "packages", "model", "src", "user.ts"), "export class User {}")
+	packageCLIWrite(t, filepath.Join(root, "packages", "app", "package.json"), `{"name": "@acme/app"}`)
+	packageCLIWrite(t, filepath.Join(root, "packages", "app", "src", "service.ts"), "import { User } from '@acme/model';\nexport class Service { user: User; }")
+	runGit(t, root, "add", ".")
+	runGit(t, root, "commit", "-m", "base")
+	t.Chdir(root)
+
+	class := packageCLISuccess(t, "class", "packages", "--language", "typescript", "--explain", "--no-cache", "-o", filepath.Join(t.TempDir(), "class.puml"))
+	if want := `@acme/app/src/service.Service -> @acme/model/src/user.User [field, label="user", multiplicity=1]`; !strings.Contains(class.stdout, want) {
+		t.Fatalf("class explanation lacks %q:\n%s", want, class.stdout)
+	}
+	out := filepath.Join(t.TempDir(), "package.puml")
+	packageCLISuccess(t, "package", "packages", "--language", "typescript", "--dependency-source", "both", "--no-cache", "-o", out)
+	packageCLIRequireEdge(t, packageCLIRead(t, out), "@acme/app/src", "@acme/model/src", 1, 1)
+
+	packageCLIWrite(t, filepath.Join(root, "packages", "model", "src", "owner.ts"), "export class Owner {}")
+	packageCLIWrite(t, filepath.Join(root, "packages", "model", "src", "index.ts"), "export * from './user';\nexport * from './owner';")
+	packageCLIWrite(t, filepath.Join(root, "packages", "app", "src", "service.ts"), "import { User, Owner } from '@acme/model';\nexport class Service { user: User; owner: Owner; }")
+	runGit(t, root, "add", ".")
+	runGit(t, root, "commit", "-m", "owner")
+	report := packageCLISuccess(t, "diff", "HEAD~1", "--report", "relationships", "--no-cache")
+	if want := "added @acme/app/src/service.Service -> @acme/model/src/owner.Owner [field]"; !strings.Contains(report.stdout, want) || strings.Contains(report.stdout, "user.User") {
+		t.Fatalf("relationship report should add only %q:\n%s", want, report.stdout)
+	}
+}
+
 func TestTypeScriptSemanticDiagramsAreUnsupported(t *testing.T) {
 	root := t.TempDir()
 	packageCLIWrite(t, filepath.Join(root, "flow.ts"), "export function run() {}")

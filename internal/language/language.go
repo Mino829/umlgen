@@ -53,7 +53,11 @@ type Parser interface {
 type javaParser struct{}
 type goParser struct{}
 type csharpParser struct{}
-type typeScriptParser struct{}
+
+// typeScriptParser binds through workspace, the package manifests of one
+// analysis run (see ForRun); the registered parser has none and reads them
+// for every file.
+type typeScriptParser struct{ workspace *typescript.Workspace }
 type kotlinParser struct{}
 type pythonParser struct{}
 
@@ -131,6 +135,16 @@ func ForName(name string) (Parser, error) {
 		}
 	}
 	return nil, fmt.Errorf("unsupported language %q; supported languages: auto, %s", name, strings.Join(Names(), ", "))
+}
+
+// ForRun returns p for one analysis run: a TypeScript parser that reads the
+// workspace package manifests once for every file it binds. Use it for one
+// run only, since a later run must see edited manifests.
+func ForRun(p Parser) Parser {
+	if _, ok := p.(typeScriptParser); ok {
+		return typeScriptParser{workspace: typescript.NewWorkspace()}
+	}
+	return p
 }
 
 func Select(configured string, targets, excludes, changedPaths []string) (Parser, error) {
@@ -360,8 +374,8 @@ func (typeScriptParser) ParseSource(path string, source []byte) (*model.SourceUn
 
 // TypeScript has no package declaration; packages are directories.
 func (typeScriptParser) RecoverDeclaredPackage(string, []byte) string { return "" }
-func (typeScriptParser) BindContext(unit *model.SourceUnit, root string) {
-	typescript.BindContext(unit, typescript.WorkingTree{Root: root})
+func (p typeScriptParser) BindContext(unit *model.SourceUnit, root string) {
+	typescript.BindContext(unit, typescript.WorkingTree{Root: root}, p.workspace)
 }
 func (typeScriptParser) Link(units []*model.SourceUnit) { typescript.Link(units) }
 func (typeScriptParser) Finalize(types []model.Type, _ bool) []model.Type {

@@ -153,7 +153,7 @@ func collectClassSources(targets, files []string, snapshots *gitsnapshot.Pair, o
 			if snapshots != nil {
 				snapshots.Before.BindContext(unit)
 			} else {
-				sourceParser.BindContext(unit, diffSelection.Root)
+				analysis.parser.BindContext(unit, diffSelection.Root)
 			}
 			deletedUnits = append(deletedUnits, unit)
 		}
