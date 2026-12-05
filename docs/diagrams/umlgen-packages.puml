@@ -201,7 +201,7 @@ PKG_31 --> PKG_20 : types=0; imports=1
 PKG_31 --> PKG_28 : types=0; imports=1
 PKG_33 --> PKG_18 : types=0; imports=3
 PKG_33 --> PKG_20 : types=0; imports=3
-PKG_33 --> PKG_27 : types=0; imports=2
+PKG_33 --> PKG_27 : types=0; imports=3
 
 legend bottom
 Dependencies: imports; types = declaration relations, imports = source declarations
