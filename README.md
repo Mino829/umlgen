@@ -1117,6 +1117,7 @@ C#の宣言構文は公式Tree-sitter C#文法の構文木から取得します�
 - アクセス修飾子のない型はnamespace直下で`internal`（`~`）、入れ子で`private`、interface内で`public`。`protected internal`／`private protected`は`protected`として表示する
 - 型・メソッドの型パラメーターは同名の実型へ解決しない。入れ子型は外側の型パラメーターを引き継ぐ。`in`／`out`の変性は型名に表示する
 - `partial`型は複数ファイルにまたがっても1つの型に統合する。各メンバーと基底型は宣言したファイル・行を根拠として保持する。`partial`でない同名の宣言は統合しない
+- `partial`メソッド・プロパティ・インデクサーの宣言と実装を対応付けられる場合は、宣言を根拠に1回だけ表示する。片方だけ解析したメンバーと別シグネチャのオーバーロードは残す
 - 型パラメーターの数だけが違う同名の型（`Result`と`Result<T>`）は別の型として扱い、参照は型引数の数で解決する。`--explain`や関係レポートでは.NETのメタデータ名と同じく``Demo.Result`1``のように型パラメーター数を付けて表示する
 - file-scoped namespace（`namespace Shop.Domain;`）とブロックnamespace（入れ子を含む）をpackageとして扱う。1ファイルに複数のnamespaceがあれば、package図ではnamespaceごとに分けて数える
 - 型名は、自身と外側の型の入れ子型、内側から外側へのnamespace、そのnamespace宣言内の`using X;`（namespace）・`using static X.Y;`（入れ子型）・`using A = X.Y;`（alias）の順に解決する。usingは宣言したnamespace宣言の範囲だけに適用する。同じ段階の複数のusingで候補が複数あれば曖昧として関係線を引かない

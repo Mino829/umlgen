@@ -371,6 +371,64 @@ public partial class Order { public sealed class Line { } }`)
 	}
 }
 
+func TestFinalizeCollapsesPartialMemberPairs(t *testing.T) {
+	const definitionPath = "Definition.cs"
+	defined := parse(t, definitionPath, `namespace Demo;
+public partial class Widget {
+    partial void Changed(int value);
+    partial void Changed(ref int byRef);
+    partial void Changed<T>(int generic);
+    void Changed(string text) { }
+    partial void Hook();
+    partial void Local();
+    partial void Local() { }
+    public partial int Count { get; }
+    public partial string Label { get; }
+    public partial int this[int index] { get; }
+}`)
+	implemented := parse(t, "Implementation.cs", `namespace Demo;
+public partial class Widget {
+    partial void Changed(int implValue) { }
+    partial void Changed(ref int implRef) { }
+    partial void Changed<T>(int implGeneric) { }
+    public partial int Count => 1;
+    public partial string Label { get { return ""; } }
+    public partial int this[int implIndex] => implIndex;
+}`)
+	for _, types := range [][]model.Type{
+		slices.Concat(defined.Types, implemented.Types),
+		slices.Concat(implemented.Types, defined.Types),
+		defined.Types,
+	} {
+		widget := find(t, Finalize(types), "Demo.Widget")
+		var fields, methods []string
+		for _, field := range widget.Fields {
+			fields = append(fields, field.Name+"@"+field.Source)
+		}
+		for _, method := range widget.Methods {
+			name := method.Name
+			if len(method.Parameters) != 0 {
+				name += "(" + method.Parameters[0].Name + ")"
+			}
+			methods = append(methods, name+"@"+method.Source)
+		}
+		slices.Sort(fields)
+		slices.Sort(methods)
+		if want := []string{"Count@Definition.cs", "Label@Definition.cs"}; !slices.Equal(fields, want) {
+			t.Errorf("fields = %q, want %q", fields, want)
+		}
+		if want := []string{
+			"Changed(byRef)@Definition.cs", "Changed(generic)@Definition.cs", "Changed(text)@Definition.cs",
+			"Changed(value)@Definition.cs", "Hook@Definition.cs", "Local@Definition.cs", "this(index)@Definition.cs",
+		}; !slices.Equal(methods, want) {
+			t.Errorf("methods = %q, want %q", methods, want)
+		}
+	}
+	if widget := find(t, Finalize(implemented.Types), "Demo.Widget"); len(widget.Fields) != 2 || len(widget.Methods) != 4 {
+		t.Fatalf("unpaired implementations disappeared: fields=%+v methods=%+v", widget.Fields, widget.Methods)
+	}
+}
+
 func TestGenericArityDistinguishesDeclarations(t *testing.T) {
 	unit := parse(t, "Result.cs", `namespace Demo;
 public class Result { }

@@ -6,6 +6,7 @@ package csharp
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	sitter "github.com/tree-sitter/go-tree-sitter"
@@ -17,7 +18,7 @@ import (
 )
 
 // SchemaVersion identifies the persisted C# source-unit syntax model.
-const SchemaVersion = "csharp-tree-sitter-v2"
+const SchemaVersion = "csharp-tree-sitter-v3"
 
 // Diagnostic codes for syntax the parser records but does not apply.
 const (
@@ -222,14 +223,14 @@ func (p *fileParser) typeDeclaration(node *sitter.Node, namespace string, enclos
 	}
 	if t.Kind == model.Record {
 		// Positional record parameters declare public properties.
-		for _, parameter := range p.parameters(parameterList) {
+		for _, parameter := range p.parameters(parameterList, nil) {
 			t.Fields = append(t.Fields, model.Field{Name: parameter.Name, Type: parameter.Type, Visibility: model.Public, Source: p.path, Line: parameter.Line})
 		}
 	} else if node.Kind() == "delegate_declaration" {
 		// A delegate type is a sealed class whose Invoke method has the
 		// delegate's signature.
 		t.Stereotypes = append(t.Stereotypes, "delegate")
-		invoke := model.Method{Name: "Invoke", Visibility: model.Public, Parameters: p.parameters(parameterList), Source: p.path, Line: line(node), TypeParameterNames: t.TypeParameterNames}
+		invoke := model.Method{Name: "Invoke", Visibility: model.Public, Parameters: p.parameters(parameterList, nil), Source: p.path, Line: line(node), TypeParameterNames: t.TypeParameterNames}
 		if returns := node.ChildByFieldName("type"); returns != nil {
 			invoke.ReturnType = renderType(returns, p.source)
 		}
@@ -239,7 +240,7 @@ func (p *fileParser) typeDeclaration(node *sitter.Node, namespace string, enclos
 		// values, not members.
 		t.Methods = append(t.Methods, model.Method{
 			Name: t.Name, Constructor: true, Visibility: model.Public,
-			Parameters: p.parameters(parameterList), Source: p.path, Line: line(parameterList),
+			Parameters: p.parameters(parameterList, nil), Source: p.path, Line: line(parameterList),
 			TypeParameterNames: t.TypeParameterNames,
 		})
 	}
@@ -327,14 +328,21 @@ func (p *fileParser) members(t *model.Type, body *sitter.Node) []*sitter.Node {
 			p.fields(t, child)
 		case "property_declaration", "event_declaration":
 			modifiers := modifierSet(child, p.source)
-			t.Fields = append(t.Fields, model.Field{
+			field := model.Field{
 				Name:       p.memberName(child),
 				Type:       renderType(child.ChildByFieldName("type"), p.source),
 				Visibility: memberVisibility(t, modifiers),
 				Static:     modifiers["static"],
 				Source:     p.path,
 				Line:       line(child),
-			})
+			}
+			if kind == "property_declaration" && modifiers["partial"] {
+				field.PartialMember = model.PartialMember{
+					Signature:      strings.TrimPrefix(field.Name, "@"),
+					Implementation: hasAccessorBody(child),
+				}
+			}
+			t.Fields = append(t.Fields, field)
 		case "method_declaration", "constructor_declaration", "operator_declaration",
 			"conversion_operator_declaration", "indexer_declaration":
 			t.Methods = append(t.Methods, p.method(t, child))
@@ -403,7 +411,6 @@ func (p *fileParser) method(t *model.Type, node *sitter.Node) model.Method {
 			m.TypeParameterNames = append(slices.Clone(t.TypeParameterNames), names...)
 		}
 	}
-	m.Parameters = p.parameters(parameters)
 	switch node.Kind() {
 	case "constructor_declaration":
 		m.Name, m.Constructor = t.Name, true
@@ -426,7 +433,35 @@ func (p *fileParser) method(t *model.Type, node *sitter.Node) model.Method {
 		hasBody := node.ChildByFieldName("body") != nil
 		m.Abstract = modifiers["abstract"] || t.Kind == model.Interface && !hasBody && !m.Static
 	}
+	if modifiers["partial"] && (node.Kind() == "method_declaration" || node.Kind() == "indexer_declaration") {
+		var signature strings.Builder
+		signature.WriteString(strings.TrimPrefix(m.Name, "@"))
+		signature.WriteByte('`')
+		signature.WriteString(strconv.Itoa(len(m.TypeParameterNames) - len(t.TypeParameterNames)))
+		m.Parameters = p.parameters(parameters, &signature)
+		m.PartialMember = model.PartialMember{
+			Signature:      signature.String(),
+			Implementation: node.ChildByFieldName("body") != nil || hasAccessorBody(node),
+		}
+	} else {
+		m.Parameters = p.parameters(parameters, nil)
+	}
 	return m
+}
+
+// A partial property or indexer is implemented by an expression or by at
+// least one accessor with a body. A semicolon-only accessor is a declaration.
+func hasAccessorBody(node *sitter.Node) bool {
+	if value := node.ChildByFieldName("value"); value != nil && value.Kind() == "arrow_expression_clause" {
+		return true
+	}
+	accessors := node.ChildByFieldName("accessors")
+	for i := uint(0); accessors != nil && i < accessors.NamedChildCount(); i++ {
+		if accessors.NamedChild(i).ChildByFieldName("body") != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // memberName qualifies an explicit interface member implementation with its
@@ -447,11 +482,31 @@ func (p *fileParser) memberName(node *sitter.Node) string {
 
 // parameters reads a parameter list. The grammar places the type and name of
 // a params parameter directly on the list instead of a parameter node.
-func (p *fileParser) parameters(list *sitter.Node) []model.Parameter {
+func (p *fileParser) parameters(list *sitter.Node, signature *strings.Builder) []model.Parameter {
 	if list == nil {
 		return nil
 	}
 	var result []model.Parameter
+	add := func(name, typ, site *sitter.Node) {
+		typeName := renderType(typ, p.source)
+		result = append(result, model.Parameter{Name: name.Utf8Text(p.source), Type: typeName, Line: line(site)})
+		if signature == nil {
+			return
+		}
+		signature.WriteByte(';')
+		if site.Kind() == "parameter" {
+			for i := uint(0); i < site.NamedChildCount(); i++ {
+				if modifier := site.NamedChild(i); modifier.Kind() == "modifier" {
+					switch text := modifier.Utf8Text(p.source); text {
+					case "ref", "in", "out", "readonly":
+						signature.WriteString(text)
+						signature.WriteByte(' ')
+					}
+				}
+			}
+		}
+		signature.WriteString(typeName)
+	}
 	var pendingType *sitter.Node
 	for i := uint(0); i < list.ChildCount(); i++ {
 		child := list.Child(i)
@@ -461,7 +516,7 @@ func (p *fileParser) parameters(list *sitter.Node) []model.Parameter {
 			continue
 		case "name":
 			if pendingType != nil {
-				result = append(result, model.Parameter{Name: child.Utf8Text(p.source), Type: renderType(pendingType, p.source), Line: line(pendingType)})
+				add(child, pendingType, pendingType)
 				pendingType = nil
 			}
 			continue
@@ -473,7 +528,7 @@ func (p *fileParser) parameters(list *sitter.Node) []model.Parameter {
 		if name == nil || typ == nil {
 			continue
 		}
-		result = append(result, model.Parameter{Name: name.Utf8Text(p.source), Type: renderType(typ, p.source), Line: line(child)})
+		add(name, typ, child)
 	}
 	return result
 }

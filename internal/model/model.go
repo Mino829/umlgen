@@ -172,6 +172,13 @@ type ImplementationMethod struct {
 	Line      int
 }
 
+// PartialMember identifies a C# member with a possible separate definition
+// and implementation.
+type PartialMember struct {
+	Signature      string
+	Implementation bool
+}
+
 type Field struct {
 	Name       string
 	Type       string
@@ -184,6 +191,8 @@ type Field struct {
 	Inferred bool `json:",omitempty"`
 	// TypeReferenceText overrides Type only for relationship extraction.
 	TypeReferenceText string `json:",omitempty"`
+
+	PartialMember PartialMember `json:",omitzero"`
 }
 
 type Method struct {
@@ -202,6 +211,8 @@ type Method struct {
 	TypeParameterNames []string
 	// ReturnReferenceText overrides ReturnType only for relationship extraction.
 	ReturnReferenceText string `json:",omitempty"`
+
+	PartialMember PartialMember `json:",omitzero"`
 }
 
 type Parameter struct {
