@@ -21,7 +21,7 @@ import (
 )
 
 // SchemaVersion identifies the persisted C# source-unit syntax model.
-const SchemaVersion = "csharp-tree-sitter-v6"
+const SchemaVersion = "csharp-tree-sitter-v7"
 
 // Diagnostic codes for syntax the parser records but does not apply.
 const (

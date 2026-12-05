@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Mino829/umlgen/internal/config"
+	"github.com/Mino829/umlgen/internal/csharp"
 	"github.com/Mino829/umlgen/internal/fsidentity"
 	"github.com/Mino829/umlgen/internal/language"
 	"github.com/Mino829/umlgen/internal/language/langspec"
@@ -255,6 +256,9 @@ func resolveWatchPlanInputs(req watchRequest) (watchPlan, error) {
 	// only, instead of resolving and stat-ing both names per input and output.
 	outputInfos := make([]os.FileInfo, len(outputs))
 	for i := range outputs {
+		if (configured == "" || configured == "auto" || configured == langspec.CSharp.Name) && csharp.IsProjectMetadata(filepath.Base(outputs[i])) {
+			return watchPlan{}, fmt.Errorf("watch output must not overwrite C# project metadata: %s", outputs[i])
+		}
 		for _, spec := range langspec.All() {
 			if spec.ModuleFile != "" && filepath.Base(outputs[i]) == spec.ModuleFile {
 				return watchPlan{}, fmt.Errorf("watch output must not overwrite %s module metadata: %s", spec.DisplayName, outputs[i])
@@ -435,6 +439,8 @@ func resolveWatchPlanInputs(req watchRequest) (watchPlan, error) {
 			return watchPlan{}, &watchAttemptError{code: exitError, err: err}
 		}
 	}
+	var projectRoots []string
+	var projectBoundaries map[string]bool
 	for _, file := range selected {
 		if watchStagePath(file) {
 			continue
@@ -444,6 +450,26 @@ func resolveWatchPlanInputs(req watchRequest) (watchPlan, error) {
 			return watchPlan{}, &watchAttemptError{code: exitError, err: err}
 		}
 		watchAncestorDirectories(directories, filepath.Dir(file))
+		if langspec.CSharp.MatchesPath(file) {
+			if projectBoundaries == nil {
+				projectBoundaries = make(map[string]bool)
+				projectRoots, err = packageSourceRoots(liveTargets)
+				if err != nil {
+					return watchPlan{}, err
+				}
+			}
+			root := csharp.ProjectBoundary(file, packageSourceContext(file, projectRoots))
+			if !projectBoundaries[root] {
+				projectBoundaries[root] = true
+				for _, path := range csharp.ProjectMetadataPaths(root) {
+					if _, seen := plan.snapshot[path]; !seen {
+						if err := watchSnapshotFile(plan.snapshot, path, true); err != nil {
+							return watchPlan{}, err
+						}
+					}
+				}
+			}
+		}
 	}
 	plan.empty = true
 	for _, file := range selected {

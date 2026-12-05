@@ -5,6 +5,7 @@ import (
 	"io"
 	"slices"
 
+	"github.com/Mino829/umlgen/internal/gitsnapshot"
 	"github.com/Mino829/umlgen/internal/javacache"
 	"github.com/Mino829/umlgen/internal/language"
 	"github.com/Mino829/umlgen/internal/model"
@@ -34,6 +35,12 @@ type sourceAnalysis struct {
 	capture, verbose bool
 	stdout, stderr   io.Writer
 	hits, misses     int
+	warned           map[compilationWarning]bool
+}
+
+type compilationWarning struct {
+	model.CompilationWarning
+	origin string
 }
 
 func scanSourceFiles(targets, excludes []string, parser language.Parser) ([]string, error) {
@@ -113,8 +120,35 @@ func (a *sourceAnalysis) parseFile(path string) (parsed sourceFileResult) {
 	}
 	if parsed.Err == nil {
 		a.parser.BindContext(parsed.Unit, packageSourceContext(path, a.roots))
+		a.reportProjectWarnings(parsed.Unit, "working tree")
 	}
 	return parsed
+}
+
+func (a *sourceAnalysis) bindSnapshot(unit *model.SourceUnit, snapshot gitsnapshot.Snapshot) {
+	snapshot.BindContext(unit)
+	a.reportProjectWarnings(unit, "Git "+snapshot.Revision)
+}
+
+func (a *sourceAnalysis) reportProjectWarnings(unit *model.SourceUnit, origin string) {
+	if unit == nil {
+		return
+	}
+	for _, warning := range unit.ProjectWarnings {
+		key := compilationWarning{warning, origin}
+		if a.warned[key] {
+			continue
+		}
+		if a.warned == nil {
+			a.warned = make(map[compilationWarning]bool)
+		}
+		a.warned[key] = true
+		if warning.Line != 0 {
+			textsafe.Fprintf(a.stderr, "Warning: %s:%d (%s): %s\n", warning.Path, warning.Line, origin, warning.Message)
+		} else {
+			textsafe.Fprintf(a.stderr, "Warning: %s (%s): %s\n", warning.Path, origin, warning.Message)
+		}
+	}
 }
 
 func (a *sourceAnalysis) reportCache() {

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"io"
 	"path/filepath"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/Mino829/umlgen/internal/gitdiff"
 	"github.com/Mino829/umlgen/internal/gitsnapshot"
 	"github.com/Mino829/umlgen/internal/language"
+	"github.com/Mino829/umlgen/internal/language/langspec"
 	"github.com/Mino829/umlgen/internal/model"
 	"github.com/Mino829/umlgen/internal/textsafe"
 )
@@ -23,7 +25,7 @@ type classSourceResult struct {
 // collectClassSources parses the current sources, which are the working-tree
 // files or, with snapshots, the pinned head commit, and then the sources the
 // comparison deleted, read from its base commit.
-func collectClassSources(targets, files []string, snapshots *gitsnapshot.Pair, o classOptions, cfg config.Config, sourceParser language.Parser, diffSelection *gitdiff.Result, explanation *explain.Report, stdout, stderr io.Writer) (classSourceResult, error) {
+func collectClassSources(targets, files []string, snapshots *gitsnapshot.Pair, revision string, o classOptions, cfg config.Config, sourceParser language.Parser, diffSelection *gitdiff.Result, explanation *explain.Report, stdout, stderr io.Writer) (classSourceResult, error) {
 	if snapshots != nil {
 		targets = nil // pinned sources bind to their commits, never the working tree
 	}
@@ -79,9 +81,8 @@ func collectClassSources(targets, files []string, snapshots *gitsnapshot.Pair, o
 		}
 		return nil
 	}
-	// File-scoped names, compilation-wide imports and re-exports bind across
-	// every parsed unit, including deleted Git base files, before any type is
-	// copied out of its unit.
+	// Link file-scoped names, compilation-wide imports and re-exports before
+	// copying types. C# links the live and deleted units against separate views.
 	link := sourceParser.Spec().Linked()
 	var live []*model.SourceUnit
 	keep := func(unit *model.SourceUnit) {
@@ -102,7 +103,7 @@ func collectClassSources(targets, files []string, snapshots *gitsnapshot.Pair, o
 			parsed.Content, parsed.Captured = file.Content, o.explain
 			_, changedFile := diffSelection.ChangeFor(file.Path)
 			if unit := accept(file.Path, file.Path+" ("+origin+")", origin, changedFile, parsed); unit != nil {
-				snapshots.After.BindContext(unit)
+				analysis.bindSnapshot(unit, snapshots.After)
 				keep(unit)
 			}
 		}
@@ -120,23 +121,47 @@ func collectClassSources(targets, files []string, snapshots *gitsnapshot.Pair, o
 			keep(unit)
 		}
 	}
-	var deletedUnits []*model.SourceUnit
-	if diffSelection != nil {
+	var deletedUnits, baseGlobals []*model.SourceUnit
+	csharp := sourceParser.Spec() == langspec.CSharp
+	if diffSelection != nil && len(diffSelection.Deleted) != 0 {
+		var baseSnapshot *gitsnapshot.Snapshot
+		if snapshots != nil {
+			baseSnapshot = &snapshots.Before
+		} else if csharp {
+			pair, err := gitsnapshot.LoadFromRepositoryRoot(revision+".."+revision, nil, cfg.Exclude)
+			if err != nil {
+				return result, err
+			}
+			baseSnapshot = &pair.Before
+		}
 		var base map[string][]byte
-		if snapshots != nil && len(diffSelection.Deleted) != 0 {
-			base = make(map[string][]byte, len(snapshots.Before.Files))
-			for _, file := range snapshots.Before.Files {
-				base[file.Path] = file.Content
+		if baseSnapshot != nil {
+			base = make(map[string][]byte, len(diffSelection.Deleted))
+			for _, deleted := range diffSelection.Deleted {
+				base[filepath.Join(diffSelection.Root, filepath.FromSlash(deleted))] = nil
+			}
+			for _, file := range baseSnapshot.Files {
+				if _, deleted := base[file.Path]; deleted {
+					base[file.Path] = file.Content
+				} else if csharp && sourceParser.MatchesPath(file.Path) && bytes.Contains(file.Content, []byte("global")) {
+					parsed := analysis.parseSnapshotSource(file.Path, file.Content)
+					if parsed.Err == nil && parsed.Unit != nil {
+						baseSnapshot.BindContext(parsed.Unit)
+						baseGlobals = append(baseGlobals, parsed.Unit)
+					}
+				}
 			}
 		}
 		for _, deleted := range diffSelection.Deleted {
 			path := filepath.Join(diffSelection.Root, filepath.FromSlash(deleted))
 			origin, label := "Git base", "deleted file "+path
 			var content []byte
-			if snapshots != nil {
-				origin = "Git base " + snapshots.Before.Revision
+			if baseSnapshot != nil {
+				origin = "Git base " + baseSnapshot.Revision
 				label = path + " (" + origin + ")"
-				content = base[path]
+			}
+			if pinned, ok := base[path]; ok && pinned != nil {
+				content = pinned
 			} else {
 				var err error
 				if content, err = diffSelection.ReadDeleted(deleted); err != nil {
@@ -150,8 +175,8 @@ func collectClassSources(targets, files []string, snapshots *gitsnapshot.Pair, o
 			if unit == nil {
 				continue
 			}
-			if snapshots != nil {
-				snapshots.Before.BindContext(unit)
+			if baseSnapshot != nil {
+				analysis.bindSnapshot(unit, *baseSnapshot)
 			} else {
 				analysis.parser.BindContext(unit, diffSelection.Root)
 			}
@@ -160,7 +185,14 @@ func collectClassSources(targets, files []string, snapshots *gitsnapshot.Pair, o
 	}
 	analysis.reportCache()
 	if link {
-		sourceParser.Link(append(live, deletedUnits...))
+		if csharp {
+			sourceParser.Link(live)
+			if len(deletedUnits) > 0 {
+				sourceParser.Link(append(baseGlobals, deletedUnits...))
+			}
+		} else {
+			sourceParser.Link(append(live, deletedUnits...))
+		}
 		for _, unit := range live {
 			takeLive(unit)
 		}
