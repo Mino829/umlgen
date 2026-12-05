@@ -413,6 +413,28 @@ public class Aliased { R r; }`)
 	}
 }
 
+func TestGenericBaseOutsideDiagramDoesNotBindNonGenericType(t *testing.T) {
+	unit := parse(t, "Result.cs", `namespace Demo;
+public class Result { }
+public class Result<T> { }
+public class Derived : Result<int> { }`)
+	finalized := Finalize(unit.Types)
+	selected := []model.Type{find(t, finalized, "Demo.Derived"), find(t, finalized, "Demo.Result")}
+	for _, analysis := range []relations.Analysis{
+		relations.Analyze(relations.Input{Types: selected, Known: finalized}, true),
+		relations.Analyze(relations.Input{Types: finalized}, true).Select(selected),
+	} {
+		if len(analysis.Relations) != 0 || len(analysis.Diagnostics) != 1 {
+			t.Fatalf("relations = %+v, diagnostics = %+v", analysis.Relations, analysis.Diagnostics)
+		}
+		got := analysis.Diagnostics[0]
+		if got.Kind != relations.Inheritance || got.Status != relations.StatusOutsideDiagram ||
+			got.Reference != "Result" || got.Target != "Demo.Result`1" {
+			t.Fatalf("generic base diagnostic = %+v", got)
+		}
+	}
+}
+
 func TestBaseListClassificationUsesDeclarationsNotNames(t *testing.T) {
 	unit := parse(t, "Bases.cs", `namespace App;
 public class IWidget { }
