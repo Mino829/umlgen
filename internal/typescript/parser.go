@@ -20,7 +20,7 @@ import (
 )
 
 // SchemaVersion identifies the persisted TypeScript source-unit syntax model.
-const SchemaVersion = "typescript-tree-sitter-v4"
+const SchemaVersion = "typescript-tree-sitter-v5"
 
 // ParseFile parses a TypeScript or TSX file.
 func ParseFile(path string) (*model.SourceUnit, error) {
@@ -36,18 +36,18 @@ func ParseFile(path string) (*model.SourceUnit, error) {
 // adds packages, modules and import paths.
 func ParseSource(path string, source []byte) (*model.SourceUnit, error) {
 	unit := model.NewSourceUnit(langspec.TypeScript.Name, path, source)
-	tree, err := parseTree(path, source)
+	tree, parsed, err := parseTree(path, source)
 	if err != nil {
 		return unit, err
 	}
 	defer tree.Close()
 	root := tree.RootNode()
 	if root.HasError() {
-		span, err := syntaxError(root, source)
+		span, err := syntaxError(root, parsed)
 		unit.Diagnostics = append(unit.Diagnostics, model.SourceDiagnostic{Code: "syntax-error", Span: span})
 		return unit, err
 	}
-	p := &fileParser{source: source, path: path, unit: unit}
+	p := &fileParser{source: parsed, path: path, unit: unit}
 	p.statements(root, nil, true)
 	for i := range p.types {
 		p.types[i].Imports = unit.Imports
@@ -57,7 +57,10 @@ func ParseSource(path string, source []byte) (*model.SourceUnit, error) {
 	return unit, nil
 }
 
-func parseTree(path string, source []byte) (*sitter.Tree, error) {
+// parseTree parses source and returns the tree with the text it was parsed
+// from: source itself, or a copy in which typeOnlyStarExports blanked what
+// the grammar does not know. Offsets and lines are the same in both.
+func parseTree(path string, source []byte) (*sitter.Tree, []byte, error) {
 	parser := sitter.NewParser()
 	defer parser.Close()
 	grammar := tree_sitter_typescript.LanguageTypescript()
@@ -65,13 +68,70 @@ func parseTree(path string, source []byte) (*sitter.Tree, error) {
 		grammar = tree_sitter_typescript.LanguageTSX()
 	}
 	if err := parser.SetLanguage(sitter.NewLanguage(grammar)); err != nil {
-		return nil, fmt.Errorf("initialize TypeScript parser: %w", err)
+		return nil, nil, fmt.Errorf("initialize TypeScript parser: %w", err)
 	}
 	tree := parser.Parse(source, nil)
 	if tree == nil {
-		return nil, fmt.Errorf("Tree-sitter returned no syntax tree")
+		return nil, nil, fmt.Errorf("Tree-sitter returned no syntax tree")
 	}
-	return tree, nil
+	if !tree.RootNode().HasError() {
+		return tree, source, nil
+	}
+	patched := typeOnlyStarExports(tree.RootNode(), source)
+	if patched == nil {
+		return tree, source, nil
+	}
+	tree.Close()
+	if tree = parser.Parse(patched, nil); tree == nil {
+		return nil, nil, fmt.Errorf("Tree-sitter returned no syntax tree")
+	}
+	return tree, patched, nil
+}
+
+// typeOnlyStarExports returns a copy of source in which the type keyword of
+// every export type * and export type * as NS (TypeScript 5.0), which the
+// grammar parses as an error inside the export statement, is replaced by
+// spaces, or nil when there is none. A type-only star export re-exports the
+// types that diagrams use exactly as export * does. The keyword is found in
+// the parsed tree, so strings and comments never match.
+func typeOnlyStarExports(root *sitter.Node, source []byte) []byte {
+	var patched []byte
+	var visit func(*sitter.Node)
+	visit = func(node *sitter.Node) {
+		for i := uint(0); i < node.ChildCount(); i++ {
+			child := node.Child(i)
+			if !child.HasError() {
+				continue
+			}
+			if node.Kind() == "export_statement" && child.IsError() && child.ChildCount() == 1 && child.Child(0).Kind() == "type" && starExport(node, i+1) {
+				if patched == nil {
+					patched = slices.Clone(source)
+				}
+				for b := child.StartByte(); b < child.EndByte(); b++ {
+					patched[b] = ' '
+				}
+				continue
+			}
+			visit(child)
+		}
+	}
+	visit(root)
+	return patched
+}
+
+// starExport reports whether the first child of export at or after index,
+// comments aside, starts a star export: * or * as NS.
+func starExport(export *sitter.Node, index uint) bool {
+	for ; index < export.ChildCount(); index++ {
+		switch export.Child(index).Kind() {
+		case "comment":
+		case "*", "namespace_export":
+			return true
+		default:
+			return false
+		}
+	}
+	return false
 }
 
 // SortTypes orders declarations by qualified name.
@@ -627,14 +687,19 @@ func (p *fileParser) annotation(node *sitter.Node, optional bool) (string, strin
 	if optional && text != "" && !admitsUndefined(text) {
 		text += " | undefined"
 	}
-	if !strings.ContainsAny(raw, "'\"`{/") {
+	// Only literals, comments, object types, parameter lists, tuples and
+	// type predicates hold names that are not type references.
+	if !strings.ContainsAny(raw, "'\"`{/([") && node.Kind() == "type_annotation" {
 		return text, ""
 	}
 	return text, p.annotationReferenceText(node)
 }
 
-// annotationReferenceText masks values and object member names using the parsed
-// tree, leaving type expressions, including template substitutions, intact.
+// annotationReferenceText masks values and the names that are not type
+// references using the parsed tree: object member names, parameter names of
+// function and constructor types, tuple member labels, type predicate
+// subjects and mapped type keys, including their uses in the mapped type.
+// Type expressions, including template substitutions, stay intact.
 func (p *fileParser) annotationReferenceText(node *sitter.Node) string {
 	var out strings.Builder
 	start := node.StartByte()
@@ -643,6 +708,8 @@ func (p *fileParser) annotationReferenceText(node *sitter.Node) string {
 		out.WriteByte(' ')
 		start = value.EndByte()
 	}
+	// keys holds the mapped type keys in scope ([K in T]: ...K...).
+	var keys []string
 	var visit func(*sitter.Node)
 	visit = func(current *sitter.Node) {
 		var key *sitter.Node
@@ -650,10 +717,32 @@ func (p *fileParser) annotationReferenceText(node *sitter.Node) string {
 		case "string", "string_fragment", "escape_sequence", "comment":
 			mask(current)
 			return
+		case "type_identifier":
+			if slices.Contains(keys, p.text(current)) {
+				mask(current)
+			}
+			return
 		case "template_type":
 			mask(current.Child(0)) // "${" is syntax, not an identifier.
-		case "property_signature", "method_signature", "index_signature":
+		case "property_signature", "method_signature":
 			key = current.ChildByFieldName("name")
+		case "index_signature":
+			key = current.ChildByFieldName("name")
+			if clause := firstNamed(current, "mapped_type_clause"); clause != nil {
+				if name := clause.ChildByFieldName("name"); name != nil {
+					keys = append(keys, p.text(name))
+					defer func() { keys = keys[:len(keys)-1] }()
+				}
+			}
+		case "required_parameter", "optional_parameter":
+			// A function type's parameter (pattern) or a tuple label (name).
+			if key = current.ChildByFieldName("pattern"); key == nil {
+				key = current.ChildByFieldName("name")
+			}
+		case "type_predicate":
+			key = current.ChildByFieldName("name")
+		case "asserts":
+			key = firstNamed(current, "identifier") // asserts x
 		}
 		for i := uint(0); i < current.NamedChildCount(); i++ {
 			child := current.NamedChild(i)

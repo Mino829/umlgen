@@ -101,6 +101,72 @@ export interface Events {
 	packageCLIRequireEdge(t, packageCLIRead(t, out), "app/service", "app/models", 4, 0)
 }
 
+// Type-only star exports, enum member types, names that only label function
+// parameters, mapped type keys, tuple members or type predicates, and names
+// declared in a namespace resolve as TypeScript scopes them.
+func TestTypeScriptStarTypeExportsEnumMembersAndNamespaceScopes(t *testing.T) {
+	root := t.TempDir()
+	packageCLIWrite(t, filepath.Join(root, "package.json"), `{"name":"app"}`)
+	packageCLIWrite(t, filepath.Join(root, "types", "model.ts"), `
+export class HttpClient {}
+export class Item {}
+export enum ActionType { Add, Remove }
+export class Real {}
+`)
+	packageCLIWrite(t, filepath.Join(root, "types", "index.ts"), `
+export type * from "./model";
+export /* types only */ type * as M from "./model";
+`)
+	packageCLIWrite(t, filepath.Join(root, "src", "use.ts"), `
+import { HttpClient, Item, ActionType } from "../types/index";
+import type { M } from "../types/index";
+import * as A from "../types/model";
+const text = "export type * from './missing'";
+enum Local { X }
+export class Svc {
+    callback: (http: number, ...Item: string[]) => void;
+    renamed: (HttpClient: number) => void;
+    keys: { [Item in keyof Svc]: Item };
+    pair: [Item: number];
+    check(value: unknown): value is Svc { return true; }
+    client: M.HttpClient;
+}
+export interface AddAction { type: ActionType.Add; local: Local.X; remove: A.ActionType.Remove }
+namespace NS {
+    export class Item {}
+    type R = Real;
+    class Real {}
+    class Holder { item: Item; r: R }
+}
+type Outer = NS.Item;
+class User { o: Outer }
+`)
+	out := filepath.Join(t.TempDir(), "class.puml")
+	class := packageCLISuccess(t, "class", root, "--language", "typescript", "--explain", "--no-cache", "-o", out)
+	var got []string
+	for _, line := range strings.Split(class.stdout, "\n") {
+		if strings.Contains(line, " -> ") || strings.Contains(line, "unresolved") {
+			got = append(got, line)
+		}
+	}
+	want := []string{
+		`app/src/use.AddAction -> app/src/use.Local [field, label="local", multiplicity=1]`,
+		`app/src/use.AddAction -> app/types/model.ActionType [field, label="remove", multiplicity=1]`,
+		`app/src/use.AddAction -> app/types/model.ActionType [field, label="type", multiplicity=1]`,
+		`app/src/use.NS.Holder -> app/src/use.NS.Item [field, label="item", multiplicity=1]`,
+		`app/src/use.NS.Holder -> app/src/use.NS.Real [field, label="r", multiplicity=1]`,
+		`app/src/use.Svc -> app/types/model.HttpClient [field, label="client", multiplicity=1]`,
+		`app/src/use.User -> app/src/use.NS.Item [field, label="o", multiplicity=1]`,
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("relations =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+
+	out = filepath.Join(t.TempDir(), "package.puml")
+	packageCLISuccess(t, "package", root, "--language", "typescript", "--dependency-source", "declared-types", "--no-cache", "-o", out)
+	packageCLIRequireEdge(t, packageCLIRead(t, out), "app/src", "app/types", 3, 0)
+}
+
 func TestTypeScriptAutoDetectionAndExcludedFiles(t *testing.T) {
 	root := t.TempDir()
 	packageCLIWrite(t, filepath.Join(root, "tsconfig.json"), "{}")

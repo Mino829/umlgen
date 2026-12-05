@@ -307,6 +307,42 @@ export class Service {}`,
 	}
 }
 
+// An enum member (E.Member) binds its enum, and an alias resolves its target
+// from its own namespace outward before imports.
+func TestLinkBindsEnumMembersAndScopesAliasesToTheirNamespace(t *testing.T) {
+	units := bindAll(t, newProject(filepath.FromSlash("/repo"), map[string]string{
+		"package.json": `{"name": "shop"}`,
+		"action.ts":    "export enum ActionType { Add, Remove }\nexport class Real {}",
+		"service.ts": `import { ActionType, Real } from './action';
+import * as A from './action';
+enum Local { X }
+namespace NS {
+  export enum Inner { Y }
+  class Real {}
+  export type R = Real;
+  export type Member = ActionType.Add;
+}
+type Outer = Real;
+export class Service {}`,
+	}))
+	got := bindings(typeNamed(t, units["service.ts"], "Service"))
+	want := map[string]string{
+		"ActionType.Add":      "shop/action.ActionType",
+		"A.ActionType.Remove": "shop/action.ActionType",
+		"Local.X":             "shop/service.Local",
+		"NS.Inner.Y":          "shop/service.NS.Inner",
+		"NS.R":                "shop/service.NS.Real",
+		"NS.Member":           "shop/action.ActionType",
+		"Outer":               "shop/action.Real",
+		"ActionType.Missing":  "",
+	}
+	for alias, target := range want {
+		if got[alias] != target {
+			t.Errorf("binding %q = %q, want %q", alias, got[alias], target)
+		}
+	}
+}
+
 func TestLookupInfersExtensionsOfMissingModules(t *testing.T) {
 	files := map[string]*model.SourceUnit{
 		filepath.FromSlash("/p/a.tsx"):        {Path: "a"},

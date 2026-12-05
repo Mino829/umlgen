@@ -238,25 +238,26 @@ func (i *Index) Resolve(owner model.Type, reference string, kind Kind) (string, 
 }
 
 // resolveFileScoped resolves a reference whose names are visible only in the
-// declaring file: a linked binding (an import, namespace member or plain type
-// alias) wins, then the enclosing namespaces and the file's top level. Same
-// directory declarations are never visible without an import.
+// declaring file, from the owner's innermost enclosing namespace out to the
+// file's top level. At each level a declaration wins over a linked binding
+// (see typescript.Link): a plain type alias or enum member declared there, or
+// at the top level an import or a namespace member. Same-directory
+// declarations are never visible without an import.
 func (i *Index) resolveFileScoped(owner model.Type, reference string) (string, bool) {
-	for _, binding := range owner.Imports {
-		if binding.Alias == reference {
-			if binding.Path != "" && i.has(binding.Name) {
-				return binding.Name, true
-			}
-			return "", false
-		}
-	}
-	if owner.Module == "" {
-		return "", false
-	}
 	for depth := len(owner.Enclosing); depth >= 0; depth-- {
-		parts := append([]string{owner.Module}, owner.Enclosing[:depth]...)
-		if candidate := strings.Join(append(parts, reference), "."); i.has(candidate) {
-			return candidate, true
+		name := strings.Join(append(slices.Clone(owner.Enclosing[:depth]), reference), ".")
+		if owner.Module != "" {
+			if candidate := owner.Module + "." + name; i.has(candidate) {
+				return candidate, true
+			}
+		}
+		for _, binding := range owner.Imports {
+			if binding.Alias == name {
+				if binding.Path != "" && i.has(binding.Name) {
+					return binding.Name, true
+				}
+				return "", false
+			}
 		}
 	}
 	return "", false

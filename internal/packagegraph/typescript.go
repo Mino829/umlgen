@@ -1,6 +1,7 @@
 package packagegraph
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/Mino829/umlgen/internal/language/langspec"
@@ -25,18 +26,29 @@ func (i *resolverIndex) resolveTypeScriptImport(source Source, imported model.Im
 	return resolutionResult{Status: Unresolved, Exhaustive: true}
 }
 
-// resolveTypeScriptType uses the bindings Link stored in owner.Imports, then
-// the declarations of owner's own file. A reference without either may be an
-// ambient (global) declaration, so it is unresolved but not exhaustive.
+// resolveTypeScriptType resolves reference from owner's innermost enclosing
+// namespace out to its file's top level: at each level a declaration of the
+// file, then a binding Link stored in owner.Imports (an alias or enum member
+// declared there, or at the top level an import). A reference without either
+// may be an ambient (global) declaration, so it is unresolved but not
+// exhaustive.
 func (i *resolverIndex) resolveTypeScriptType(source Source, owner model.Type, reference string) resolutionResult {
-	for _, binding := range owner.Imports {
-		if binding.Alias != reference {
-			continue
+	for depth := len(owner.Enclosing); depth >= 0; depth-- {
+		name := strings.Join(append(slices.Clone(owner.Enclosing[:depth]), reference), ".")
+		if owner.Module != "" {
+			if targets := i.localTypes(source, owner.Module+"."+name); len(targets) != 0 {
+				return resolveTargets(targets)
+			}
 		}
-		if binding.Path == "" {
-			return typeScriptExternal(source, binding.Name, binding.Symbol)
+		for _, binding := range owner.Imports {
+			if binding.Alias != name {
+				continue
+			}
+			if binding.Path == "" {
+				return typeScriptExternal(source, binding.Name, binding.Symbol)
+			}
+			return resolveTargets(i.types[qualifiedName{Language: langspec.TypeScript.Name, Name: binding.Name}])
 		}
-		return resolveTargets(i.types[qualifiedName{Language: langspec.TypeScript.Name, Name: binding.Name}])
 	}
 	if head, member, dotted := strings.Cut(reference, "."); dotted {
 		for _, binding := range owner.Imports {
@@ -47,14 +59,6 @@ func (i *resolverIndex) resolveTypeScriptType(source Source, owner model.Type, r
 					member = binding.Symbol + "." + member
 				}
 				return typeScriptExternal(source, binding.Name, member)
-			}
-		}
-	}
-	if owner.Module != "" {
-		for depth := len(owner.Enclosing); depth >= 0; depth-- {
-			parts := append([]string{owner.Module}, owner.Enclosing[:depth]...)
-			if targets := i.localTypes(source, strings.Join(append(parts, reference), ".")); len(targets) != 0 {
-				return resolveTargets(targets)
 			}
 		}
 	}
