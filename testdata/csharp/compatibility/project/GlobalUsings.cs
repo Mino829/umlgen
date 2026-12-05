@@ -1,2 +1,2 @@
-// Applies to every file of the compilation; umlgen records it without applying it.
+// Applies to every file of the compilation: the files below Shop.csproj.
 global using Shop.Domain;

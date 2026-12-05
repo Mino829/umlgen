@@ -687,7 +687,10 @@ func extractReferences(language *langspec.Spec, text string, imports []model.Imp
 		}
 		start := pos
 		for pos < len(runes) && (unicode.IsLetter(runes[pos]) || unicode.IsDigit(runes[pos]) ||
-			runes[pos] == '_' || runes[pos] == '$' || runes[pos] == '.') {
+			runes[pos] == '_' || runes[pos] == '$' || runes[pos] == '.' || aliasQualifier(language, runes, pos)) {
+			if runes[pos] == ':' {
+				pos++
+			}
 			pos++
 		}
 		// Kotlin's receiver function type Config.() -> Unit ends the name
@@ -722,6 +725,15 @@ func extractReferences(language *langspec.Spec, text string, imports []model.Imp
 		result = append(result, word)
 	}
 	return result
+}
+
+// aliasQualifier reports whether the "::" of a C# alias-qualified name
+// (alias::Name) starts at pos, after a name and before one, so the name
+// continues over it.
+func aliasQualifier(language *langspec.Spec, text []rune, pos int) bool {
+	return language != nil && language.Namespaces && pos > 0 && pos+2 < len(text) &&
+		text[pos] == ':' && text[pos+1] == ':' && isNameRune(text[pos-1]) && text[pos-1] != '.' &&
+		(unicode.IsLetter(text[pos+2]) || text[pos+2] == '_')
 }
 
 // genericName continues name, read from text up to pos in a language with
@@ -929,6 +941,9 @@ func Multiplicity(language *langspec.Spec, text string) string {
 	}
 	// List<T>.Enumerator names the member type Enumerator, not a List.
 	base := bare(LookupName(language, trimmed))
+	if colons := strings.LastIndex(base, "::"); colons >= 0 {
+		base = base[colons+2:]
+	}
 	if dot := strings.LastIndex(base, "."); dot >= 0 {
 		base = base[dot+1:]
 	}

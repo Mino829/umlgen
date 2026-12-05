@@ -1111,7 +1111,7 @@ Goの宣言構文は標準ライブラリの`go/parser`から取得します。`
 
 ### C#
 
-C#の宣言構文は公式Tree-sitter C#文法の構文木から取得します（`--language csharp`、拡張子`.cs`）。ソースの内容だけを読み、`.csproj`のプロパティ、NuGetパッケージ、.NET SDK、参照アセンブリは読まず、ビルドも実行しません。`auto`では`.cs`ファイル、または`*.csproj`／`*.sln`／`*.slnx`からC#を判定します。
+C#の宣言構文は公式Tree-sitter C#文法の構文木から取得します（`--language csharp`、拡張子`.cs`）。ソースの内容だけを読み、`.csproj`のプロパティ、NuGetパッケージ、.NET SDK、参照アセンブリは読まず、ビルドも実行しません。`.csproj`は、ファイルが属するプロジェクトを判定するために位置だけを使います。`auto`では`.cs`ファイル、または`*.csproj`／`*.sln`／`*.slnx`からC#を判定します。
 
 - class／struct／interface／enumに加え、recordを`<<record>>`、record structを`<<record,struct>>`、static classを`<<static>>`、delegateを`Invoke`メソッドを持つ`<<delegate>>`のclassとして表示する。`sealed`は`<<sealed>>`、`abstract`は抽象classとして表示する
 - フィールドに加え、プロパティ・イベントをフィールドとして表示する。positional recordの引数はpublicプロパティ、class／structのprimary constructorの引数はコンストラクターの引数として扱う。メソッド・コンストラクター・演算子・変換演算子・インデクサー（`this`）を表示し、明示的インターフェース実装は`IDisposable.Dispose`のように表示する
@@ -1123,6 +1123,8 @@ C#の宣言構文は公式Tree-sitter C#文法の構文木から取得します�
 - 型パラメーターの数だけが違う同名の型（`Result`と`Result<T>`）は別の型として扱い、参照は型引数の数で解決する。`--explain`や関係レポートでは.NETのメタデータ名と同じく``Demo.Result`1``のように型パラメーター数を付けて表示する。ジェネリック型の入れ子型への参照`Tree<int>.Node`は入れ子型`Tree.Node`へ解決し、同名の別の型へは結ばない
 - file-scoped namespace（`namespace Shop.Domain;`）とブロックnamespace（入れ子を含む）をpackageとして扱う。1ファイルに複数のnamespaceがあれば、package図ではnamespaceごとに分けて数える
 - 型名は、自身と外側の型の入れ子型、内側から外側へのnamespace、そのnamespace宣言内の`using X;`（namespace）・`using static X.Y;`（入れ子型）・`using A = X.Y;`（alias）の順に解決する。usingは宣言したnamespace宣言の範囲だけに適用する。同じ段階の複数のusingで候補が複数あれば曖昧として関係線を引かない。aliasが型引数を持つ型（`using Orders = List<Order>;`）を指す場合、型引数への関係・package依存と多重度は対象の型を直接書いた場合と同じに扱い、package図ではalias宣言も型引数のnamespaceへのimportの根拠にする
+- `global using`は、同じプロジェクトの全ファイルに、ファイル先頭の`using`として適用する。プロジェクトは、ファイルから最も近い祖先ディレクトリの`*.csproj`で判定する（探索は対象を含むGitリポジトリのroot、リポジトリ外では指定した対象ディレクトリまで。Git差分ではそのコミットの`*.csproj`を使う）。`*.csproj`が見つからないファイル同士は1つのプロジェクトとして扱う。package図では`global using`をimportの根拠にせず、それで解決した型参照だけを依存にする
+- `alias::Name`（エイリアス修飾名）の`alias`はusing aliasとしてだけ解決し、同名の型やnamespaceには結ばない
 - base listの先頭は基底classかinterfaceのどちらかです。解析したinterface宣言に解決した場合だけ実装関係、それ以外は継承関係として扱い、`I`接頭辞では判定しない。2番目以降はinterfaceとして実装関係、structの基底はすべて実装関係、interfaceの基底は継承関係として表示する。enumの基底型（`: byte`）は関係にしない
 - `T?`と`Nullable<T>`を多重度`0..1`、配列（`T[]`・`T[,]`）、`List<T>`・`IEnumerable<T>`・`IReadOnlyList<T>`・`Dictionary<K, V>`・`HashSet<T>`などのコレクションを多重度`*`として表示する。`List<T>?`は`*`のまま。`Task<T>`・`ValueTask<T>`は中の`T`の多重度（`Task<IEnumerable<T>>`は`*`）、EF Coreの`DbSet<T>`は`*`
 - tuple要素名と`global::`修飾は型表記から除く
@@ -1130,10 +1132,9 @@ C#の宣言構文は公式Tree-sitter C#文法の構文木から取得します�
 
 次の構文はビルド設定に依存するため適用せず、診断として残します。これらに依存する名前は未解決のままで、存在しない関係線を推測しません。
 
-- `global using`（`unsupported-global-using`診断）。package差分では、global usingがあると未解決参照が解析済みpackageを指す可能性を除外しない
-- csprojの`ImplicitUsings`（csprojを読まないため、`System`などの暗黙usingで解決する名前も未解決）
+- csprojの`ImplicitUsings`と`<Using>`項目（csprojを読まないため、`System`などの暗黙usingで解決する名前も未解決）。`<Compile Include>`で別ディレクトリから取り込んだファイルは、置かれたディレクトリのプロジェクトとして扱う
 - `extern alias`（`unsupported-extern-alias`診断）
-- `#if`／`#elif`／`#else`（シンボルを評価せず、全分岐の宣言を残して`unevaluated-preprocessor-conditional`診断を付ける）
+- `#if`／`#elif`／`#else`（シンボルを評価せず、全分岐の宣言を残して`unevaluated-preprocessor-conditional`診断を付ける）。ただしbase listや式の途中など文法が受け付けない位置の`#if`は、条件が成り立つ場合の最初の分岐だけを読み、`first-branch-preprocessor-conditional`診断を付ける
 
 現在、次の要素はC#の解析対象外です。
 

@@ -14,8 +14,10 @@ import (
 // enclosing namespace from the innermost to the global one, its types followed
 // by the using directives of that namespace declaration (Import.Scope). A
 // using alias whose name matches the reference's first identifier ends the
-// lookup. exists reports whether a qualified name is a known declaration. An
-// owner without a Name stands for the namespace declaration Package itself.
+// lookup; the alias of an alias-qualified name (N::I) is looked up among the
+// using aliases only. exists reports whether a qualified name is a known
+// declaration. An owner without a Name stands for the namespace declaration
+// Package itself.
 //
 // One result is a binding; several are ambiguous using-namespace candidates.
 // No result means the reference is unbound or bound outside the known
@@ -28,8 +30,8 @@ func NamespaceLookup(owner model.Type, reference string, exists func(string) boo
 	// Nested types are qualified by the plain names of their enclosing types;
 	// only an alias used as a whole names a generic type itself.
 	target := LookupName(langspec.CSharp, alias.Name)
-	if head, _, dotted := strings.Cut(reference, "."); dotted {
-		target = bare(target) + reference[len(head):]
+	if tail := aliasTail(reference); tail != "" {
+		target = bare(target) + tail
 	}
 	return existing(exists, target)
 }
@@ -43,13 +45,46 @@ func ExpandUsingAlias(owner model.Type, reference string, exists func(string) bo
 	if alias == nil {
 		return "", false
 	}
+	return alias.Name + aliasTail(reference), true
+}
+
+// aliasTail returns what follows the alias reference starts with, spelled
+// as a member access: ".I" for both N::I and N.I, "" for N.
+func aliasTail(reference string) string {
+	if _, rest, qualified := aliasQualified(reference); qualified {
+		return "." + rest
+	}
 	head, _, _ := strings.Cut(reference, ".")
-	return alias.Name + reference[len(head):], true
+	return reference[len(head):]
+}
+
+// aliasQualified splits an alias-qualified name N::I into N and I; the
+// global:: qualifier is already removed from type spellings.
+func aliasQualified(reference string) (string, string, bool) {
+	separator := strings.Index(reference, "::")
+	if separator < 0 || strings.ContainsAny(reference[:separator], ".<") {
+		return "", "", false
+	}
+	return reference[:separator], reference[separator+2:], true
 }
 
 // namespaceLookup returns NamespaceLookup's declarations, or the using alias
 // directive that binds the reference's first identifier.
 func namespaceLookup(owner model.Type, reference string, exists func(string) bool) ([]string, *model.Import) {
+	if alias, _, qualified := aliasQualified(reference); qualified {
+		// N in N::I is an extern alias, which is never recorded, or a using
+		// alias; never a type or namespace.
+		for namespace := owner.Package; ; namespace = parentNamespace(namespace) {
+			for n, imported := range owner.Imports {
+				if imported.Scope == namespace && imported.Alias == alias {
+					return nil, &owner.Imports[n]
+				}
+			}
+			if namespace == "" {
+				return nil, nil
+			}
+		}
+	}
 	head, _, dotted := strings.Cut(reference, ".")
 	if owner.Name != "" {
 		scope := append(slices.Clip(owner.Enclosing), owner.Name)

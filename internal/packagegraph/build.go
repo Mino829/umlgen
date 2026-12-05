@@ -196,6 +196,11 @@ func (b *graphBuilder) addImports(index *resolverIndex, source Source) {
 		}
 	}
 	for _, imported := range source.Unit.Imports {
+		// A C# global using directive belongs to no namespace: it binds the
+		// type references of every file, which are its dependencies.
+		if imported.Global {
+			continue
+		}
 		add(imported, imported.Name, resolver.resolveImport(index, source, imported))
 		if resolver.importReferences != nil {
 			for _, reference := range resolver.importReferences(index, source, imported) {

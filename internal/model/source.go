@@ -47,7 +47,8 @@ type SourceUnit struct {
 	Diagnostics []SourceDiagnostic
 	PackagePath string `json:"-"`
 	// PackageContext is the transient Go module root, or the containing directory
-	// when no module exists. The CLI carries Java source-root context separately.
+	// when no module exists; for C#, the project directory delimiting the
+	// file's compilation. The CLI carries Java source-root context separately.
 	PackageContext string `json:"-"`
 }
 

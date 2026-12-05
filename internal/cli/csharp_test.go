@@ -44,12 +44,14 @@ func TestCSharpClassExplainAndFocus(t *testing.T) {
 	output := filepath.Join(t.TempDir(), "focus.puml")
 	result := packageCLISuccess(t, "class", project, "--no-cache", "--focus", "Shop.Domain.Order", "--depth", "1", "--explain", "-o", output)
 	diagram := packageCLIRead(t, output)
-	for _, want := range []string{`class "Order" as T_Shop_Domain_Order`, `T_Shop_Domain_Entity <|-- T_Shop_Domain_Order`, `T_Shop_Domain_IAggregateRoot <|.. T_Shop_Domain_Order`} {
+	// SqlOrderRepository refers to Order through the project's global using
+	// directive; Task<Order?> holds at most one.
+	for _, want := range []string{`class "Order" as T_Shop_Domain_Order`, `T_Shop_Domain_Entity <|-- T_Shop_Domain_Order`, `T_Shop_Domain_IAggregateRoot <|.. T_Shop_Domain_Order`, `T_Shop_Infrastructure_SqlOrderRepository ..> "0..1" T_Shop_Domain_Order`} {
 		if !strings.Contains(diagram, want) {
 			t.Errorf("focus diagram lacks %q:\n%s", want, diagram)
 		}
 	}
-	if strings.Contains(diagram, "SqlOrderRepository") {
+	if strings.Contains(diagram, "T_Shop_Catalog_Product") {
 		t.Errorf("focus kept a type outside depth 1:\n%s", diagram)
 	}
 	for _, want := range []string{
@@ -72,7 +74,8 @@ func TestCSharpComponentDiagram(t *testing.T) {
 		`component "Domain\n2 source packages" as C1`,
 		"C0 --> C1 : source package dependencies\\ntype records 4; import declarations 3",
 		"C2 --> C0 : source package dependencies\\ntype records 1; import declarations 1",
-		"unsupported<U+002D>global<U+002D>using",
+		// The global using directive binds Order, but is no import.
+		"C2 --> C1 : source package dependencies\\ntype records 2; import declarations 0",
 	} {
 		if !strings.Contains(diagram, want) {
 			t.Errorf("component diagram lacks %q:\n%s", want, diagram)
@@ -124,6 +127,40 @@ func TestCSharpDiffCommandsMergePartialTypes(t *testing.T) {
 	packageCLISuccess(t, "diff", base+".."+head, "--diagram", "package", "-o", packageOutput)
 	if diagram := packageCLIRead(t, packageOutput); !strings.Contains(diagram, "Shop<U+002E>Orders") || !strings.Contains(diagram, "Shop<U+002E>Pricing") {
 		t.Fatalf("package diff lacks namespaces:\n%s", diagram)
+	}
+}
+
+func TestCSharpGlobalUsingsApplyWithinTheirProject(t *testing.T) {
+	root := packageDiffRepo(t, "csharp")
+	for path, content := range map[string]string{
+		"Domain/Domain.csproj":    "<Project Sdk=\"Microsoft.NET.Sdk\" />\n",
+		"Domain/Order.cs":         "namespace Shop.Domain;\npublic class Order { }\n",
+		"Api/Api.csproj":          "<Project Sdk=\"Microsoft.NET.Sdk\" />\n",
+		"Api/GlobalUsings.cs":     "global using Shop.Domain;\n",
+		"Api/Handlers/Handler.cs": "namespace Shop.Api;\npublic class Handler { }\n",
+		"Web/Web.csproj":          "<Project Sdk=\"Microsoft.NET.Sdk\" />\n",
+		"Web/Page.cs":             "namespace Shop.Web;\npublic class Page { }\n",
+	} {
+		packageCLIWrite(t, filepath.Join(root, filepath.FromSlash(path)), content)
+	}
+	base := packageDiffCommit(t, root, "base")
+	packageCLIWrite(t, filepath.Join(root, "Api", "Handlers", "Handler.cs"), "namespace Shop.Api;\npublic class Handler { Order order; }\n")
+	packageCLIWrite(t, filepath.Join(root, "Web", "Page.cs"), "namespace Shop.Web;\npublic class Page { Order order; }\n")
+	head := packageDiffCommit(t, root, "refer to Order")
+
+	// The Web project does not see the Api project's global using directive.
+	output := filepath.Join(t.TempDir(), "class.puml")
+	packageCLISuccess(t, "class", root, "--no-cache", "-o", output)
+	diagram := packageCLIRead(t, output)
+	if !strings.Contains(diagram, `T_Shop_Api_Handler --> "1" T_Shop_Domain_Order`) || strings.Contains(diagram, "T_Shop_Web_Page -->") {
+		t.Fatalf("working tree class diagram:\n%s", diagram)
+	}
+	code, err, report, stderr := runRelationshipCLI("diff", base+".."+head, "--report", "relationships", "--language", "csharp")
+	if code != exitOK || err != nil {
+		t.Fatalf("relationship diff: code %d, error %v\n%s", code, err, stderr)
+	}
+	if !strings.Contains(report, "added Shop.Api.Handler -> Shop.Domain.Order [field]") || strings.Contains(report, "Shop.Web.Page ->") {
+		t.Fatalf("Git snapshot relationship report:\n%s", report)
 	}
 }
 

@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Mino829/umlgen/internal/csharp"
 	"github.com/Mino829/umlgen/internal/fsidentity"
 	"github.com/Mino829/umlgen/internal/gitcmd"
 	"github.com/Mino829/umlgen/internal/golang"
@@ -47,6 +48,9 @@ type Snapshot struct {
 	// pythonPaths holds the absolute paths of the __init__.py and project
 	// marker files that name the snapshot's Python modules.
 	pythonPaths map[string]bool
+	// csharpProjects holds the absolute directories holding a C# project
+	// file that encloses a selected C# file.
+	csharpProjects map[string]bool
 }
 
 type Pair struct {
@@ -64,10 +68,11 @@ type target struct {
 }
 
 type selection struct {
-	files       []File
-	oids        []string
-	modules     map[string]string // absolute module directory to blob ID
-	pythonPaths map[string]bool
+	files          []File
+	oids           []string
+	modules        map[string]string // absolute module directory to blob ID
+	pythonPaths    map[string]bool
+	csharpProjects map[string]bool
 	// configs maps absolute TypeScript marker and tsconfig paths to blob IDs;
 	// it is nil when no TypeScript source is selected.
 	configs map[string]string
@@ -193,7 +198,7 @@ func load(rangeSpec string, targets, excludes []string, fromRoot bool) (Pair, er
 		}
 	}
 	makeSnapshot := func(revision string, selected selection) Snapshot {
-		snapshot := Snapshot{Revision: revision, Files: selected.files, root: root, modules: map[string]string{}, pythonPaths: selected.pythonPaths}
+		snapshot := Snapshot{Revision: revision, Files: selected.files, root: root, modules: map[string]string{}, pythonPaths: selected.pythonPaths, csharpProjects: selected.csharpProjects}
 		for i := range snapshot.Files {
 			snapshot.Files[i].Content = blobs[selected.oids[i]]
 		}
@@ -545,7 +550,10 @@ func selectFiles(root string, tree map[string]entry, targets []target, excludes 
 		paths = append(paths, path)
 	}
 	sort.Strings(paths)
-	result := selection{modules: map[string]string{}, pythonPaths: map[string]bool{}}
+	result := selection{modules: map[string]string{}, pythonPaths: map[string]bool{}, csharpProjects: map[string]bool{}}
+	// projects holds the slash-separated directories of the tree's C# project
+	// files; it is built for the first selected C# file.
+	var projects map[string]bool
 	for _, path := range paths {
 		absolute := filepath.Join(root, filepath.FromSlash(path))
 		context := filepath.Dir(absolute)
@@ -597,6 +605,30 @@ func selectFiles(root string, tree map[string]entry, targets []target, excludes 
 					if item, ok := tree[filepath.ToSlash(candidate)]; ok && item.kind == "blob" {
 						result.pythonPaths[filepath.Join(root, candidate)] = true
 					}
+				}
+				if directory == "." {
+					break
+				}
+			}
+		}
+		if langspec.ForExtension(path) == langspec.CSharp {
+			if projects == nil {
+				projects = map[string]bool{}
+				for candidate, item := range tree {
+					if item.kind == "blob" && strings.HasSuffix(candidate, csharp.ProjectFileExtension) {
+						directory := "."
+						if slash := strings.LastIndexByte(candidate, '/'); slash >= 0 {
+							directory = candidate[:slash]
+						}
+						projects[directory] = true
+					}
+				}
+			}
+			// The nearest project file in this tree delimits the compilation.
+			for directory := filepath.Dir(filepath.FromSlash(path)); ; directory = filepath.Dir(directory) {
+				if projects[filepath.ToSlash(directory)] {
+					result.csharpProjects[filepath.Join(root, directory)] = true
+					break
 				}
 				if directory == "." {
 					break
@@ -701,7 +733,8 @@ func readBlobs(root string, needed map[string]bool) (map[string][]byte, error) {
 // It is pure: no disk reads, current go.mod probing, or temporary extraction.
 // An empty/malformed nearest module masks parent modules, like the Go parser.
 // Python modules are named from the snapshot's own __init__.py and project
-// marker files, searched up to the repository root.
+// marker files, searched up to the repository root, and C# compilations
+// from the snapshot's own project files.
 func (s Snapshot) BindContext(unit *model.SourceUnit) {
 	if unit == nil {
 		return
@@ -716,6 +749,9 @@ func (s Snapshot) BindContext(unit *model.SourceUnit) {
 	}
 	unit.PackagePath = unit.Package.Name
 	unit.PackageContext = ""
+	if unit.Language == langspec.CSharp.Name {
+		unit.PackageContext = csharp.ProjectDirectory(unit.Path, func(directory string) bool { return s.csharpProjects[directory] }, s.root)
+	}
 	if unit.Language == langspec.Go.Name {
 		directory := filepath.Dir(unit.Path)
 		unit.PackageContext = directory

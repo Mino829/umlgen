@@ -30,9 +30,6 @@ type resolverIndex struct {
 	// namespacePrefixes indexes, for Namespaces languages only, every proper
 	// prefix of an analysed namespace.
 	namespacePrefixes map[string]bool
-	// unappliedImports reports a C# global using directive, which may bind
-	// any unresolved name.
-	unappliedImports bool
 	// files indexes file-scoped (TypeScript) sources by path for imports.
 	files map[string]*model.SourceUnit
 	// filePackages holds the package of each indexed file.
@@ -144,9 +141,6 @@ func newResolverIndex(sources []Source) *resolverIndex {
 		packageNames: make(map[PackageID][]string),
 	}
 	for _, source := range sources {
-		for _, diagnostic := range source.Unit.Diagnostics {
-			index.unappliedImports = index.unappliedImports || diagnostic.Code == csharpGlobalUsing
-		}
 		if !hasPackage(source.Unit) {
 			continue
 		}
@@ -226,11 +220,11 @@ func hasPackage(unit *model.SourceUnit) bool {
 	if modular {
 		return unit.Package.Name != "" || len(unit.Types) != 0
 	}
-	// A C# file without a namespace declaration, type or applied using
-	// directive, such as one holding only global using directives or assembly
+	// A C# file without a namespace declaration, type or using directive of
+	// its own, such as one holding only global using directives or assembly
 	// attributes, declares nothing in the global namespace.
 	if spec := langspec.ByName(unit.Language); spec != nil && spec.Namespaces {
-		return unit.Package.Name != "" || len(unit.Types) != 0 || len(unit.Imports) != 0
+		return unit.Package.Name != "" || len(unit.Types) != 0 || slices.ContainsFunc(unit.Imports, func(imported model.Import) bool { return !imported.Global })
 	}
 	return true
 }

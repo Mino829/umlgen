@@ -109,10 +109,10 @@ PKG_4 --> PKG_1 : types=0; imports=1
 PKG_4 --> PKG_9 : types=0; imports=1
 PKG_4 --> PKG_18 : types=0; imports=1
 PKG_4 --> PKG_28 : types=0; imports=1
-PKG_5 --> PKG_18 : types=0; imports=1
-PKG_5 --> PKG_20 : types=0; imports=2
+PKG_5 --> PKG_18 : types=0; imports=2
+PKG_5 --> PKG_20 : types=0; imports=3
 PKG_5 --> PKG_25 : types=0; imports=1
-PKG_5 --> PKG_27 : types=0; imports=1
+PKG_5 --> PKG_27 : types=0; imports=2
 PKG_6 --> PKG_3 : types=0; imports=1
 PKG_7 --> PKG_1 : types=0; imports=1
 PKG_7 --> PKG_3 : types=0; imports=1
@@ -132,6 +132,7 @@ PKG_11 --> PKG_17 : types=0; imports=1
 PKG_11 --> PKG_18 : types=0; imports=1
 PKG_11 --> PKG_20 : types=0; imports=1
 PKG_11 --> PKG_27 : types=0; imports=1
+PKG_12 --> PKG_5 : types=0; imports=1
 PKG_12 --> PKG_9 : types=0; imports=1
 PKG_12 --> PKG_10 : types=0; imports=1
 PKG_12 --> PKG_13 : types=0; imports=1
@@ -204,8 +205,8 @@ PKG_33 --> PKG_27 : types=0; imports=2
 
 legend bottom
 Dependencies: imports; types = declaration relations, imports = source declarations
-Selected analysis scope: 35 packages, 130 dependencies
-Visible: 35 packages, 130 dependencies; hidden: 0 packages, 0 dependencies
+Selected analysis scope: 35 packages, 131 dependencies
+Visible: 35 packages, 131 dependencies; hidden: 0 packages, 0 dependencies
 Type relation selection: all
 External import paths: hidden; existence/types/build compatibility unverified
 Cycles in selected analysis scope: declared=0; candidate=0

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/Mino829/umlgen/internal/csharp"
+	"github.com/Mino829/umlgen/internal/model"
 	"github.com/Mino829/umlgen/internal/relations"
 )
 
@@ -161,23 +162,34 @@ namespace Shop.App {
 	if !got["Guid"] || got["Domain.Missing"] || got["Inner"] {
 		t.Fatalf("exhaustive = %v", got)
 	}
-	// A global using directive is never applied, so it may bind any name.
-	sources = append(sources, csharpSource(t, "GlobalUsings.cs", "global using Shop.Domain;"))
-	graph := javaBuild(t, sources, DeclaredTypes)
-	if got := exhaustive(graph); got["Guid"] {
-		t.Fatalf("global using left Guid exhaustive: %v", got)
+	// A linked global using directive binds the names of every file like a
+	// using directive, but is no import of a namespace.
+	sources = append(sources,
+		csharpSource(t, "GlobalUsings.cs", "global using Shop.Domain;"),
+		csharpSource(t, "Basket.cs", "namespace Shop.Orders { public class Basket { Order order; } }"))
+	units := make([]*model.SourceUnit, len(sources))
+	for i := range sources {
+		units[i] = sources[i].Unit
+	}
+	csharp.Link(units)
+	graph := javaBuild(t, sources, Both)
+	if got := exhaustive(graph); !got["Guid"] || got["Domain.Missing"] {
+		t.Fatalf("exhaustive with global using = %v", got)
 	}
 	for _, pkg := range graph.Packages {
 		if pkg.ID.Name == "" {
 			t.Fatalf("a file with only global usings became a package: %+v", graph.Packages)
 		}
 	}
-	found := false
-	for _, diagnostic := range graph.Diagnostics {
-		found = found || diagnostic.Code == "unsupported-global-using"
+	edges := csharpEdges(graph)
+	slices.Sort(edges)
+	if !slices.Equal(edges, []string{"Shop.App -> System", "Shop.Orders -> Shop.Domain field:Shop.Domain.Order"}) {
+		t.Fatalf("edges = %q", edges)
 	}
-	if !found {
-		t.Fatalf("global using diagnostic missing: %+v", graph.Diagnostics)
+	for _, dependency := range graph.Dependencies {
+		if dependency.From.Name == "Shop.Orders" && len(dependency.Imports) != 0 {
+			t.Fatalf("global using became import evidence: %+v", dependency)
+		}
 	}
 }
 

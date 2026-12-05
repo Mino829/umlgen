@@ -16,15 +16,16 @@ PKG_1 --> PKG_3 : types=1; imports=1
 PKG_2 --> PKG_3 : types=1; imports=1
 PKG_3 --> PKG_2 : types=1; imports=1
 PKG_4 --> PKG_1 : types=1; imports=1
+PKG_4 --> PKG_3 : types=2; imports=0
 
 legend bottom
 Dependencies: both; types = declaration relations, imports = source declarations
-Selected analysis scope: 7 packages, 8 dependencies
-Visible: 5 packages, 6 dependencies; hidden: 2 packages, 2 dependencies
+Selected analysis scope: 7 packages, 9 dependencies
+Visible: 5 packages, 7 dependencies; hidden: 2 packages, 2 dependencies
 Type relation selection: all
 External import paths: hidden; existence/types/build compatibility unverified
 Cycle analysis: off (not analyzed)
-Selected-scope diagnostics: unresolved=26; ambiguous=0; syntax failures=0; read failures=0; unsupported=0
+Selected-scope diagnostics: unresolved=23; ambiguous=0; syntax failures=0; read failures=0; unsupported=0
 Incomplete/unresolved analysis is not evidence of absent dependencies
 Solid arrows have declaration/import proof; dashed arrows are inferred-only
 Source model only: not compilation, Go import-cycle validation, or runtime behavior

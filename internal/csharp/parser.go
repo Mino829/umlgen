@@ -1,9 +1,11 @@
 // Package csharp converts C# declarations into umlgen's language-neutral model
 // with the official Tree-sitter C# grammar. It reads source bytes only: no
-// project file, build property, SDK or referenced assembly is consulted.
+// project file, build property, SDK or referenced assembly is consulted; only
+// the location of project files groups files into compilations.
 package csharp
 
 import (
+	"bytes"
 	"cmp"
 	"fmt"
 	"slices"
@@ -19,19 +21,18 @@ import (
 )
 
 // SchemaVersion identifies the persisted C# source-unit syntax model.
-const SchemaVersion = "csharp-tree-sitter-v5"
+const SchemaVersion = "csharp-tree-sitter-v6"
 
 // Diagnostic codes for syntax the parser records but does not apply.
 const (
-	// A global using directive applies to every file of its compilation,
-	// which depends on build configuration; names it would bind stay
-	// unresolved.
-	DiagnosticGlobalUsing = "unsupported-global-using"
 	// An extern alias names an assembly reference from the project file.
 	DiagnosticExternAlias = "unsupported-extern-alias"
 	// Declarations of every #if/#elif/#else branch are kept because the
 	// conditional compilation symbols are not known.
 	DiagnosticConditional = "unevaluated-preprocessor-conditional"
+	// A conditional the grammar cannot read where it stands, such as one in
+	// a base list or expression, is read with its first branch only.
+	DiagnosticConditionalFirstBranch = "first-branch-preprocessor-conditional"
 )
 
 // ParseFile parses one C# file.
@@ -47,7 +48,7 @@ func ParseFile(path string) (*model.SourceUnit, error) {
 // the content only, so it can be cached by content hash.
 func ParseSource(path string, source []byte) (*model.SourceUnit, error) {
 	unit := model.NewSourceUnit(langspec.CSharp.Name, path, source)
-	tree, parsed, err := parseTree(source)
+	tree, parsed, assumed, err := parseTree(source)
 	if err != nil {
 		return unit, err
 	}
@@ -58,6 +59,7 @@ func ParseSource(path string, source []byte) (*model.SourceUnit, error) {
 		unit.Diagnostics = append(unit.Diagnostics, model.SourceDiagnostic{Code: "syntax-error", Span: span})
 		return unit, err
 	}
+	unit.Diagnostics = append(unit.Diagnostics, assumed...)
 	p := fileParser{source: parsed, path: path, unit: unit}
 	p.declarations(root, "")
 	switch {
@@ -75,30 +77,45 @@ func ParseSource(path string, source []byte) (*model.SourceUnit, error) {
 }
 
 // parseTree parses source and returns the tree with the text it was parsed
-// from: source itself, or a copy in which unknownSyntax blanked what the
-// grammar does not know. Offsets and lines are the same in both.
-func parseTree(source []byte) (*sitter.Tree, []byte, error) {
+// from: source itself, or a copy in which unknownSyntax and firstBranches
+// blanked what the grammar does not know, with a diagnostic for each
+// conditional firstBranches reduced. Offsets and lines are the same in both.
+func parseTree(source []byte) (*sitter.Tree, []byte, []model.SourceDiagnostic, error) {
 	parser := sitter.NewParser()
 	defer parser.Close()
 	if err := parser.SetLanguage(sitter.NewLanguage(tree_sitter_c_sharp.Language())); err != nil {
-		return nil, nil, fmt.Errorf("initialize C# parser: %w", err)
+		return nil, nil, nil, fmt.Errorf("initialize C# parser: %w", err)
 	}
 	tree := parser.Parse(source, nil)
 	if tree == nil {
-		return nil, nil, fmt.Errorf("Tree-sitter returned no syntax tree")
+		return nil, nil, nil, fmt.Errorf("Tree-sitter returned no syntax tree")
 	}
-	if !tree.RootNode().HasError() {
-		return tree, source, nil
+	parsed := source
+	var assumed []model.SourceDiagnostic
+	for _, patch := range []func(*sitter.Node, []byte) ([]byte, []model.SourceDiagnostic){unknownSyntax, firstBranches} {
+		if !tree.RootNode().HasError() {
+			break
+		}
+		patched, diagnostics := patch(tree.RootNode(), parsed)
+		if patched == nil {
+			continue
+		}
+		tree.Close()
+		if tree = parser.Parse(patched, nil); tree == nil {
+			return nil, nil, nil, fmt.Errorf("Tree-sitter returned no syntax tree")
+		}
+		parsed, assumed = patched, append(assumed, diagnostics...)
 	}
-	patched := unknownSyntax(tree.RootNode(), source)
-	if patched == nil {
-		return tree, source, nil
+	return tree, parsed, assumed, nil
+}
+
+// blank replaces source[start:end] by spaces, keeping line breaks.
+func blank(source []byte, start, end uint) {
+	for b := start; b < end; b++ {
+		if source[b] != '\n' && source[b] != '\r' {
+			source[b] = ' '
+		}
 	}
-	tree.Close()
-	if tree = parser.Parse(patched, nil); tree == nil {
-		return nil, nil, fmt.Errorf("Tree-sitter returned no syntax tree")
-	}
-	return tree, patched, nil
 }
 
 // unknownSyntax returns a copy of source in which syntax the grammar parses
@@ -109,7 +126,7 @@ func parseTree(source []byte) (*sitter.Tree, []byte, error) {
 // is the clause's only constraint, which leaves the constraints a valid
 // list. It is found in the parsed tree, so strings and comments never match;
 // line breaks are kept, so offsets and lines do not change.
-func unknownSyntax(root *sitter.Node, source []byte) []byte {
+func unknownSyntax(root *sitter.Node, source []byte) ([]byte, []model.SourceDiagnostic) {
 	var patched []byte
 	var visit func(*sitter.Node)
 	visit = func(node *sitter.Node) {
@@ -118,11 +135,7 @@ func unknownSyntax(root *sitter.Node, source []byte) []byte {
 				if patched == nil {
 					patched = slices.Clone(source)
 				}
-				for b := start; b < end; b++ {
-					if patched[b] != '\n' && patched[b] != '\r' {
-						patched[b] = ' '
-					}
-				}
+				blank(patched, start, end)
 				return
 			}
 		}
@@ -133,7 +146,104 @@ func unknownSyntax(root *sitter.Node, source []byte) []byte {
 		}
 	}
 	visit(root)
-	return patched
+	return patched, nil
+}
+
+// firstBranches returns a copy of source in which each conditional directive
+// group (#if to #endif) that the grammar reads as an error is reduced to its
+// first branch, with a DiagnosticConditionalFirstBranch for each, or nil when
+// there is none. The grammar knows directives among declarations, members and
+// statements, but a compiler reads them on any line, as in a base list or a
+// call chain (generated protobuf code, MAUI startup). Keeping every branch
+// there may join alternatives into invalid syntax; the first branch is the
+// code compiled when the condition holds. The directive lines and the other
+// branches are blanked, nested groups with them; line breaks are kept. The
+// directives are tokens of the parsed tree, so strings and comments never
+// match; unbalanced directives leave source unchanged.
+func firstBranches(root *sitter.Node, source []byte) ([]byte, []model.SourceDiagnostic) {
+	// A group's byte ranges to blank: its #if line, and from its first
+	// #elif or #else line, or else its #endif line, to the end of #endif's.
+	type group struct {
+		directive       model.SourceSpan
+		ifStart, ifEnd  uint
+		restStart       uint
+		hasRest, failed bool
+		restEnd         uint
+	}
+	var stack, reduced []*group
+	balanced := true
+	var visit func(*sitter.Node)
+	visit = func(node *sitter.Node) {
+		for i := uint(0); i < node.ChildCount(); i++ {
+			child := node.Child(i)
+			kind := child.Kind()
+			if child.IsNamed() || kind != "#if" && kind != "#elif" && kind != "#else" && kind != "#endif" {
+				visit(child)
+				continue
+			}
+			// A directive in an error, or beside one in its directive node.
+			failed := node.IsError() || hasErrorChild(node)
+			start, end := lineStart(source, child.StartByte()), lineEnd(source, child.StartByte())
+			if kind == "#if" {
+				stack = append(stack, &group{directive: nodeSpan(child), ifStart: start, ifEnd: end, failed: failed})
+				continue
+			}
+			if len(stack) == 0 {
+				balanced = false
+				continue
+			}
+			top := stack[len(stack)-1]
+			top.failed = top.failed || failed
+			if !top.hasRest {
+				top.restStart, top.hasRest = start, kind != "#endif"
+			}
+			if kind == "#endif" {
+				top.restEnd = end
+				stack = stack[:len(stack)-1]
+				if top.failed {
+					reduced = append(reduced, top)
+				}
+			}
+		}
+	}
+	visit(root)
+	if !balanced || len(stack) != 0 || len(reduced) == 0 {
+		return nil, nil
+	}
+	patched := slices.Clone(source)
+	var diagnostics []model.SourceDiagnostic
+	for _, g := range reduced {
+		blank(patched, g.ifStart, g.ifEnd)
+		blank(patched, g.restStart, g.restEnd)
+		// A group inside another's blanked branches is not read at all.
+		if !slices.ContainsFunc(reduced, func(outer *group) bool { return outer.restStart < g.ifStart && g.ifStart < outer.restEnd }) {
+			diagnostics = append(diagnostics, model.SourceDiagnostic{Code: DiagnosticConditionalFirstBranch, Span: g.directive})
+		}
+	}
+	slices.SortFunc(diagnostics, func(a, b model.SourceDiagnostic) int { return a.Span.Start.Offset - b.Span.Start.Offset })
+	return patched, diagnostics
+}
+
+func hasErrorChild(node *sitter.Node) bool {
+	for i := uint(0); i < node.ChildCount(); i++ {
+		if node.Child(i).IsError() {
+			return true
+		}
+	}
+	return false
+}
+
+// lineStart and lineEnd return the bounds of the line holding offset,
+// without its line break.
+func lineStart(source []byte, offset uint) uint {
+	return uint(bytes.LastIndexByte(source[:offset], '\n') + 1)
+}
+
+func lineEnd(source []byte, offset uint) uint {
+	if end := bytes.IndexByte(source[offset:], '\n'); end >= 0 {
+		return offset + uint(end)
+	}
+	return uint(len(source))
 }
 
 // allowsRefStruct returns the byte range to blank for the allows ref struct
@@ -221,7 +331,8 @@ func (p *fileParser) diagnose(code string, node *sitter.Node) {
 
 // using records a using directive of the namespace declaration scope. A
 // namespace or static directive imports on demand (Wildcard); an alias
-// directive declares Alias.
+// directive declares Alias. A global directive, which only the compilation
+// unit level holds, is marked Global for Link.
 func (p *fileParser) using(node *sitter.Node, scope string) {
 	imported := model.Import{Span: nodeSpan(node), Scope: scope}
 	var target *sitter.Node
@@ -229,8 +340,7 @@ func (p *fileParser) using(node *sitter.Node, scope string) {
 		child := node.Child(i)
 		switch {
 		case child.Kind() == "global" && !child.IsNamed():
-			p.diagnose(DiagnosticGlobalUsing, node)
-			return
+			imported.Global = true
 		case child.Kind() == "static" && !child.IsNamed():
 			imported.Static = true
 		case node.FieldNameForChild(uint32(i)) == "name":
@@ -868,7 +978,7 @@ func syntaxError(root *sitter.Node, source []byte) (model.SourceSpan, error) {
 // one, in an intact file-scoped or single non-nested block declaration, and no
 // type outside it. Otherwise the namespace cannot be identified.
 func RecoverDeclaredPackage(source []byte) string {
-	tree, parsed, err := parseTree(source)
+	tree, parsed, _, err := parseTree(source)
 	if err != nil {
 		return ""
 	}

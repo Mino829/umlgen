@@ -404,9 +404,10 @@ func packageSourceContext(path string, roots []string) string {
 	return filepath.Dir(path)
 }
 
-// linkSources binds file-scoped names across one snapshot's parsed units.
+// linkSources binds file-scoped names and compilation-wide imports across one
+// snapshot's parsed units.
 func linkSources(sources []packagegraph.Source, backend language.Parser) {
-	if !backend.Spec().FileScopedNames {
+	if !backend.Spec().Linked() {
 		return
 	}
 	units := make([]*model.SourceUnit, len(sources))
