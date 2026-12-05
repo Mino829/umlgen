@@ -21,15 +21,18 @@ const maxCycleRounds = 32
 
 // binding is what one name denotes: a declaration (qualified name and its
 // file), a module namespace, or a symbol of a module outside the project.
+// scope names a namespace declared in the file at path (dotted); a class and a
+// namespace of one name merge, so name and scope may both be set.
 type binding struct {
 	name, path string
+	scope      string
 	namespace  *model.SourceUnit
 	external   string // module specifier
 	symbol     string
 }
 
 func (b binding) found() bool {
-	return b.name != "" || b.namespace != nil || b.external != ""
+	return b.name != "" || b.scope != "" || b.namespace != nil || b.external != ""
 }
 
 type linker struct {
@@ -40,8 +43,9 @@ type linker struct {
 // Link binds the names each bound TypeScript unit imports across units, which
 // must be from one snapshot. It replaces every type's Imports with resolved
 // bindings (see model.Import.Path): named, default and namespace imports,
-// re-exports (export { X } from, export * from) and plain type aliases
-// (type X = Y). Units' own Imports are kept for package dependencies. Names a
+// re-exports (export { X } from, export * from), plain type aliases
+// (type X = Y) and the dotted members of exported namespaces (NS.Inner).
+// Units' own Imports are kept for package dependencies. Names a
 // unit cannot bind, ambiguous export * names and modules outside the units
 // get no binding; nothing is guessed from same-directory declarations.
 // Modules that re-export each other in a cycle export the names of the cycle.
@@ -85,12 +89,25 @@ func Lookup(files map[string]*model.SourceUnit, path string) *model.SourceUnit {
 
 func (l *linker) bindings(unit *model.SourceUnit) []model.Import {
 	var result []model.Import
-	add := func(alias string, b binding, span model.SourceSpan) {
+	leaf := func(alias string, b binding, span model.SourceSpan) {
 		switch {
 		case b.name != "":
 			result = append(result, model.Import{Alias: alias, Name: b.name, Path: b.path, Span: span})
 		case b.external != "":
 			result = append(result, model.Import{Alias: alias, Name: b.external, Symbol: b.symbol, Wildcard: b.symbol == "", Span: span})
+		}
+	}
+	// A namespace binds every declaration below it by its dotted path. Its
+	// aliases are followed once, never expanded, so the walk always ends.
+	add := func(alias string, b binding, span model.SourceSpan) {
+		leaf(alias, b, span)
+		if b.scope == "" {
+			return
+		}
+		for _, typ := range l.files[b.path].Types {
+			if path := strings.Join(append(slices.Clone(typ.Enclosing), typ.Name), "."); strings.HasPrefix(path, b.scope+".") {
+				leaf(alias+path[len(b.scope):], l.follow(binding{name: typ.QualifiedName(), path: b.path}, 0), span)
+			}
 		}
 	}
 	for _, imported := range unit.Imports {
@@ -141,10 +158,8 @@ func (l *linker) imported(unit *model.SourceUnit, imported model.Import) binding
 
 // local binds a name in unit's top-level scope: a declaration, then an import.
 func (l *linker) local(unit *model.SourceUnit, name string) binding {
-	for _, typ := range unit.Types {
-		if len(typ.Enclosing) == 0 && typ.Name == name {
-			return binding{name: typ.QualifiedName(), path: unit.Path}
-		}
+	if b := l.member(unit, "", name); b.found() {
+		return b
 	}
 	for _, imported := range unit.Imports {
 		if !imported.Export && imported.Alias == name {
@@ -152,6 +167,28 @@ func (l *linker) local(unit *model.SourceUnit, name string) binding {
 		}
 	}
 	return binding{}
+}
+
+// member binds name declared directly in namespace scope of unit ("" is the
+// top level): a type, a namespace below scope, or both when they merge.
+// Namespace members need not be exported: code reaching an unexported one
+// does not compile, and an ambient namespace exports every member.
+func (l *linker) member(unit *model.SourceUnit, scope, name string) binding {
+	nested := name
+	if scope != "" {
+		nested = scope + "." + name
+	}
+	var b binding
+	for _, typ := range unit.Types {
+		enclosing := strings.Join(typ.Enclosing, ".")
+		if enclosing == scope && typ.Name == name {
+			b.name, b.path = typ.QualifiedName(), unit.Path
+		}
+		if enclosing == nested || strings.HasPrefix(enclosing, nested+".") {
+			b.scope, b.path = nested, unit.Path
+		}
+	}
+	return b
 }
 
 // reference binds a possibly dotted type reference written in unit.
@@ -173,6 +210,8 @@ func (l *linker) reference(unit *model.SourceUnit, text string) binding {
 		switch {
 		case b.namespace != nil:
 			b = l.exportsOf(b.namespace)[name]
+		case b.scope != "":
+			b = l.member(l.files[b.path], b.scope, name)
 		case b.external != "":
 			if b.symbol != "" && b.symbol != "default" {
 				name = b.symbol + "." + name
