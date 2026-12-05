@@ -39,6 +39,30 @@ func (i *resolverIndex) resolveJavaImport(source Source, imported model.Import) 
 	return result
 }
 
+// resolveKotlinImport also binds what a Kotlin import names besides a type:
+// a top-level function, property or typealias belongs to the package that
+// qualifies it, and a member of an object, companion object or enum class
+// (Clock.now, Role.ADMIN) to its declaring type. Like an on-demand prefix, an
+// owner that is both an analyzed package and type keeps both candidates.
+func (i *resolverIndex) resolveKotlinImport(source Source, imported model.Import) resolutionResult {
+	result := i.resolveJavaImport(source, imported)
+	if imported.Wildcard || result.Status != Unresolved {
+		return result
+	}
+	owner, _, ok := javaSplitLast(imported.Name)
+	if !ok {
+		return result
+	}
+	targets := i.javaImportOwners(source.Unit.Language, model.Import{Name: owner})
+	if len(targets) == 0 {
+		return result
+	}
+	for n := range targets {
+		targets[n].Type = ""
+	}
+	return resolveTargets(targets)
+}
+
 func (i *resolverIndex) resolveJavaType(source Source, owner model.Type, reference string) resolutionResult {
 	scope := make([]string, 0, len(owner.Enclosing)+1)
 	scope = append(append(scope, owner.Enclosing...), owner.Name)

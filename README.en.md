@@ -79,7 +79,7 @@ C# support (`--language csharp`, files `*.cs`) reads source syntax only: no `.cs
 
 ### Kotlin notes
 
-Kotlin analyses `.kt` files only (`*.kts` build scripts are skipped). `object`, `companion object`, `data class`, and `value class` get stereotypes; `T?` has multiplicity `0..1`. A supertype with a constructor call (`: Base()`) is inheritance, other class supertypes are interfaces unless the class has no primary constructor or is an `expect` class, in which case analysed declarations decide. A Kotlin Multiplatform `expect` declaration and its `actual` declarations merge into one type. In a mixed Java/Kotlin repository each run analyses one language (`--language` is required when both are found), and Java types referenced from Kotlin stay unresolved; there is no cross-language resolution.
+Kotlin analyses `.kt` files only (`*.kts` build scripts are skipped). `object`, `companion object`, `data class`, and `value class` get stereotypes; `T?` has multiplicity `0..1`. A supertype with a constructor call (`: Base()`) is inheritance, other class supertypes are interfaces unless the class has no primary constructor or is an `expect` class, in which case analysed declarations decide. A Kotlin Multiplatform `expect` declaration and its `actual` declarations merge into one type. In a mixed Java/Kotlin repository each run analyses one language (`--language` is required when both are found), and Java types referenced from Kotlin stay unresolved; there is no cross-language resolution. In package diagrams, imports of top-level functions, properties, and typealiases, of `object` and `companion object` members, and of enum entries depend on the package or type that qualifies them.
 
 ## Installation
 

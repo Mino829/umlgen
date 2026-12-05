@@ -1183,7 +1183,7 @@ Kotlinの宣言構文は[fwcd/tree-sitter-kotlin](https://github.com/fwcd/tree-s
 - `T?`は多重度`0..1`、`List`／`MutableList`／`Set`／`Map`／`Array`などのコレクションと`vararg`は`*`です。`Int`・`String`・`Any`・`Unit`などの組み込み型は関係にしません
 - `: Base(), Iface`の判定は構文に従います。コンストラクター呼び出し（括弧付き）は継承、`by`委譲は実装、interfaceの親はinterfaceの継承です。括弧の無い親は、プライマリコンストラクターを持つ（または暗黙に持つ）classなら実装です。プライマリコンストラクターが無くセカンダリーコンストラクターで`super(...)`を呼ぶclassと`expect` classの括弧無しの親は、解析したinterfaceなら実装、それ以外は継承として扱い、未解決なら`--explain`の未解決参照として残します
 - Kotlin Multiplatformの`expect`宣言と各プラットフォームの`actual`宣言は1つの型に統合します。位置は最初に解析した宣言で、各部分のメンバーと親型は重複を除いて表示します
-- `package`／`import`（`*`、`import a.B as C`の別名を含む）はJavaと同じ規則で解決します。Kotlinの既定import（`kotlin.*`、`kotlin.collections.*`など）は解析したソースに含まれる場合だけ解決します
+- `package`／`import`（`*`、`import a.B as C`の別名を含む）はJavaと同じ規則で解決します。Kotlinの既定import（`kotlin.*`、`kotlin.collections.*`など）は解析したソースに含まれる場合だけ解決します。トップレベル関数・プロパティ・typealias・`object`／`companion object`のメンバー・enumの要素のimportは、それを修飾するpackageまたは型のpackageへの依存になります
 - 入れ子のclassは外側の型パラメーターを引き継がず、`inner class`だけが引き継ぎます
 - トップレベルの関数・プロパティ・`typealias`は図へ出さず、診断にもしません。`typealias`を使った参照は未解決になる場合があります
 
