@@ -63,7 +63,9 @@ func TestServerRenderDeadline(t *testing.T) {
 		t.Fatal(err)
 	}
 	begin := time.Now()
-	_, err := Render("svg", path, Config{Type: TypeServer, ServerURL: server.URL, Timeout: 100 * time.Millisecond})
+	// The deadline must leave a loaded CI runner time to reach the server,
+	// so that it is the waiting request, not the connection, that expires.
+	_, err := Render("svg", path, Config{Type: TypeServer, ServerURL: server.URL, Timeout: time.Second})
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("render deadline lost: %v", err)
 	}
