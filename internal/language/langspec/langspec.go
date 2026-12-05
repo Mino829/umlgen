@@ -65,6 +65,10 @@ type Spec struct {
 	// file unless imported: Type.Module identifies the file, and the parser's
 	// Link replaces each type's Imports with resolved bindings.
 	FileScopedNames bool
+	// Reexports reports that a module re-exports every name it binds, such
+	// as its imports: the parser's Link binds each type's Imports through
+	// the analysed modules they import from (Python).
+	Reexports bool
 	// BuiltinTypes are type names that never resolve to a declaration.
 	BuiltinTypes map[string]bool
 	// CollectionTypes and OptionalTypes are simple type names whose relations
@@ -279,6 +283,7 @@ var (
 		OptionalTypes:    set("Optional"),
 		NullTypes:        set("None"),
 		ToolDirectories:  []string{"__pycache__", ".venv", "venv", "site-packages"},
+		Reexports:        true,
 	}
 )
 
@@ -352,6 +357,11 @@ func (s *Spec) MatchesPath(path string) bool {
 // ModulePackages reports whether packages are identified by module import
 // path; see ModuleFile.
 func (s *Spec) ModulePackages() bool { return s.ModuleFile != "" }
+
+// Linked reports whether the parser's Link binds names across the units of
+// one snapshot, which callers then link before types are filtered, copied or
+// finalized.
+func (s *Spec) Linked() bool { return s.FileScopedNames || s.Reexports }
 
 // IsMarkerPattern reports whether a project marker is a file name pattern
 // matched with filepath.Match against directory entry names.

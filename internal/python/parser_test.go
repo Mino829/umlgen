@@ -600,3 +600,66 @@ class Sub(Repo, Protocol):
 		t.Errorf("Finalize modified the source unit: %+v", original)
 	}
 }
+
+// Module-level aliases, type variables and NewType types are alias
+// declarations, which name no class; classes in module-level blocks such as
+// "if TYPE_CHECKING:" are declarations as well.
+func TestParseAliasesAndConditionalClasses(t *testing.T) {
+	unit := parse(t, `
+from typing import TYPE_CHECKING, NewType, TypeAlias, TypeVar
+import typing
+
+Hook: TypeAlias = Callable[["Response"], Any]
+Plain: typing.TypeAlias = "Base"
+Pair = tuple[int, int]
+Id = int | str | None
+Same = Base
+Qualified = models.Base
+T = TypeVar("T")
+UserId = NewType("UserId", int)
+type Tree[N] = list[Tree[N]] | N
+counter: int = 0
+flag = None
+name = "text"
+made = Base()
+
+if TYPE_CHECKING:
+    class Hidden: pass
+    Pair = dict[str, str]
+try:
+    from fast import Codec
+except ImportError:
+    class Codec: pass
+else:
+    class Codec(Base): pass
+
+class Base: pass
+Hidden = Base
+`)
+	got := map[string]string{}
+	for _, typ := range unit.Types {
+		text := string(typ.Kind)
+		if len(typ.Extends) != 0 {
+			text += " -> " + typ.Extends[0].Name
+		}
+		got[typ.Name] = text
+	}
+	want := map[string]string{
+		"Hook": "alias", "Plain": "alias -> Base", "Pair": "alias", "Id": "alias",
+		"Same": "alias -> Base", "Qualified": "alias -> models.Base", "T": "alias",
+		"UserId": "alias", "Tree": "alias", "Hidden": "class", "Codec": "class", "Base": "class",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("declarations = %v, want %v", got, want)
+	}
+	if codec := typeNamed(t, unit, "Codec"); len(codec.Extends) != 0 {
+		t.Errorf("Codec = %+v, want the first definition", codec)
+	}
+	var finalized []string
+	for _, typ := range Finalize(unit.Types) {
+		finalized = append(finalized, typ.Name)
+	}
+	if want := []string{"Base", "Codec", "Hidden"}; !reflect.DeepEqual(finalized, want) {
+		t.Errorf("finalized = %v, want %v", finalized, want)
+	}
+}

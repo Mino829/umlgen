@@ -79,9 +79,10 @@ func collectClassSources(targets, files []string, snapshots *gitsnapshot.Pair, o
 		}
 		return nil
 	}
-	// File-scoped names bind across every parsed unit, including deleted Git
-	// base files, before any type is copied out of its unit.
-	link := sourceParser.Spec().FileScopedNames
+	// Linked names (file-scoped names, re-exports) bind across every parsed
+	// unit, including deleted Git base files, before any type is copied out
+	// of its unit.
+	link := sourceParser.Spec().Linked()
 	var live []*model.SourceUnit
 	keep := func(unit *model.SourceUnit) {
 		if link {
