@@ -1,0 +1,17 @@
+{
+  "comment": "Open-source projects measured by scripts/measure-accuracy.py (#293). Commits are pinned; sources are fetched at measurement time and never vendored.",
+  "projects": [
+    {"name": "spring-petclinic", "language": "java", "repository": "https://github.com/spring-projects/spring-petclinic", "commit": "1a87d2987d2cb7bd4247859db286b068cad1c40c", "source": "src/main/java"},
+    {"name": "gson", "language": "java", "repository": "https://github.com/google/gson", "commit": "33f760fa9e8de65ea0baebd017bb16074025f9b5", "source": "gson/src/main/java"},
+    {"name": "cobra", "language": "go", "repository": "https://github.com/spf13/cobra", "commit": "adbc8813901bba65827259daa8e22ff94ec1f30e", "source": "."},
+    {"name": "gin", "language": "go", "repository": "https://github.com/gin-gonic/gin", "commit": "eb4d4b52e5a0cf794e915ac2a62f0b0e3c631fa8", "source": "."},
+    {"name": "eShop", "language": "csharp", "repository": "https://github.com/dotnet/eShop", "commit": "f75cb1d7f56b6a65dbe0eb578a3e8317a542d6bd", "source": "src"},
+    {"name": "CleanArchitecture", "language": "csharp", "repository": "https://github.com/jasontaylordev/CleanArchitecture", "commit": "cee5565745f81fdb37208a1ed6c53464af51460c", "source": "src"},
+    {"name": "typeorm", "language": "typescript", "repository": "https://github.com/typeorm/typeorm", "commit": "a68efbacdfceca3f2b76ffcbdf7de7c1ab8b09a5", "source": "packages/typeorm/src"},
+    {"name": "excalidraw", "language": "typescript", "repository": "https://github.com/excalidraw/excalidraw", "commit": "597a2c8fcbfba4f99d3a4d3b0758c663eb18657c", "source": "packages"},
+    {"name": "Exposed", "language": "kotlin", "repository": "https://github.com/JetBrains/Exposed", "commit": "2155033acd9f22d67a10bdee5a1daa2a989dd39a", "source": "."},
+    {"name": "nowinandroid", "language": "kotlin", "repository": "https://github.com/android/nowinandroid", "commit": "2982e63cb691ad49cd009aab43dc206fee6699c2", "source": "."},
+    {"name": "requests", "language": "python", "repository": "https://github.com/psf/requests", "commit": "76dfda3dbbe33933fa68700320ad889a3b97aa6a", "source": "src"},
+    {"name": "fastapi", "language": "python", "repository": "https://github.com/fastapi/fastapi", "commit": "0124309edd2a59c8413716739e267c4f4e6e2d14", "source": "fastapi"}
+  ]
+}
