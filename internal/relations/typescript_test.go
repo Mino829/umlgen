@@ -119,3 +119,34 @@ func TestResolveFileScopedSearchesNamespacesInnermostFirst(t *testing.T) {
 		t.Fatalf("relations =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
+
+// A reference to an analysed type alias of a union or object type is reported
+// apart from unresolved references: aliases are known but never drawn.
+func TestTypeScriptAliasReferencesAreNotUnresolved(t *testing.T) {
+	types := []model.Type{
+		{Package: "app/domain", Module: "app/domain/task", Name: "Status", Kind: model.Alias, Source: "/p/task.ts"},
+		{Package: "app/domain", Module: "app/domain/task", Name: "Task", Kind: model.Interface, Source: "/p/task.ts",
+			Fields: []model.Field{{Name: "status", Type: "Status"}, {Name: "gone", Type: "Gone"}}},
+		{Package: "app/ui", Module: "app/ui/badge", Name: "Badge", Kind: model.Class, Source: "/p/badge.ts",
+			Imports: []model.Import{{Alias: "State", Name: "app/domain/task.Status", Path: "/p/task.ts"}},
+			Fields:  []model.Field{{Name: "state", Type: "State | undefined"}}},
+	}
+	analysis := Analyze(Input{Types: types}, true)
+	if len(analysis.Relations) != 0 {
+		t.Fatalf("aliases were drawn: %+v", analysis.Relations)
+	}
+	got := map[string]string{}
+	for _, diagnostic := range analysis.Diagnostics {
+		got[diagnostic.Reference] = string(diagnostic.Status) + " " + diagnostic.Target
+	}
+	want := map[string]string{
+		"Status": "type-alias app/domain/task.Status",
+		"State":  "type-alias app/domain/task.Status",
+		"Gone":   "unresolved ",
+	}
+	for reference, status := range want {
+		if got[reference] != status {
+			t.Errorf("%s = %q, want %q (all %v)", reference, got[reference], status, got)
+		}
+	}
+}

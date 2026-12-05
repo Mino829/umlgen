@@ -29,7 +29,9 @@ func (i *resolverIndex) resolveTypeScriptImport(source Source, imported model.Im
 // resolveTypeScriptType resolves reference from owner's innermost enclosing
 // namespace out to its file's top level: at each level a declaration of the
 // file, then a binding Link stored in owner.Imports (an alias or enum member
-// declared there, or at the top level an import). A reference without either
+// declared there, or at the top level an import). A type alias whose target
+// is no class (a union or object type) binds as itself: it is no diagram
+// node, but its file's package is a dependency. A reference without either
 // may be an ambient (global) declaration, so it is unresolved but not
 // exhaustive.
 func (i *resolverIndex) resolveTypeScriptType(source Source, owner model.Type, reference string) resolutionResult {
@@ -39,6 +41,9 @@ func (i *resolverIndex) resolveTypeScriptType(source Source, owner model.Type, r
 			if targets := i.localTypes(source, owner.Module+"."+name); len(targets) != 0 {
 				return resolveTargets(targets)
 			}
+			if alias := (Target{Package: packageID(source), Type: owner.Module + "." + name}); i.isAlias(alias) {
+				return resolutionResult{Status: Resolved, Target: alias, Exhaustive: true}
+			}
 		}
 		for _, binding := range owner.Imports {
 			if binding.Alias != name {
@@ -47,7 +52,13 @@ func (i *resolverIndex) resolveTypeScriptType(source Source, owner model.Type, r
 			if binding.Path == "" {
 				return typeScriptExternal(source, binding.Name, binding.Symbol)
 			}
-			return resolveTargets(i.types[qualifiedName{Language: langspec.TypeScript.Name, Name: binding.Name}])
+			targets := i.types[qualifiedName{Language: langspec.TypeScript.Name, Name: binding.Name}]
+			if file := typescript.Lookup(i.files, binding.Path); len(targets) == 0 && file != nil {
+				if alias := (Target{Package: i.filePackages[file], Type: binding.Name}); i.isAlias(alias) {
+					return resolutionResult{Status: Resolved, Target: alias, Exhaustive: true}
+				}
+			}
+			return resolveTargets(targets)
 		}
 	}
 	if head, member, dotted := strings.Cut(reference, "."); dotted {
@@ -78,4 +89,9 @@ func typeScriptExternal(source Source, specifier, symbol string) resolutionResul
 		target.Type = specifier + "." + symbol
 	}
 	return resolutionResult{Status: External, Target: target, Exhaustive: true}
+}
+
+func (i *resolverIndex) isAlias(target Target) bool {
+	_, alias := i.aliases[target]
+	return alias
 }

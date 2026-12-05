@@ -264,20 +264,21 @@ func (l *linker) enumMember(b binding, member string) bool {
 }
 
 // follow resolves a binding to a type alias through its plain target, which
-// is resolved in the alias's own namespace.
+// is resolved in the alias's own namespace. An alias of a structural type
+// (a union, object or primitive type) or of a name nothing binds denotes
+// itself: no class declaration, yet a known declaration of the project.
 func (l *linker) follow(b binding, depth int) binding {
 	if depth > maxAliasDepth {
 		return b
 	}
 	typ, ok := l.declaration(b)
-	if !ok || typ.Kind != model.Alias {
+	if !ok || typ.Kind != model.Alias || len(typ.Extends) == 0 {
 		return b
 	}
-	if len(typ.Extends) == 0 {
-		// An alias of a structural type is not a class declaration.
-		return binding{}
+	if target := l.follow(l.reference(l.files[b.path], typ.Enclosing, typ.Extends[0].Name), depth+1); target.found() {
+		return target
 	}
-	return l.follow(l.reference(l.files[b.path], typ.Enclosing, typ.Extends[0].Name), depth+1)
+	return b
 }
 
 // exportsOf returns unit's module exports, which resolveExports computed.

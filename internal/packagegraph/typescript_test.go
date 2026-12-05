@@ -76,3 +76,51 @@ func TestTypeScriptPackageGraphResolvesModulesAndExternals(t *testing.T) {
 		}
 	}
 }
+
+// References to type aliases of unions, object and primitive types bind the
+// alias's package: they are dependencies, not unresolved names.
+func TestTypeScriptPackageGraphBindsStructuralAliases(t *testing.T) {
+	root := t.TempDir()
+	files := map[string]string{
+		"package.json":         `{"name": "app"}`,
+		"src/domain/task.ts":   "export type Status = 'todo' | 'done';\nexport type Id = string;\nexport interface Task { id: Id; status: Status; }",
+		"src/ui/badge.ts":      "import { Status } from '../domain/task';\nexport class Badge { status: Status; missing: Gone; }",
+		"src/ui/namespaced.ts": "export namespace NS { export type Shape = { x: number }; export class Box { shape: Shape } }",
+	}
+	var sources []Source
+	var units []*model.SourceUnit
+	for relative, content := range files {
+		path := filepath.Join(root, filepath.FromSlash(relative))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if filepath.Ext(relative) != ".ts" {
+			continue
+		}
+		unit, err := typescript.ParseSource(path, []byte(content))
+		if err != nil {
+			t.Fatal(err)
+		}
+		units = append(units, unit)
+	}
+	for _, unit := range units {
+		typescript.BindContext(unit, typescript.WorkingTree{Root: root})
+		sources = append(sources, Source{Context: unit.PackageContext, Unit: unit})
+	}
+	typescript.Link(units)
+	graph, err := Build(sources, DeclaredTypes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ui := PackageID{Language: "typescript", Context: root, Name: "app/src/ui"}
+	domain := PackageID{Language: "typescript", Context: root, Name: "app/src/domain"}
+	if edge := goDependency(t, graph, ui, domain); len(edge.TypeRelations) != 1 || edge.TypeRelations[0].To != "app/src/domain/task.Status" {
+		t.Fatalf("ui -> domain = %#v", edge.TypeRelations)
+	}
+	if len(graph.Diagnostics) != 1 || graph.Diagnostics[0].Reference != "Gone" {
+		t.Fatalf("diagnostics = %+v", graph.Diagnostics)
+	}
+}

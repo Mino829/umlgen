@@ -230,7 +230,7 @@ export class Service {}`,
 		"roles":             "",
 		"Props":             "",
 		"Hidden":            "",
-		"Structural":        "",
+		"Structural":        "shop/services/service.Structural", // the alias itself
 		"models.roles":      "",
 		"models.roles.Role": "",
 	}
