@@ -428,17 +428,21 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends default-jre-headless graphviz
+          jar="$RUNNER_TEMP/plantuml/plantuml.jar"
           mkdir -p "$RUNNER_TEMP/plantuml"
-          # Maven Central answers bursts of CI downloads with HTTP 429 and its
-          # CDN has briefly returned 404 for this published artifact; curl
-          # retries every failure, and the digest below still verifies the
-          # result.
-          curl --fail --location --silent --show-error --retry 5 --retry-delay 15 --retry-all-errors \
-            https://repo.maven.apache.org/maven2/net/sourceforge/plantuml/plantuml/1.2026.6/plantuml-1.2026.6.jar \
-            --output "$RUNNER_TEMP/plantuml/plantuml.jar"
-          echo "e620ae095a2ba0134d3c33fd5ae34ff01e785f3df1796c0898802b8761a033a8  $RUNNER_TEMP/plantuml/plantuml.jar" |
-            sha256sum --check
-          echo "PLANTUML_JAR=$RUNNER_TEMP/plantuml/plantuml.jar" >> "$GITHUB_ENV"
+          # Each source publishes its own build of PlantUML 1.2026.6, pinned
+          # by its own digest. Maven Central answers bursts of hosted-runner
+          # downloads with HTTP 429 (and its CDN has briefly returned 404), so
+          # the official GitHub release is the fallback.
+          download() {
+            curl --fail --location --silent --show-error --retry 3 --retry-delay 10 --retry-all-errors "$1" --output "$jar" &&
+              echo "$2  $jar" | sha256sum --check
+          }
+          download https://repo.maven.apache.org/maven2/net/sourceforge/plantuml/plantuml/1.2026.6/plantuml-1.2026.6.jar \
+              e620ae095a2ba0134d3c33fd5ae34ff01e785f3df1796c0898802b8761a033a8 ||
+            download https://github.com/plantuml/plantuml/releases/download/v1.2026.6/plantuml-1.2026.6.jar \
+              89948f14c93756c7a3fb7b69078ff37e8489fd79dd430c582b931e2f65358690
+          echo "PLANTUML_JAR=$jar" >> "$GITHUB_ENV"
 
       - name: Generate diagram
         id: diagram
