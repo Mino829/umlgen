@@ -50,6 +50,23 @@ type SourceUnit struct {
 	// when no module exists; for C#, the project directory delimiting the
 	// file's compilation. The CLI carries Java source-root context separately.
 	PackageContext string `json:"-"`
+	// Compilations are rebound from project metadata after syntax cache lookup.
+	Compilations    []*Compilation       `json:"-"`
+	ProjectWarnings []CompilationWarning `json:"-"`
+	// UnlinkedImports preserves source directives when linking is repeated.
+	UnlinkedImports []Import `json:"-"`
+}
+
+// Compilation records a project in one view (working tree or commit).
+// Its imports are shared read-only by all member source units.
+type Compilation struct {
+	Path    string // project file; empty for loose sources
+	Imports []Import
+}
+
+type CompilationWarning struct {
+	Path, Message string
+	Line          int
 }
 
 func NewSourceUnit(language, path string, source []byte) *SourceUnit {

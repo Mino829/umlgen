@@ -202,7 +202,7 @@ func relationshipSnapshot(snapshot gitsnapshot.Snapshot, analysis *sourceAnalysi
 		}
 		result.parsed++
 		unit := parsed.Unit
-		snapshot.BindContext(unit)
+		analysis.bindSnapshot(unit, snapshot)
 		if details {
 			result.sources[file.Path] = file.Content
 		}

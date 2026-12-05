@@ -196,7 +196,7 @@ func analyzePackageSnapshot(snapshot gitsnapshot.Snapshot, targets []string, o p
 			result.parsed++
 		}
 		if parsed.Unit != nil {
-			snapshot.BindContext(parsed.Unit)
+			analysis.bindSnapshot(parsed.Unit, snapshot)
 			context := file.Context
 			if analysis.parser.Spec().ModulePackages() {
 				context = parsed.Unit.PackageContext

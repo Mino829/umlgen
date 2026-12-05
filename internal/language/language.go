@@ -52,7 +52,7 @@ type Parser interface {
 
 type javaParser struct{}
 type goParser struct{}
-type csharpParser struct{}
+type csharpParser struct{ projects *csharp.WorkingProjects }
 
 // typeScriptParser binds through workspace, the package manifests of one
 // analysis run (see ForRun); the registered parser has none and reads them
@@ -137,14 +137,16 @@ func ForName(name string) (Parser, error) {
 	return nil, fmt.Errorf("unsupported language %q; supported languages: auto, %s", name, strings.Join(Names(), ", "))
 }
 
-// ForRun returns p for one analysis run: a TypeScript parser that reads the
-// workspace package manifests once for every file it binds. Use it for one
-// run only, since a later run must see edited manifests.
+// ForRun scopes project metadata caches to one analysis run.
 func ForRun(p Parser) Parser {
-	if _, ok := p.(typeScriptParser); ok {
+	switch p.(type) {
+	case csharpParser:
+		return csharpParser{projects: &csharp.WorkingProjects{}}
+	case typeScriptParser:
 		return typeScriptParser{workspace: typescript.NewWorkspace()}
+	default:
+		return p
 	}
-	return p
 }
 
 func Select(configured string, targets, excludes, changedPaths []string) (Parser, error) {
@@ -344,12 +346,12 @@ func (csharpParser) RecoverDeclaredPackage(_ string, source []byte) string {
 	return csharp.RecoverDeclaredPackage(source)
 }
 
-// BindContext keeps each type's declared namespace: a C# file may declare
-// several, and namespaces are independent of directories. The project
-// directory, which delimits the compilation, scopes global using directives.
-func (csharpParser) BindContext(unit *model.SourceUnit, root string) {
-	unit.PackagePath = unit.Package.Name
-	csharp.BindContext(unit, root)
+// BindContext keeps declared namespaces and looks up the file's compilations.
+func (p csharpParser) BindContext(unit *model.SourceUnit, root string) {
+	if p.projects == nil {
+		p.projects = &csharp.WorkingProjects{}
+	}
+	p.projects.Bind(unit, root)
 }
 func (csharpParser) Finalize(types []model.Type, _ bool) []model.Type {
 	return csharp.Finalize(types)

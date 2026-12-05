@@ -75,10 +75,8 @@ func namespaceLookup(owner model.Type, reference string, exists func(string) boo
 		// N in N::I is an extern alias, which is never recorded, or a using
 		// alias; never a type or namespace.
 		for namespace := owner.Package; ; namespace = parentNamespace(namespace) {
-			for n, imported := range owner.Imports {
-				if imported.Scope == namespace && imported.Alias == alias {
-					return nil, &owner.Imports[n]
-				}
+			if binding, found := usingAlias(owner.Imports, namespace, alias); found {
+				return nil, binding
 			}
 			if namespace == "" {
 				return nil, nil
@@ -103,15 +101,12 @@ func namespaceLookup(owner model.Type, reference string, exists func(string) boo
 			// The qualifier is a known type without the named member type.
 			return nil, nil
 		}
+		if binding, found := usingAlias(owner.Imports, namespace, head); found {
+			return nil, binding
+		}
 		var candidates []string
-		for n, imported := range owner.Imports {
-			if imported.Scope != namespace {
-				continue
-			}
-			if imported.Alias != "" {
-				if imported.Alias == head {
-					return nil, &owner.Imports[n]
-				}
+		for _, imported := range owner.Imports {
+			if imported.Scope != namespace || imported.Alias != "" {
 				continue
 			}
 			// A using namespace directive imports its types; a using static
@@ -129,6 +124,34 @@ func namespaceLookup(owner model.Type, reference string, exists func(string) boo
 			return nil, nil
 		}
 	}
+}
+
+// usingAlias keeps file-local aliases ahead of global aliases. When linked
+// projects supply incompatible global aliases, do not pick one by project order.
+func usingAlias(imports []model.Import, scope, name string) (*model.Import, bool) {
+	if name == "" {
+		return nil, false
+	}
+	var global *model.Import
+	ambiguous := false
+	for i := range imports {
+		item := &imports[i]
+		if item.Scope != scope || item.Alias != name {
+			continue
+		}
+		if !item.Global {
+			return item, true
+		}
+		if global == nil {
+			global = item
+		} else if global.Name != item.Name {
+			ambiguous = true
+		}
+	}
+	if ambiguous {
+		return nil, true
+	}
+	return global, global != nil
 }
 
 func existing(exists func(string) bool, name string) []string {

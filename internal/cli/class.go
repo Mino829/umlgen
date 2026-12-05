@@ -133,7 +133,7 @@ func runClassMode(
 		}
 	}
 
-	sources, err := collectClassSources(targets, files, snapshots, o, cfg, sourceParser, diffSelection, &explanation, stdout, stderr)
+	sources, err := collectClassSources(targets, files, snapshots, revision, o, cfg, sourceParser, diffSelection, &explanation, stdout, stderr)
 	if err != nil {
 		return exitError, err
 	}

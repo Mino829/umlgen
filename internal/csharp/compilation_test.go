@@ -67,13 +67,16 @@ func TestProjectDirectoryFindsNearestProjectWithinBoundary(t *testing.T) {
 		t.Fatal(err)
 	}
 	boundary := filepath.Join(root, "repo")
+	var projects WorkingProjects
 	for file, want := range map[string]string{
 		"App/Sub/Code.cs":          filepath.Join(boundary, "App"),
 		"App/Sub/Lib/Deep/Code.cs": filepath.Join(boundary, "App", "Sub", "Lib"),
 		"Loose/Code.cs":            "",
 	} {
-		if got := ProjectDirectory(filepath.Join(boundary, filepath.FromSlash(file)), hasProjectFile, boundary); got != want {
-			t.Errorf("ProjectDirectory(%s) = %q, want %q", file, got, want)
+		unit := &model.SourceUnit{Path: filepath.Join(boundary, filepath.FromSlash(file))}
+		projects.Bind(unit, boundary)
+		if unit.PackageContext != want {
+			t.Errorf("project directory of %s = %q, want %q", file, unit.PackageContext, want)
 		}
 	}
 }
