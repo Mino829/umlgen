@@ -1,9 +1,11 @@
 package typescript
 
 import (
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/Mino829/umlgen/internal/model"
 )
@@ -263,6 +265,60 @@ export class App extends React.Component<Props> {
 	}
 	if _, err := ParseSource("/p/generic.ts", []byte("const x = <T,>(v: T) => v;\n")); err != nil {
 		t.Fatalf(".ts arrow generic: %v", err)
+	}
+}
+
+// TypeScript 5.0's type-only star exports read as export *; the same text in
+// strings and comments, and every position, stays as written.
+func TestParseTypeOnlyStarExports(t *testing.T) {
+	unit := parse(t, "/p/index.ts", `// export type * from './comment';
+export type * from './model';
+export /* c */ type
+  * as M from './model';
+export class Holder { text: "export type * from './x'" }
+`)
+	var got []string
+	for _, imported := range unit.Imports {
+		got = append(got, fmt.Sprintf("%s %q %t %t line %d", imported.Name, imported.Alias, imported.Wildcard, imported.Export, imported.Span.Start.Line))
+	}
+	want := []string{`./model "" true true line 2`, `./model "M" true true line 3`}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("imports = %q, want %q", got, want)
+	}
+	if holder := typeNamed(t, unit, "Holder"); holder.Line != 5 || holder.Fields[0].Type != `"export type * from './x'"` {
+		t.Fatalf("Holder = %+v", holder)
+	}
+}
+
+// Parameter names of function types, tuple labels, type predicate subjects
+// and mapped type keys are not type references.
+func TestAnnotationReferenceTextMasksBoundNames(t *testing.T) {
+	unit := parse(t, "/p/a.ts", `export interface I {
+  call: (http: Http, ...rest: Rest[]) => Out;
+  make: new (opt?: Opt) => Made;
+  keys: { [P in keyof Src as `+"`get${P}`"+`]: Src[P] };
+  pair: [first: First, second?: Second];
+  is(value: unknown): value is Pred;
+  asserts(value: unknown): asserts value;
+}`)
+	i := typeNamed(t, unit, "I")
+	words := func(text string) string {
+		return strings.Join(strings.FieldsFunc(text, func(r rune) bool { return !unicode.IsLetter(r) }), " ")
+	}
+	for _, test := range []struct{ text, want string }{
+		{i.Fields[0].TypeReferenceText, "Http Rest Out"},
+		{i.Fields[1].TypeReferenceText, "new Opt Made"},
+		{i.Fields[2].TypeReferenceText, "in keyof Src as Src"},
+		{i.Fields[3].TypeReferenceText, "First Second"},
+		{i.Methods[0].ReturnReferenceText, "is Pred"},
+		{i.Methods[1].ReturnReferenceText, "asserts"},
+	} {
+		if got := words(test.text); got != test.want {
+			t.Errorf("reference text %q has words %q, want %q", test.text, got, test.want)
+		}
+	}
+	if i.Methods[0].ReturnType != "value is Pred" {
+		t.Fatalf("displayed predicate = %q", i.Methods[0].ReturnType)
 	}
 }
 

@@ -44,8 +44,9 @@ type linker struct {
 // must be from one snapshot. It replaces every type's Imports with resolved
 // bindings (see model.Import.Path): named, default and namespace imports,
 // re-exports (export { X } from, export * from), plain type aliases
-// (type X = Y) and the dotted members of exported namespaces (NS.Inner).
-// Units' own Imports are kept for package dependencies. Names a
+// (type X = Y), the dotted members of exported namespaces (NS.Inner) and the
+// members of enums (E.Member), which denote their enum. Units' own Imports
+// are kept for package dependencies. Names a
 // unit cannot bind, ambiguous export * names and modules outside the units
 // get no binding; nothing is guessed from same-directory declarations.
 // Modules that re-export each other in a cycle export the names of the cycle.
@@ -89,10 +90,19 @@ func Lookup(files map[string]*model.SourceUnit, path string) *model.SourceUnit {
 
 func (l *linker) bindings(unit *model.SourceUnit) []model.Import {
 	var result []model.Import
+	// members binds each member of the enum b names, as alias.Member.
+	members := func(alias string, b binding, span model.SourceSpan) {
+		if typ, ok := l.declaration(b); ok && typ.Kind == model.Enum {
+			for _, value := range typ.EnumValues {
+				result = append(result, model.Import{Alias: alias + "." + value, Name: b.name, Path: b.path, Span: span})
+			}
+		}
+	}
 	leaf := func(alias string, b binding, span model.SourceSpan) {
 		switch {
 		case b.name != "":
 			result = append(result, model.Import{Alias: alias, Name: b.name, Path: b.path, Span: span})
+			members(alias, b, span)
 		case b.external != "":
 			result = append(result, model.Import{Alias: alias, Name: b.external, Symbol: b.symbol, Wildcard: b.symbol == "", Span: span})
 		}
@@ -124,9 +134,15 @@ func (l *linker) bindings(unit *model.SourceUnit) []model.Import {
 			add(imported.Alias+"."+name, l.follow(exports[name], 0), imported.Span)
 		}
 	}
+	// The file's own aliases and enum members are bound by their dotted path
+	// from the top level, which a reference reaches from its namespace.
 	for _, typ := range unit.Types {
-		if typ.Kind == model.Alias {
-			add(strings.Join(append(slices.Clone(typ.Enclosing), typ.Name), "."), l.follow(binding{name: typ.QualifiedName(), path: unit.Path}, 0), model.SourceSpan{})
+		path := strings.Join(append(slices.Clone(typ.Enclosing), typ.Name), ".")
+		switch typ.Kind {
+		case model.Alias:
+			add(path, l.follow(binding{name: typ.QualifiedName(), path: unit.Path}, 0), model.SourceSpan{})
+		case model.Enum:
+			members(path, binding{name: typ.QualifiedName(), path: unit.Path}, model.SourceSpan{})
 		}
 	}
 	return result
@@ -156,10 +172,14 @@ func (l *linker) imported(unit *model.SourceUnit, imported model.Import) binding
 	return l.exportsOf(target)[imported.Symbol]
 }
 
-// local binds a name in unit's top-level scope: a declaration, then an import.
-func (l *linker) local(unit *model.SourceUnit, name string) binding {
-	if b := l.member(unit, "", name); b.found() {
-		return b
+// local binds a name written in scope (the enclosing namespaces) of unit: a
+// declaration of the innermost namespace that has one, then of the top
+// level, then an import.
+func (l *linker) local(unit *model.SourceUnit, scope []string, name string) binding {
+	for depth := len(scope); depth >= 0; depth-- {
+		if b := l.member(unit, strings.Join(scope[:depth], "."), name); b.found() {
+			return b
+		}
 	}
 	for _, imported := range unit.Imports {
 		if !imported.Export && imported.Alias == name {
@@ -191,23 +211,24 @@ func (l *linker) member(unit *model.SourceUnit, scope, name string) binding {
 	return b
 }
 
-// reference binds a possibly dotted type reference written in unit.
-func (l *linker) reference(unit *model.SourceUnit, text string) binding {
+// reference binds a possibly dotted type reference written in scope of unit.
+// A member of an enum (E.Member) binds the enum.
+func (l *linker) reference(unit *model.SourceUnit, scope []string, text string) binding {
 	text = strings.TrimSpace(text)
 	if generic := strings.IndexByte(text, '<'); generic >= 0 {
 		text = strings.TrimSpace(text[:generic])
 	}
-	for _, typ := range unit.Types {
-		if strings.Join(append(slices.Clone(typ.Enclosing), typ.Name), ".") == text {
-			return binding{name: typ.QualifiedName(), path: unit.Path}
-		}
-	}
 	head, rest, dotted := strings.Cut(text, ".")
-	b := l.local(unit, head)
+	b := l.local(unit, scope, head)
 	for dotted && b.found() {
 		var name string
 		name, rest, dotted = strings.Cut(rest, ".")
 		switch {
+		case l.enumMember(b, name):
+			if dotted {
+				return binding{}
+			}
+			return binding{name: b.name, path: b.path}
 		case b.namespace != nil:
 			b = l.exportsOf(b.namespace)[name]
 		case b.scope != "":
@@ -224,26 +245,39 @@ func (l *linker) reference(unit *model.SourceUnit, text string) binding {
 	return b
 }
 
-// follow resolves a binding to a type alias through its plain target.
+// declaration returns the type of the project that b names.
+func (l *linker) declaration(b binding) (model.Type, bool) {
+	if unit := l.files[b.path]; unit != nil && b.name != "" {
+		for _, typ := range unit.Types {
+			if typ.QualifiedName() == b.name {
+				return typ, true
+			}
+		}
+	}
+	return model.Type{}, false
+}
+
+// enumMember reports whether b names an enum declaring member.
+func (l *linker) enumMember(b binding, member string) bool {
+	typ, ok := l.declaration(b)
+	return ok && typ.Kind == model.Enum && slices.Contains(typ.EnumValues, member)
+}
+
+// follow resolves a binding to a type alias through its plain target, which
+// is resolved in the alias's own namespace.
 func (l *linker) follow(b binding, depth int) binding {
-	if b.name == "" || depth > maxAliasDepth {
+	if depth > maxAliasDepth {
 		return b
 	}
-	unit := l.files[b.path]
-	if unit == nil {
+	typ, ok := l.declaration(b)
+	if !ok || typ.Kind != model.Alias {
 		return b
 	}
-	for _, typ := range unit.Types {
-		if typ.Kind != model.Alias || typ.QualifiedName() != b.name {
-			continue
-		}
-		if len(typ.Extends) == 0 {
-			// An alias of a structural type is not a class declaration.
-			return binding{}
-		}
-		return l.follow(l.reference(unit, typ.Extends[0].Name), depth+1)
+	if len(typ.Extends) == 0 {
+		// An alias of a structural type is not a class declaration.
+		return binding{}
 	}
-	return b
+	return l.follow(l.reference(l.files[b.path], typ.Enclosing, typ.Extends[0].Name), depth+1)
 }
 
 // exportsOf returns unit's module exports, which resolveExports computed.
@@ -336,7 +370,7 @@ func (l *linker) moduleExports(unit *model.SourceUnit) map[string]binding {
 		case !entry.Export:
 		case entry.Name == "":
 			// export { Local as Alias } and export default Local.
-			if b := l.local(unit, entry.Symbol); b.found() {
+			if b := l.local(unit, nil, entry.Symbol); b.found() {
 				exports[entry.Alias] = b
 			}
 		case entry.Wildcard && entry.Alias == "":

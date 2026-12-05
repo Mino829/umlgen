@@ -1,6 +1,7 @@
 package relations
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/Mino829/umlgen/internal/language/langspec"
@@ -80,5 +81,41 @@ func TestResolveFileScopedNamesUsesBindingsAndOwnFileOnly(t *testing.T) {
 	// outside the project and Gone was not analysed.
 	if len(unresolved) != 3 || !unresolved["Props"] || !unresolved["React"] || !unresolved["Gone"] {
 		t.Fatalf("unresolved = %v", unresolved)
+	}
+}
+
+// A name declared in an enclosing namespace, or an alias bound there, hides an
+// import and the file's top-level declarations of the same name.
+func TestResolveFileScopedSearchesNamespacesInnermostFirst(t *testing.T) {
+	imports := []model.Import{
+		{Alias: "Item", Name: "app/lib.Item", Path: "/p/app/lib.ts"},
+		{Alias: "NS.R", Name: "app/main.NS.Real", Path: "/p/app/main.ts"},
+	}
+	ts := func(enclosing []string, name string, fields ...model.Field) model.Type {
+		return model.Type{
+			Package: "app", Module: "app/main", Enclosing: enclosing, Name: name, Kind: model.Class,
+			Source: "/p/app/main.ts", Imports: imports, Fields: fields,
+		}
+	}
+	types := []model.Type{
+		{Package: "app", Module: "app/lib", Name: "Item", Kind: model.Class, Source: "/p/app/lib.ts"},
+		ts([]string{"NS"}, "Item"),
+		ts([]string{"NS"}, "Real"),
+		ts(nil, "Real"),
+		ts([]string{"NS", "Deep"}, "Holder", model.Field{Name: "item", Type: "Item"}, model.Field{Name: "r", Type: "R"}),
+		ts(nil, "Top", model.Field{Name: "item", Type: "Item"}, model.Field{Name: "r", Type: "NS.R"}),
+	}
+	var got []string
+	for _, relation := range Analyze(Input{Types: types}, false).Relations {
+		got = append(got, relation.From+" "+relation.Label+" -> "+relation.To)
+	}
+	want := []string{
+		"app/main.NS.Deep.Holder item -> app/main.NS.Item",
+		"app/main.NS.Deep.Holder r -> app/main.NS.Real",
+		"app/main.Top item -> app/lib.Item",
+		"app/main.Top r -> app/main.NS.Real",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("relations =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
