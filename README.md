@@ -1088,7 +1088,7 @@ Goの宣言構文は標準ライブラリの`go/parser`から取得します。`
 - structは`<<struct>>`付きのclassとして表示する
 - interface embeddingとstruct embeddingを継承関係として表示する
 - プロジェクト内interfaceのmethod setを満たすstructを実装関係として表示する
-- slice、array、mapを多重度`*`として表示する
+- slice、array、mapと可変長引数（`...T`）を多重度`*`として表示する
 - `_test.go`と`vendor`、Goのツールチェーンが無視する`testdata`と`_`・`.`で始まるディレクトリ・ファイルはデフォルトの解析対象から除外する
 - パッケージ名がimport pathの末尾と違っても（`example.com/m/v2`の`package m`、`…/go-client`の`package client`）、解析したpackageの宣言名でimportを解決する
 - 関数型のフィールド（`onClose func(code int) error`）はメソッドではなくフィールドとして表示する
@@ -1124,7 +1124,7 @@ C#の宣言構文は公式Tree-sitter C#文法の構文木から取得します�
 - file-scoped namespace（`namespace Shop.Domain;`）とブロックnamespace（入れ子を含む）をpackageとして扱う。1ファイルに複数のnamespaceがあれば、package図ではnamespaceごとに分けて数える
 - 型名は、自身と外側の型の入れ子型、内側から外側へのnamespace、そのnamespace宣言内の`using X;`（namespace）・`using static X.Y;`（入れ子型）・`using A = X.Y;`（alias）の順に解決する。usingは宣言したnamespace宣言の範囲だけに適用する。同じ段階の複数のusingで候補が複数あれば曖昧として関係線を引かない。aliasが型引数を持つ型（`using Orders = List<Order>;`）を指す場合、型引数への関係・package依存と多重度は対象の型を直接書いた場合と同じに扱い、package図ではalias宣言も型引数のnamespaceへのimportの根拠にする
 - base listの先頭は基底classかinterfaceのどちらかです。解析したinterface宣言に解決した場合だけ実装関係、それ以外は継承関係として扱い、`I`接頭辞では判定しない。2番目以降はinterfaceとして実装関係、structの基底はすべて実装関係、interfaceの基底は継承関係として表示する。enumの基底型（`: byte`）は関係にしない
-- `T?`と`Nullable<T>`を多重度`0..1`、配列（`T[]`・`T[,]`）、`List<T>`・`IEnumerable<T>`・`IReadOnlyList<T>`・`Dictionary<K, V>`・`HashSet<T>`などのコレクションを多重度`*`として表示する。`List<T>?`は`*`のまま
+- `T?`と`Nullable<T>`を多重度`0..1`、配列（`T[]`・`T[,]`）、`List<T>`・`IEnumerable<T>`・`IReadOnlyList<T>`・`Dictionary<K, V>`・`HashSet<T>`などのコレクションを多重度`*`として表示する。`List<T>?`は`*`のまま。`Task<T>`・`ValueTask<T>`は中の`T`の多重度（`Task<IEnumerable<T>>`は`*`）、EF Coreの`DbSet<T>`は`*`
 - tuple要素名と`global::`修飾は型表記から除く
 - 生成コードの`*.g.cs`・`*.g.i.cs`・`*.Designer.cs`・`*.AssemblyInfo.cs`・`*.AssemblyAttributes.cs`は既定で解析対象から除外する。`bin`・`obj`は既定の除外ディレクトリではないため、対象に含まれる場合は`--exclude bin --exclude obj`を指定する
 
@@ -1157,7 +1157,7 @@ TypeScriptの宣言構文はTree-sitterのTypeScript／TSX文法（`.ts`／`.tsx
 - フィールド（constructorの`private`／`public`／`protected`／`readonly`付き引数プロパティと、`accessor`／`static accessor`／`abstract accessor`のプロパティと、`accessor`という名前のフィールド・メソッドを含む）、メソッド、getter／setter、constructor、static、abstract、可視性（`#private`は`-`）、generic型パラメーター（`<in out T>`のような分散アノテーションを含む）を反映する。overloadは宣言したシグネチャを表示し、実装シグネチャは省略する
 - `extends`は継承、`implements`は実装、interfaceの`extends`は継承として表示する。**構造的に互換なだけのclassから実装関係は推定しない**（明示した`implements`のみ）
 - 文字列リテラルやobject型のプロパティ名、関数型の引数名（`(http: T) => void`の`http`）、タプルのラベル、mapped型のキー（`[P in keyof T]`の`P`）、型述語の引数名（`x is T`の`x`）は型への関係に含めない。テンプレートリテラル型では `${...}` 内の型参照だけを使う
-- `T[]`・`Array<T>`・`ReadonlyArray<T>`・`Set`・`Map`・`Record`などは多重度`*`、`T | undefined`・`T | null`と省略可能なプロパティ・引数（`name?: T`は`T | undefined`と表示）は`0..1`
+- `T[]`・`Array<T>`・`ReadonlyArray<T>`・`Set`・`Map`・`Record`などは多重度`*`、`Promise<T>`は中の`T`の多重度、`T | undefined`・`T | null`と省略可能なプロパティ・引数（`name?: T`は`T | undefined`と表示）は`0..1`
 - importは相対パス（`./x`、`../y`、`.ts`／`.tsx`／`index.ts`の補完、`./x.js`のような`.js`表記）と、`tsconfig.json`の`baseUrl`／`paths`（`extends`はリポジトリ内のパス指定だけをたどる。リポジトリ外では指定した対象ディレクトリ内だけ。symlinkの設定ファイルや、symlinkのディレクトリを経由して対象・リポジトリの外に出る設定ファイルは読まない）で解決する。`paths`の置換先にファイルが無いimportは、`baseUrl`、次に外部packageとして扱う。相互に`export *`し合う循環したmoduleは、循環内の名前を互いにexportするものとして解決する。それ以外のpackage名（`react`、`@scope/pkg`）は外部とし、`package.json`の`exports`や`node_modules`は読まない
 - default／named／namespace import、`import x = require()`、`export { X } from`・`export * from`・`export * as ns from`（`export type * from`・`export type * as ns from`を含む）による再export（barrel）、`export default`、`export { A as B }`をたどって参照先の宣言を特定する。複数の`export *`が同名を公開する曖昧な場合は解決しない。exportした`namespace`（`export namespace NS`、`export { NS }`）はimport先で`NS.Inner`・`NS.Deep.D`のようなドット付き参照も解決する。enumの値の型（`ActionType.Add`）はそのenumへの関係にする
 - 型名は内側のnamespaceから外側へ、各段の宣言・aliasをimportより先に探して解決する
@@ -1183,7 +1183,7 @@ Kotlinの宣言構文は[fwcd/tree-sitter-kotlin](https://github.com/fwcd/tree-s
 - `class`／`interface`／`enum class`／`annotation class`をそれぞれclass／interface／enum／annotationとして表示し、`object`は`<<object>>`、`companion object`は入れ子の`<<companion>>`（名前が無ければ`Companion`）、`data class`は`<<data>>`、`value class`は`<<value>>`を付けます。`sealed`は`<<sealed>>`、明示的な`final`だけを`<<final>>`として表示します（Kotlinのclassは既定でfinalですが、全classへは付けません）
 - プライマリコンストラクターの`val`／`var`引数とクラス本体のプロパティをフィールドとして、関数・コンストラクターをメソッドとして表示します。型を省略したプロパティ（`val cache = mutableMapOf<…>()`）は名前だけ表示し、初期化式から型を推論しません
 - 可視性は既定のpublicを`+`、`internal`はモジュール内公開なのでpackage可視性の`~`で表示します
-- `T?`は多重度`0..1`、`List`／`MutableList`／`Set`／`Map`／`Array`などのコレクションと`vararg`は`*`です。`Int`・`String`・`Any`・`Unit`などの組み込み型は関係にしません
+- `T?`は多重度`0..1`、`List`／`MutableList`／`Set`／`Map`／`Array`／`Iterator`などのコレクションと`vararg`は`*`です。`Int`・`String`・`Any`・`Unit`などの組み込み型は関係にしません
 - `: Base(), Iface`の判定は構文に従います。コンストラクター呼び出し（括弧付き）は継承、`by`委譲は実装、interfaceの親はinterfaceの継承です。括弧の無い親は、プライマリコンストラクターを持つ（または暗黙に持つ）classなら実装です。プライマリコンストラクターが無くセカンダリーコンストラクターで`super(...)`を呼ぶclassと`expect` classの括弧無しの親は、解析したinterfaceなら実装、それ以外は継承として扱い、未解決なら`--explain`の未解決参照として残します
 - Kotlin Multiplatformの`expect`宣言と各プラットフォームの`actual`宣言は1つの型に統合します。位置は最初に解析した宣言で、各部分のメンバーと親型は重複を除いて表示します
 - `package`／`import`（`*`、`import a.B as C`の別名を含む）はJavaと同じ規則で解決します。Kotlinの既定import（`kotlin.*`、`kotlin.collections.*`など）は解析したソースに含まれる場合だけ解決します。トップレベル関数・プロパティ・typealias・`object`／`companion object`のメンバー・enumの要素のimportは、それを修飾するpackageまたは型のpackageへの依存になります

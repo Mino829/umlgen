@@ -912,8 +912,9 @@ func Multiplicity(language *langspec.Spec, text string) string {
 		}
 		return "0..1"
 	}
-	// A trailing ",]" closes a C# multi-dimensional array rank such as [,].
-	if strings.HasSuffix(trimmed, "[]") || strings.HasSuffix(trimmed, "...") ||
+	// A trailing ",]" closes a C# multi-dimensional array rank such as [,];
+	// Go spells a variadic parameter ...T.
+	if strings.HasSuffix(trimmed, "[]") || strings.HasSuffix(trimmed, "...") || strings.HasPrefix(trimmed, "...") ||
 		strings.HasPrefix(trimmed, "[]") || strings.HasPrefix(trimmed, "map[") ||
 		strings.HasPrefix(trimmed, "[") || strings.HasSuffix(trimmed, ",]") {
 		return "*"
@@ -930,6 +931,14 @@ func Multiplicity(language *langspec.Spec, text string) string {
 		base = base[dot+1:]
 	}
 	switch {
+	case language.IsWrapperType(base):
+		// Task<IEnumerable<T>> returns many values, as IEnumerable<T> does.
+		if open := strings.IndexByte(trimmed, '<'); open >= 0 && strings.HasSuffix(trimmed, ">") {
+			if arguments := splitTopLevel(trimmed[open+1:len(trimmed)-1], ','); len(arguments) == 1 {
+				return Multiplicity(language, arguments[0])
+			}
+		}
+		return "1"
 	case language.IsCollectionType(base):
 		return "*"
 	case language.IsOptionalType(base):

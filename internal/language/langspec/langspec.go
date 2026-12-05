@@ -70,6 +70,10 @@ type Spec struct {
 	// CollectionTypes and OptionalTypes are simple type names whose relations
 	// have multiplicity "*" and "0..1".
 	CollectionTypes, OptionalTypes map[string]bool
+	// WrapperTypes are simple names of single-argument types, such as the
+	// asynchronous Task<T> and Promise<T>, whose relations take the
+	// multiplicity of their type argument.
+	WrapperTypes map[string]bool
 	// NullTypes are union members (A | B, split at top-level "|") that make
 	// the reference optional: a union containing one has multiplicity "0..1",
 	// unless exactly one other member remains and that member is "*".
@@ -215,8 +219,10 @@ var (
 			"ImmutableStack", "ImmutableSortedSet", "ImmutableSortedDictionary", "FrozenSet", "FrozenDictionary",
 			"IQueryable", "IOrderedEnumerable", "IOrderedQueryable", "ILookup", "IGrouping",
 			"Span", "ReadOnlySpan", "Memory", "ReadOnlyMemory", "ArraySegment",
+			"IEnumerator", "IAsyncEnumerator", "DbSet",
 		),
 		OptionalTypes: set("Nullable"),
+		WrapperTypes:  set("Task", "ValueTask"),
 	}
 	// TypeScript packages are directories below the nearest package.json or
 	// tsconfig.json; a file module is Type.Module within its directory.
@@ -232,6 +238,7 @@ var (
 		BuiltinTypes:     typeScriptBuiltinTypes,
 		CollectionTypes:  typeScriptCollectionTypes,
 		NullTypes:        set("undefined", "null"),
+		WrapperTypes:     set("Promise", "PromiseLike"),
 	}
 	// Kotlin shares Gradle build files with Java. Java is registered first, so
 	// a shared marker keeps selecting Java; only settings.gradle.kts alone
@@ -253,7 +260,7 @@ var (
 		CollectionTypes: set(
 			"Array", "Iterable", "MutableIterable", "Collection", "MutableCollection", "List", "MutableList",
 			"Set", "MutableSet", "Map", "MutableMap", "Sequence", "ArrayList", "HashSet", "LinkedHashSet",
-			"HashMap", "LinkedHashMap",
+			"HashMap", "LinkedHashMap", "Iterator", "MutableIterator", "ListIterator", "MutableListIterator",
 		),
 		NullableSuffix: "?",
 		ImplicitImports: []string{
@@ -366,6 +373,12 @@ func (s *Spec) IsCollectionType(name string) bool {
 // nil s matches every registered table.
 func (s *Spec) IsOptionalType(name string) bool {
 	return s.has(name, func(l *Spec) map[string]bool { return l.OptionalTypes })
+}
+
+// IsWrapperType reports whether simple type name takes its type argument's
+// multiplicity; nil s matches every registered table.
+func (s *Spec) IsWrapperType(name string) bool {
+	return s.has(name, func(l *Spec) map[string]bool { return l.WrapperTypes })
 }
 
 // IsNullType reports whether union member name makes a reference optional;
