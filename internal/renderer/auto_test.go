@@ -17,6 +17,11 @@ import (
 // The test executable doubles as plantuml/java so command failures are tested
 // through Render on every platform without requiring shell scripts or Java.
 func TestMain(m *testing.M) {
+	if os.Getenv("UMLGEN_RENDERER_HELPER_HOLD") == "1" {
+		// A descendant that keeps the renderer's output pipes open.
+		time.Sleep(holdDuration)
+		os.Exit(0)
+	}
 	if os.Getenv("UMLGEN_RENDERER_HELPER") == "1" {
 		name := strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe")
 		mode := os.Getenv("UMLGEN_RENDERER_HELPER_" + strings.ToUpper(name))
@@ -60,13 +65,26 @@ func TestMain(m *testing.M) {
 			fmt.Fprintln(os.Stderr, "renderer started")
 			time.Sleep(time.Minute)
 			os.Exit(0)
-		case "success", "empty":
+		case "success", "empty", "lingering":
+			if mode == "lingering" {
+				// The descendant runs the test binary itself from outside the
+				// test's directories: Windows cannot remove a running
+				// executable or a process's working directory.
+				hold := exec.Command(os.Getenv("UMLGEN_RENDERER_HELPER_BINARY"))
+				hold.Dir = os.TempDir()
+				hold.Env = append(os.Environ(), "UMLGEN_RENDERER_HELPER_HOLD=1")
+				hold.Stdout, hold.Stderr = os.Stdout, os.Stderr
+				if err := hold.Start(); err != nil {
+					fmt.Fprintln(os.Stderr, err)
+					os.Exit(14)
+				}
+			}
 			format := "svg"
 			if os.Args[len(os.Args)-2] == "-tpng" {
 				format = "png"
 			}
 			var image []byte
-			if mode == "success" {
+			if mode != "empty" {
 				image = []byte("mock image")
 			}
 			if err := os.WriteFile(outputPath(os.Args[len(os.Args)-1], format), image, 0o644); err != nil {
@@ -169,6 +187,41 @@ func TestRenderAutoAvailableCommandFailure(t *testing.T) {
 		})
 	}
 }
+
+// A renderer that exits successfully while a descendant still holds its
+// output pipes (slow console draining on a loaded machine) has rendered: the
+// bounded drain must not turn its success into a failure.
+func TestRenderAcceptsSuccessWhileOutputDrains(t *testing.T) {
+	dir := installRendererHelpers(t, "plantuml")
+	t.Setenv("PATH", dir)
+	t.Setenv("PLANTUML_JAR", "")
+	t.Setenv("UMLGEN_RENDERER_HELPER", "1")
+	t.Setenv("UMLGEN_RENDERER_HELPER_PLANTUML", "lingering")
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("UMLGEN_RENDERER_HELPER_BINARY", executable)
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile("diagram.puml", []byte("@startuml\nclass A\n@enduml\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	// The descendant outlives Render; let it finish before the test binary
+	// and its directories are removed.
+	t.Cleanup(func() { time.Sleep(time.Until(start.Add(holdDuration + time.Second))) })
+	out, err := Render("svg", "diagram.puml", Config{Type: TypeLocal, Timeout: 10 * time.Second})
+	if err != nil || out != "diagram.svg" {
+		t.Fatalf("Render = %q, %v", out, err)
+	}
+	if elapsed := time.Since(start); elapsed >= holdDuration {
+		t.Fatalf("Render waited %v for the descendant", elapsed)
+	}
+}
+
+// holdDuration is how long the lingering helper's descendant holds the
+// renderer's output pipes.
+const holdDuration = 2 * time.Second
 
 func TestRenderAutoJarFallback(t *testing.T) {
 	available := installRendererHelpers(t, "plantuml", "java")

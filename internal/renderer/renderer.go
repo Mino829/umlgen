@@ -223,7 +223,10 @@ func runRenderer(ctx context.Context, cmd *exec.Cmd, outPath string) (string, er
 	cmd.WaitDelay = 100 * time.Millisecond
 
 	out, err := cmd.CombinedOutput()
-	if err != nil {
+	// ErrWaitDelay reports a renderer that exited successfully while its
+	// console output was still draining, as on a loaded machine. That output
+	// is diagnostic only; the output file decides the result.
+	if err != nil && !(errors.Is(err, exec.ErrWaitDelay) && ctx.Err() == nil) {
 		if ctx.Err() == context.DeadlineExceeded {
 			return "", fmt.Errorf("rendering timed out: %w: %w: %s", ctx.Err(), err, strings.TrimSpace(string(out)))
 		}
