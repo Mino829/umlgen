@@ -39,7 +39,7 @@ func TestTypeScriptPackageGraphResolvesModulesAndExternals(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		typescript.BindContext(unit, typescript.WorkingTree{Root: root})
+		typescript.BindContext(unit, typescript.WorkingTree{Root: root}, nil)
 		units = append(units, unit)
 		sources = append(sources, Source{Context: unit.PackageContext, Unit: unit})
 	}
@@ -107,7 +107,7 @@ func TestTypeScriptPackageGraphBindsStructuralAliases(t *testing.T) {
 		units = append(units, unit)
 	}
 	for _, unit := range units {
-		typescript.BindContext(unit, typescript.WorkingTree{Root: root})
+		typescript.BindContext(unit, typescript.WorkingTree{Root: root}, nil)
 		sources = append(sources, Source{Context: unit.PackageContext, Unit: unit})
 	}
 	typescript.Link(units)

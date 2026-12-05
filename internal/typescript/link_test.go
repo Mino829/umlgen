@@ -28,6 +28,16 @@ func (m memoryFiles) ReadFile(path string) ([]byte, bool) {
 	return []byte(content), ok
 }
 func (m memoryFiles) Boundary(string) string { return m.boundry }
+func (m memoryFiles) Manifests(directory string) []string {
+	var result []string
+	for path := range m.files {
+		if relative, err := filepath.Rel(directory, path); err == nil && within(directory, path) && IsWorkspaceManifest(filepath.ToSlash(relative)) {
+			result = append(result, path)
+		}
+	}
+	sort.Strings(result)
+	return result
+}
 
 func newProject(root string, files map[string]string) memoryFiles {
 	project := memoryFiles{root: root, files: map[string]string{}, boundry: root}
@@ -52,7 +62,7 @@ func bindAll(t *testing.T, project memoryFiles) map[string]*model.SourceUnit {
 			continue
 		}
 		unit := parse(t, path, project.files[path])
-		BindContext(unit, project)
+		BindContext(unit, project, nil)
 		relative, _ := filepath.Rel(project.root, path)
 		units[filepath.ToSlash(relative)] = unit
 		all = append(all, unit)
@@ -159,9 +169,70 @@ func TestBindContextNeverLeavesTheRepositoryForConfiguration(t *testing.T) {
 	})
 	project.boundry = filepath.FromSlash("/repo")
 	unit := parse(t, filepath.Join(root, "src", "a.ts"), "import { X } from 'x';")
-	BindContext(unit, project)
+	BindContext(unit, project, nil)
 	if unit.PackagePath != "app/src" || unit.Imports[0].Path != "" {
 		t.Fatalf("package %q, path %q: configuration outside the repository must be ignored", unit.PackagePath, unit.Imports[0].Path)
+	}
+}
+
+// A bare specifier naming a package.json of the repository resolves to that
+// package's source like a workspace link would, never through node_modules.
+func TestBindContextResolvesWorkspacePackages(t *testing.T) {
+	root := filepath.FromSlash("/repo")
+	units := bindAll(t, newProject(root, map[string]string{
+		"package.json":               `{"name": "mono", "private": true}`,
+		"packages/tsconfig.json":     `{"compilerOptions": {"customConditions": ["source"]}}`,
+		"packages/app/tsconfig.json": `{"extends": "../tsconfig.json"}`,
+		"packages/app/package.json":  `{"name": "@acme/app"}`,
+		"packages/app/src/main.ts": `import { User } from '@acme/model';
+import { Shape } from '@acme/model/types';
+import { Util } from '@acme/util';
+import { Legacy } from 'legacy';
+import { Dup } from 'dup';
+import { Hidden } from '@acme/hidden';
+import React from 'react';
+export class Main { user: User; shape: Shape; util: Util; legacy: Legacy; dup: Dup; hidden: Hidden }`,
+		// Exports conditions apply in key order; custom ones only where the
+		// importing project's tsconfig enables them.
+		"packages/model/package.json": `{"name": "@acme/model", "exports": {
+  ".": {"source": "./src/index.ts", "types": "./dist/index.d.ts", "default": "./dist/index.js"},
+  "./*": {"source": "./src/*.js", "types": "./dist/*.d.ts"}}}`,
+		"packages/model/src/index.ts": "export * from './user';",
+		"packages/model/src/user.ts":  "export class User {}",
+		"packages/model/src/types.ts": "export interface Shape {}",
+		// Absent build output maps back through tsconfig outDir/rootDir.
+		"packages/util/package.json":   `{"name": "@acme/util", "types": "dist/index.d.ts", "main": "dist/index.js"}`,
+		"packages/util/tsconfig.json":  `{"compilerOptions": {"outDir": "dist", "rootDir": "src"}}`,
+		"packages/util/src/index.ts":   "export class Util {}",
+		"packages/legacy/package.json": `{"name": "legacy", "main": "lib/main.js"}`,
+		"packages/legacy/lib/main.ts":  "export class Legacy {}",
+		// A name two manifests claim, or a manifest in node_modules, is no
+		// workspace package.
+		"packages/dup-a/package.json":            `{"name": "dup"}`,
+		"packages/dup-a/index.ts":                "export class Dup {}",
+		"packages/dup-b/package.json":            `{"name": "dup"}`,
+		"packages/dup-b/index.ts":                "export class Dup {}",
+		"node_modules/@acme/hidden/package.json": `{"name": "@acme/hidden"}`,
+		"node_modules/@acme/hidden/index.ts":     "export class Hidden {}",
+		"tools/script.ts":                        "import { User } from '@acme/model';\nexport class Script { user: User }",
+	}))
+	got := bindings(units["packages/app/src/main.ts"].Types[0])
+	want := map[string]string{
+		"User":   "@acme/model/src/user.User",
+		"Shape":  "@acme/model/src/types.Shape",
+		"Util":   "@acme/util/src/index.Util",
+		"Legacy": "legacy/lib/main.Legacy",
+		"Dup":    "external:dup#Dup",
+		"Hidden": "external:@acme/hidden#Hidden",
+		"React":  "external:react#default",
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("bindings = %v, want %v", got, want)
+	}
+	// Without the source condition the package's types and default targets
+	// are absent build output, which no tsconfig maps back.
+	if got := bindings(units["tools/script.ts"].Types[0]); got["User"] != "external:@acme/model#User" {
+		t.Errorf("tools binding = %q, want the external package", got["User"])
 	}
 }
 
@@ -175,7 +246,7 @@ func TestBindContextWithoutProjectMarker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	BindContext(unit, WorkingTree{})
+	BindContext(unit, WorkingTree{}, nil)
 	if unit.PackageContext != directory || unit.PackagePath != filepath.Base(directory) || unit.Types[0].Module != filepath.Base(directory)+"/loose" {
 		t.Fatalf("loose file bound to %q in %q (%+v)", unit.PackagePath, unit.PackageContext, unit.Types[0])
 	}
