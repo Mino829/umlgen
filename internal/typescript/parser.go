@@ -20,7 +20,7 @@ import (
 )
 
 // SchemaVersion identifies the persisted TypeScript source-unit syntax model.
-const SchemaVersion = "typescript-tree-sitter-v5"
+const SchemaVersion = "typescript-tree-sitter-v6"
 
 // ParseFile parses a TypeScript or TSX file.
 func ParseFile(path string) (*model.SourceUnit, error) {
@@ -47,7 +47,7 @@ func ParseSource(path string, source []byte) (*model.SourceUnit, error) {
 		unit.Diagnostics = append(unit.Diagnostics, model.SourceDiagnostic{Code: "syntax-error", Span: span})
 		return unit, err
 	}
-	p := &fileParser{source: parsed, path: path, unit: unit}
+	p := &fileParser{source: parsed, written: source, path: path, unit: unit}
 	p.statements(root, nil, true)
 	for i := range p.types {
 		p.types[i].Imports = unit.Imports
@@ -58,8 +58,8 @@ func ParseSource(path string, source []byte) (*model.SourceUnit, error) {
 }
 
 // parseTree parses source and returns the tree with the text it was parsed
-// from: source itself, or a copy in which typeOnlyStarExports blanked what
-// the grammar does not know. Offsets and lines are the same in both.
+// from: source itself, or a copy in which unknownSyntax blanked what the
+// grammar does not know. Offsets and lines are the same in both.
 func parseTree(path string, source []byte) (*sitter.Tree, []byte, error) {
 	parser := sitter.NewParser()
 	defer parser.Close()
@@ -77,7 +77,7 @@ func parseTree(path string, source []byte) (*sitter.Tree, []byte, error) {
 	if !tree.RootNode().HasError() {
 		return tree, source, nil
 	}
-	patched := typeOnlyStarExports(tree.RootNode(), source)
+	patched := unknownSyntax(tree.RootNode(), source)
 	if patched == nil {
 		return tree, source, nil
 	}
@@ -88,28 +88,49 @@ func parseTree(path string, source []byte) (*sitter.Tree, []byte, error) {
 	return tree, patched, nil
 }
 
-// typeOnlyStarExports returns a copy of source in which the type keyword of
-// every export type * and export type * as NS (TypeScript 5.0), which the
-// grammar parses as an error inside the export statement, is replaced by
-// spaces, or nil when there is none. A type-only star export re-exports the
-// types that diagrams use exactly as export * does. The keyword is found in
-// the parsed tree, so strings and comments never match.
-func typeOnlyStarExports(root *sitter.Node, source []byte) []byte {
+// unknownSyntax returns a copy of source in which keywords the grammar
+// parses as errors are replaced by spaces, or nil when there is none:
+//
+//   - the type of export type * and export type * as NS (TypeScript 5.0),
+//     which re-export the types that diagrams use exactly as export * does;
+//   - the in and out variance modifiers of type parameters (TypeScript 4.7),
+//     which do not change which types a declaration uses;
+//   - the accessor keyword (TypeScript 4.9) after static, abstract, override
+//     or readonly, which leaves the property it declares. The grammar knows
+//     a leading accessor by itself.
+//
+// The keywords are found in the parsed tree, so strings and comments never
+// match, and only where the error proves them modifiers: a type parameter
+// or property that is itself named in, out or accessor is kept.
+func unknownSyntax(root *sitter.Node, source []byte) []byte {
 	var patched []byte
+	blank := func(node *sitter.Node) {
+		if patched == nil {
+			patched = slices.Clone(source)
+		}
+		for b := node.StartByte(); b < node.EndByte(); b++ {
+			patched[b] = ' '
+		}
+	}
 	var visit func(*sitter.Node)
 	visit = func(node *sitter.Node) {
+		switch node.Kind() {
+		case "type_parameters":
+			for _, modifier := range varianceModifiers(node, source) {
+				blank(modifier)
+			}
+		case "public_field_definition":
+			if keyword := accessorKeyword(node, source); keyword != nil {
+				blank(keyword)
+			}
+		}
 		for i := uint(0); i < node.ChildCount(); i++ {
 			child := node.Child(i)
 			if !child.HasError() {
 				continue
 			}
 			if node.Kind() == "export_statement" && child.IsError() && child.ChildCount() == 1 && child.Child(0).Kind() == "type" && starExport(node, i+1) {
-				if patched == nil {
-					patched = slices.Clone(source)
-				}
-				for b := child.StartByte(); b < child.EndByte(); b++ {
-					patched[b] = ' '
-				}
+				blank(child)
 				continue
 			}
 			visit(child)
@@ -130,6 +151,83 @@ func starExport(export *sitter.Node, index uint) bool {
 		default:
 			return false
 		}
+	}
+	return false
+}
+
+// varianceModifiers returns the in and out tokens that open a type parameter
+// of list and are followed by another name, which therefore is the
+// parameter's own name. The grammar splits such parameters into error and
+// type_parameter nodes in varying ways, so the list's tokens are read in
+// order, comments aside; tokens nested in brackets belong to constraints
+// and defaults.
+func varianceModifiers(list *sitter.Node, source []byte) []*sitter.Node {
+	var tokens []*sitter.Node
+	var collect func(*sitter.Node)
+	collect = func(node *sitter.Node) {
+		if node.ChildCount() == 0 {
+			if node.Kind() != "comment" {
+				tokens = append(tokens, node)
+			}
+			return
+		}
+		for i := uint(0); i < node.ChildCount(); i++ {
+			collect(node.Child(i))
+		}
+	}
+	collect(list)
+	var modifiers []*sitter.Node
+	depth, start := 0, false
+	for i, token := range tokens {
+		kind := token.Kind()
+		switch {
+		case kind == "<" || kind == "(" || kind == "[" || kind == "{":
+			depth++
+			start = depth == 1
+			continue
+		case kind == ">" || kind == ")" || kind == "]" || kind == "}":
+			depth--
+		case depth == 1 && kind == ",":
+			start = true
+			continue
+		case depth == 1 && start && kind == "const":
+			continue
+		case depth == 1 && start && typeParameterName(token) && i+1 < len(tokens) && typeParameterName(tokens[i+1]):
+			if text := token.Utf8Text(source); text == "in" || text == "out" {
+				modifiers = append(modifiers, token)
+				continue
+			}
+		}
+		start = false
+	}
+	return modifiers
+}
+
+func typeParameterName(token *sitter.Node) bool {
+	return token.Kind() == "identifier" || token.Kind() == "type_identifier"
+}
+
+// accessorKeyword returns the accessor keyword that the grammar misreads in
+// field after another modifier, or nil. It is read either as the property
+// name followed by an error holding the real name, or as an error before
+// the real name; a property named accessor has neither.
+func accessorKeyword(field *sitter.Node, source []byte) *sitter.Node {
+	for i := uint(0); i+1 < field.ChildCount(); i++ {
+		child, next := field.Child(i), field.Child(i+1)
+		switch {
+		case child.Kind() == "property_identifier" && child.Utf8Text(source) == "accessor" && next.IsError() && next.ChildCount() == 1 && propertyName(next.Child(0)):
+			return child
+		case child.IsError() && child.ChildCount() == 1 && child.Child(0).Kind() == "property_identifier" && child.Child(0).Utf8Text(source) == "accessor" && propertyName(next):
+			return child
+		}
+	}
+	return nil
+}
+
+func propertyName(node *sitter.Node) bool {
+	switch node.Kind() {
+	case "identifier", "property_identifier", "private_property_identifier", "string", "number", "computed_property_name":
+		return true
 	}
 	return false
 }
@@ -155,10 +253,13 @@ func Finalize(types []model.Type) []model.Type {
 }
 
 type fileParser struct {
-	source []byte
-	path   string
-	unit   *model.SourceUnit
-	types  []model.Type
+	// source is the text the tree was parsed from; written is the file's own
+	// text, which differs only where unknownSyntax blanked keywords.
+	source  []byte
+	written []byte
+	path    string
+	unit    *model.SourceUnit
+	types   []model.Type
 	// declared indexes the drawn types by scope and name: the declarations
 	// of one name in a scope merge into a single type.
 	declared map[string]int
@@ -368,7 +469,9 @@ func (p *fileParser) typeDeclaration(node *sitter.Node, enclosing []string, expo
 		t.Visibility = model.Public
 	}
 	if parameters := node.ChildByFieldName("type_parameters"); parameters != nil {
-		t.TypeParameters = compact(p.text(parameters))
+		// Variance modifiers were blanked only for the grammar; they are
+		// shown as written, as other languages show theirs.
+		t.TypeParameters = compact(parameters.Utf8Text(p.written))
 		t.TypeParameterNames = p.typeParameterNames(parameters)
 	}
 	switch node.Kind() {
