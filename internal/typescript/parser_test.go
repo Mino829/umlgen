@@ -290,6 +290,66 @@ export class Holder { text: "export type * from './x'" }
 	}
 }
 
+// TypeScript 4.7's variance modifiers and 4.9's accessor after another
+// modifier, which the grammar does not know, keep the file parsing; type
+// parameters and properties named in, out or accessor, strings, comments
+// and lines stay as written.
+func TestParseVarianceAndAccessorModifiers(t *testing.T) {
+	unit := parse(t, "/p/a.ts", `export class Box<in out T, /* c */ out U extends Map<in, out> = Item> { item: Item; }
+export interface Sink<in T> { put<in out V>(value: V): T; }
+export type Source<out T> = () => T;
+export class Named<in, out extends Item, in out> { text: "class X<in out T> { static accessor y: Y }" }
+export abstract class Shape {
+  abstract accessor size: number;
+  static accessor count = 1;
+  protected static override accessor item?: Item;
+  static accessor #secret: string;
+  static accessor = 2;
+  abstract accessor?: Item;
+  accessor plain: Item;
+}
+`)
+	for _, want := range []struct{ name, parameters string }{
+		{"Box", "<in out T, /* c */ out U extends Map<in, out> = Item>"},
+		{"Sink", "<in T>"},
+		{"Source", "<out T>"},
+		{"Named", "<in, out extends Item, in out>"},
+	} {
+		if got := typeNamed(t, unit, want.name).TypeParameters; got != want.parameters {
+			t.Errorf("%s type parameters = %q, want %q", want.name, got, want.parameters)
+		}
+	}
+	if got := typeNamed(t, unit, "Box").TypeParameterNames; !reflect.DeepEqual(got, []string{"T", "U"}) {
+		t.Errorf("Box type parameter names = %q", got)
+	}
+	if got := typeNamed(t, unit, "Named").TypeParameterNames; !reflect.DeepEqual(got, []string{"in", "out", "out"}) {
+		t.Errorf("Named type parameter names = %q", got)
+	}
+	if got := typeNamed(t, unit, "Sink").Methods[0].TypeParameterNames; !reflect.DeepEqual(got, []string{"T", "V"}) {
+		t.Errorf("Sink.put type parameter names = %q", got)
+	}
+	if named := typeNamed(t, unit, "Named"); named.Fields[0].Type != `"class X<in out T> { static accessor y: Y }"` {
+		t.Errorf("Named fields = %+v", named.Fields)
+	}
+	shape := typeNamed(t, unit, "Shape")
+	var got []string
+	for _, field := range shape.Fields {
+		got = append(got, fmt.Sprintf("%s %s %s static=%t line %d", field.Visibility, field.Name, field.Type, field.Static, field.Line))
+	}
+	want := []string{
+		"public size number static=false line 6",
+		"public count  static=true line 7",
+		"protected item Item | undefined static=true line 8",
+		"private #secret string static=true line 9",
+		"public accessor  static=true line 10",
+		"public accessor Item | undefined static=false line 11",
+		"public plain Item static=false line 12",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("Shape fields = %q, want %q", got, want)
+	}
+}
+
 // Parameter names of function types, tuple labels, type predicate subjects
 // and mapped type keys are not type references.
 func TestAnnotationReferenceTextMasksBoundNames(t *testing.T) {
