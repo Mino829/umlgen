@@ -166,7 +166,7 @@ PKG_21 --> PKG_22 : types=0; imports=3
 PKG_21 --> PKG_25 : types=0; imports=2
 PKG_22 --> PKG_18 : types=0; imports=7
 PKG_22 --> PKG_20 : types=0; imports=8
-PKG_22 --> PKG_25 : types=0; imports=6
+PKG_22 --> PKG_25 : types=0; imports=7
 PKG_22 --> PKG_33 : types=0; imports=1
 PKG_23 --> PKG_1 : types=0; imports=1
 PKG_23 --> PKG_3 : types=0; imports=1
@@ -180,6 +180,7 @@ PKG_23 --> PKG_28 : types=0; imports=2
 PKG_23 --> PKG_31 : types=0; imports=1
 PKG_24 --> PKG_18 : types=0; imports=2
 PKG_24 --> PKG_20 : types=0; imports=2
+PKG_24 --> PKG_25 : types=0; imports=1
 PKG_24 --> PKG_27 : types=0; imports=2
 PKG_25 --> PKG_18 : types=0; imports=2
 PKG_25 --> PKG_20 : types=0; imports=3
@@ -203,8 +204,8 @@ PKG_33 --> PKG_27 : types=0; imports=2
 
 legend bottom
 Dependencies: imports; types = declaration relations, imports = source declarations
-Selected analysis scope: 35 packages, 129 dependencies
-Visible: 35 packages, 129 dependencies; hidden: 0 packages, 0 dependencies
+Selected analysis scope: 35 packages, 130 dependencies
+Visible: 35 packages, 130 dependencies; hidden: 0 packages, 0 dependencies
 Type relation selection: all
 External import paths: hidden; existence/types/build compatibility unverified
 Cycles in selected analysis scope: declared=0; candidate=0
