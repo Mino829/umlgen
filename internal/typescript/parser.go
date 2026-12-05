@@ -20,7 +20,7 @@ import (
 )
 
 // SchemaVersion identifies the persisted TypeScript source-unit syntax model.
-const SchemaVersion = "typescript-tree-sitter-v6"
+const SchemaVersion = "typescript-tree-sitter-v7"
 
 // ParseFile parses a TypeScript or TSX file.
 func ParseFile(path string) (*model.SourceUnit, error) {
@@ -58,8 +58,8 @@ func ParseSource(path string, source []byte) (*model.SourceUnit, error) {
 }
 
 // parseTree parses source and returns the tree with the text it was parsed
-// from: source itself, or a copy in which unknownSyntax blanked what the
-// grammar does not know. Offsets and lines are the same in both.
+// from: source itself, or a copy in which unknownSyntax blanked or renamed
+// what the grammar does not know. Offsets and lines are the same in both.
 func parseTree(path string, source []byte) (*sitter.Tree, []byte, error) {
 	parser := sitter.NewParser()
 	defer parser.Close()
@@ -74,19 +74,29 @@ func parseTree(path string, source []byte) (*sitter.Tree, []byte, error) {
 	if tree == nil {
 		return nil, nil, fmt.Errorf("Tree-sitter returned no syntax tree")
 	}
-	if !tree.RootNode().HasError() {
-		return tree, source, nil
+	// Error recovery can hide one unknown construct behind another, so the
+	// text is patched and parsed again while that still finds something.
+	parsed := source
+	for range maxSyntaxPatches {
+		if !tree.RootNode().HasError() {
+			break
+		}
+		patched := unknownSyntax(tree.RootNode(), parsed)
+		if patched == nil {
+			break
+		}
+		tree.Close()
+		if tree = parser.Parse(patched, nil); tree == nil {
+			return nil, nil, fmt.Errorf("Tree-sitter returned no syntax tree")
+		}
+		parsed = patched
 	}
-	patched := unknownSyntax(tree.RootNode(), source)
-	if patched == nil {
-		return tree, source, nil
-	}
-	tree.Close()
-	if tree = parser.Parse(patched, nil); tree == nil {
-		return nil, nil, fmt.Errorf("Tree-sitter returned no syntax tree")
-	}
-	return tree, patched, nil
+	return tree, parsed, nil
 }
+
+// maxSyntaxPatches bounds the parses after the first; each one removes at
+// least one unknown construct.
+const maxSyntaxPatches = 4
 
 // unknownSyntax returns a copy of source in which keywords the grammar
 // parses as errors are replaced by spaces, or nil when there is none:
@@ -99,19 +109,25 @@ func parseTree(path string, source []byte) (*sitter.Tree, []byte, error) {
 //     or readonly, which leaves the property it declares. The grammar knows
 //     a leading accessor by itself.
 //
+// A class member named accessor without a modifier (accessor: T, accessor()),
+// which the grammar takes for the keyword, is renamed instead to an
+// identifier of the same length; member names are read from the written
+// text, so the rename never shows.
+//
 // The keywords are found in the parsed tree, so strings and comments never
 // match, and only where the error proves them modifiers: a type parameter
 // or property that is itself named in, out or accessor is kept.
 func unknownSyntax(root *sitter.Node, source []byte) []byte {
 	var patched []byte
-	blank := func(node *sitter.Node) {
+	replace := func(node *sitter.Node, with func(int) byte) {
 		if patched == nil {
 			patched = slices.Clone(source)
 		}
 		for b := node.StartByte(); b < node.EndByte(); b++ {
-			patched[b] = ' '
+			patched[b] = with(int(b - node.StartByte()))
 		}
 	}
+	blank := func(node *sitter.Node) { replace(node, func(int) byte { return ' ' }) }
 	var visit func(*sitter.Node)
 	visit = func(node *sitter.Node) {
 		switch node.Kind() {
@@ -137,6 +153,11 @@ func unknownSyntax(root *sitter.Node, source []byte) []byte {
 		}
 	}
 	visit(root)
+	// An unknown member can break the class body itself, leaving its tokens
+	// spread over several error nodes, so the whole file is scanned.
+	for _, name := range accessorNames(root, source) {
+		replace(name, func(i int) byte { return accessorPlaceholder[i] })
+	}
 	return patched
 }
 
@@ -222,6 +243,48 @@ func accessorKeyword(field *sitter.Node, source []byte) *sitter.Node {
 		}
 	}
 	return nil
+}
+
+// accessorPlaceholder renames a member named accessor for the grammar.
+const accessorPlaceholder = "accessoR"
+
+// accessorNames returns the accessor tokens below root that name a member:
+// the first token of a member (after {, ; or } or on a new line) followed
+// by what follows a member name (: ( ? = ; ! < or the closing brace), never
+// a further name as the accessor keyword is.
+func accessorNames(root *sitter.Node, source []byte) []*sitter.Node {
+	var tokens []*sitter.Node
+	var collect func(*sitter.Node)
+	collect = func(node *sitter.Node) {
+		if node.ChildCount() == 0 {
+			if node.Kind() != "comment" && node.EndByte() > node.StartByte() {
+				tokens = append(tokens, node)
+			}
+			return
+		}
+		for i := uint(0); i < node.ChildCount(); i++ {
+			collect(node.Child(i))
+		}
+	}
+	collect(root)
+	var names []*sitter.Node
+	for i := 1; i+1 < len(tokens); i++ {
+		token, previous, next := tokens[i], tokens[i-1], tokens[i+1]
+		if token.Utf8Text(source) != "accessor" {
+			continue
+		}
+		switch previous.Utf8Text(source) {
+		case "{", ";", "}":
+		default:
+			if previous.EndPosition().Row == token.StartPosition().Row {
+				continue
+			}
+		}
+		if follower := next.Utf8Text(source); follower != "" && strings.ContainsRune(":(?=;!<}", rune(follower[0])) {
+			names = append(names, token)
+		}
+	}
+	return names
 }
 
 func propertyName(node *sitter.Node) bool {
@@ -659,7 +722,8 @@ func (p *fileParser) interfaceBody(t *model.Type, body *sitter.Node) {
 
 func (p *fileParser) memberName(member *sitter.Node) string {
 	if name := member.ChildByFieldName("name"); name != nil {
-		return stringOrIdentifier(name, p.source)
+		// unknownSyntax may have renamed the member for the grammar.
+		return stringOrIdentifier(name, p.written)
 	}
 	return ""
 }

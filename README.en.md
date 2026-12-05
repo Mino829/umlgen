@@ -77,7 +77,7 @@ C# support (`--language csharp`, files `*.cs`) reads source syntax only: no `.cs
 - Only explicit `implements` creates implementation edges; structural compatibility is not inferred. `T[]`, `Array<T>`, `Map`, `Record`, … are `*`; `T | undefined`, `T | null`, and optional members (`x?: T`, shown as `T | undefined`) are `0..1`.
 - String literals, object property names, parameter names of function types (`http` in `(http: T) => void`), tuple labels, mapped type keys (`P` in `[P in keyof T]`), and type predicate subjects (`x` in `x is T`) do not create type relationships. Type references inside template substitutions still count.
 - Enum member types (`ActionType.Add`) relate to their enum. Type-only star exports (`export type * from`, `export type * as ns from`) re-export like `export *`. Names resolve from the innermost namespace outward, each level's declarations and aliases before imports.
-- Variance annotations (`<in out T>`) are shown with the type parameters, and `accessor` properties (including `static accessor` and `abstract accessor`) are shown as fields.
+- Variance annotations (`<in out T>`) are shown with the type parameters, and `accessor` properties (including `static accessor` and `abstract accessor`) are shown as fields, as are fields and methods named `accessor`.
 - `sequence`, `activity`, and `state` reject TypeScript with an argument error (exit 2).
 
 ### Kotlin notes

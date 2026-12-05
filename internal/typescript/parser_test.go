@@ -350,6 +350,44 @@ export abstract class Shape {
 	}
 }
 
+// A member named accessor without a modifier is a property or method, not the
+// TypeScript 4.9 keyword, whatever follows its name.
+func TestParseMembersNamedAccessor(t *testing.T) {
+	unit := parse(t, "/p/a.ts", `export class Item {}
+export class Plain {
+  accessor: Item;
+  other: Item
+  accessor?: Item;
+  accessor!: Item;
+  accessor = new Item();
+  accessor() { const accessor = "accessor"; return accessor; }
+  accessor<T>(value: T): Item { return new Item(); }
+  accessor size: number;
+  label = "accessor: x";
+}
+`)
+	plain := typeNamed(t, unit, "Plain")
+	var got []string
+	for _, field := range plain.Fields {
+		got = append(got, fmt.Sprintf("%s:%s@%d", field.Name, field.Type, field.Line))
+	}
+	for _, method := range plain.Methods {
+		got = append(got, fmt.Sprintf("%s()%s@%d", method.Name, method.ReturnType, method.Line))
+	}
+	want := []string{
+		"accessor:Item@3", "other:Item@4", "accessor:Item | undefined@5", "accessor:Item@6", "accessor:@7",
+		"size:number@10", "label:@11", "accessor()@8", "accessor()Item@9",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("Plain members = %q, want %q", got, want)
+	}
+	// The grammar's recovery can split a class body over error nodes.
+	unit = parse(t, "/p/b.ts", "export class Pair {\n  accessor: Item;\n  accessor<T>(v: T): Item { return new Item(); }\n}\n")
+	if pair := typeNamed(t, unit, "Pair"); len(pair.Fields) != 1 || pair.Fields[0].Name != "accessor" || len(pair.Methods) != 1 || pair.Methods[0].Name != "accessor" {
+		t.Fatalf("Pair = %+v", pair)
+	}
+}
+
 // Parameter names of function types, tuple labels, type predicate subjects
 // and mapped type keys are not type references.
 func TestAnnotationReferenceTextMasksBoundNames(t *testing.T) {
