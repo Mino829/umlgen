@@ -426,7 +426,7 @@ func (pythonParser) RecoverDeclaredPackage(path string, _ []byte) string {
 func (pythonParser) BindContext(unit *model.SourceUnit, root string) {
 	python.BindContext(unit, root)
 }
-func (pythonParser) Link([]*model.SourceUnit) {}
+func (pythonParser) Link(units []*model.SourceUnit) { python.Link(units) }
 func (pythonParser) Finalize(types []model.Type, _ bool) []model.Type {
 	return python.Finalize(types)
 }

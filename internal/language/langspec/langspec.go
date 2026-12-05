@@ -73,6 +73,10 @@ type Spec struct {
 	// its supertypes declare or inherit, after its own member types and
 	// before those of enclosing types, as in Java and Kotlin.
 	InheritsMemberTypes bool
+	// Reexports reports that a module re-exports every name it binds, such
+	// as its imports: the parser's Link binds each type's Imports through
+	// the analysed modules they import from (Python).
+	Reexports bool
 	// BuiltinTypes are type names that never resolve to a declaration.
 	BuiltinTypes map[string]bool
 	// CollectionTypes and OptionalTypes are simple type names whose relations
@@ -290,6 +294,7 @@ var (
 		OptionalTypes:    set("Optional"),
 		NullTypes:        set("None"),
 		ToolDirectories:  []string{"__pycache__", ".venv", "venv", "site-packages"},
+		Reexports:        true,
 	}
 )
 
@@ -366,7 +371,7 @@ func (s *Spec) ModulePackages() bool { return s.ModuleFile != "" }
 
 // Linked reports whether the parser's Link must bind the units of one
 // snapshot together before their types are filtered, copied or finalized.
-func (s *Spec) Linked() bool { return s.FileScopedNames || s.CompilationImports }
+func (s *Spec) Linked() bool { return s.FileScopedNames || s.CompilationImports || s.Reexports }
 
 // IsMarkerPattern reports whether a project marker is a file name pattern
 // matched with filepath.Match against directory entry names.

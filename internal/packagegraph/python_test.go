@@ -36,19 +36,25 @@ func TestPythonPackageGraphUsesModules(t *testing.T) {
 	sources := []Source{
 		pythonSource(t, root, "shop/__init__.py", "", packages...),
 		pythonSource(t, root, "shop/domain/__init__.py", "from .order import Order\n", packages...),
-		pythonSource(t, root, "shop/domain/order.py", "class Order:\n    pass\n", packages...),
+		pythonSource(t, root, "shop/domain/order.py", "class Order:\n    pass\nStatus = int | str\n", packages...),
 		pythonSource(t, root, "shop/service.py", `import requests
 import shop.domain.order as orders
 from .domain import Order as Exported
 from .domain.order import Order
+from .domain.order import Status
 from shop.missing import Gone
 from datetime import datetime
 from ... import beyond
 
 class Service:
-    def __init__(self, order: Order, other: orders.Order, stamp: datetime, gone: Gone, again: Exported) -> None: ...
+    def __init__(self, order: Order, other: orders.Order, stamp: datetime, gone: Gone, again: Exported, state: Status) -> None: ...
 `, packages...),
 	}
+	units := make([]*model.SourceUnit, len(sources))
+	for i, source := range sources {
+		units[i] = source.Unit
+	}
+	python.Link(units)
 	graph, err := Build(sources, Both)
 	if err != nil {
 		t.Fatal(err)
@@ -67,10 +73,12 @@ class Service:
 	for _, relation := range service.TypeRelations {
 		relations = append(relations, relation.To+" "+relation.Label)
 	}
-	if want := []string{"shop.domain.order.Order __init__(order)", "shop.domain.order.Order __init__(other)"}; !reflect.DeepEqual(relations, want) {
+	// A re-export through __init__.py binds the declaration it re-exports;
+	// a type alias binds as itself, a dependency on its module.
+	if want := []string{"shop.domain.order.Order __init__(again)", "shop.domain.order.Order __init__(order)", "shop.domain.order.Order __init__(other)", "shop.domain.order.Status __init__(state)"}; !reflect.DeepEqual(relations, want) {
 		t.Errorf("type relations = %v, want %v", relations, want)
 	}
-	if len(service.Imports) != 2 {
+	if len(service.Imports) != 3 {
 		t.Errorf("imports = %+v", service.Imports)
 	}
 	if dependency := goDependency(t, graph, id("shop.service"), id("shop.domain")); len(dependency.Imports) != 1 || len(dependency.TypeRelations) != 0 {
@@ -83,9 +91,9 @@ class Service:
 	for _, diagnostic := range graph.Diagnostics {
 		diagnostics = append(diagnostics, diagnostic.Code+" "+diagnostic.Reference)
 	}
-	// A re-export through __init__.py and a missing module of an analyzed
-	// package stay unresolved instead of guessing a declaration.
-	if want := []string{"unresolved-type Exported", "unresolved-type Gone", "unresolved-import ...beyond"}; strings.Join(diagnostics, ",") != strings.Join(want, ",") {
+	// A missing module of an analyzed package stays unresolved instead of
+	// guessing a declaration.
+	if want := []string{"unresolved-type Gone", "unresolved-import ...beyond"}; strings.Join(diagnostics, ",") != strings.Join(want, ",") {
 		t.Errorf("diagnostics = %v, want %v", diagnostics, want)
 	}
 }

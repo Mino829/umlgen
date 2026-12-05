@@ -20,7 +20,7 @@ import (
 )
 
 // SchemaVersion identifies the persisted Python source-unit syntax model.
-const SchemaVersion = "python-tree-sitter-v3"
+const SchemaVersion = "python-tree-sitter-v4"
 
 // ParseFile parses one Python file.
 func ParseFile(path string) (*model.SourceUnit, error) {
@@ -50,10 +50,25 @@ func ParseSource(path string, source []byte) (*model.SourceUnit, error) {
 	p := &fileParser{source: source, path: path}
 	moduleStatements(root, p.moduleStatement)
 	unit.Imports = p.imports
-	for i := uint(0); i < root.NamedChildCount(); i++ {
-		class, decorators := definition(root.NamedChild(i))
-		if class != nil && class.Kind() == "class_definition" {
+	// Classes defined in module-level blocks, such as "if TYPE_CHECKING:" or
+	// a try/except fallback, are module attributes too. The first definition
+	// of a name stands for it: alternatives cannot be told apart statically.
+	classes := map[string]bool{}
+	moduleStatements(root, func(node *sitter.Node) {
+		class, decorators := definition(node)
+		if class == nil || class.Kind() != "class_definition" {
+			return
+		}
+		if name := class.ChildByFieldName("name").Utf8Text(p.source); !classes[name] {
+			classes[name] = true
 			unit.Types = append(unit.Types, p.parseClass(class, decorators, nil, p.typeVariables)...)
+		}
+	})
+	// A class of the same name wins over an alias, which is no diagram node
+	// and would hide it from resolution.
+	for _, alias := range p.aliases {
+		if !classes[alias.Name] {
+			unit.Types = append(unit.Types, alias)
 		}
 	}
 	for i := range unit.Types {
@@ -75,13 +90,14 @@ func parseTree(source []byte) (*sitter.Tree, error) {
 	return tree, nil
 }
 
-// Finalize classifies explicit Protocol subclasses as implementations: a
-// base of a class (not of a Protocol) that resolves to an analysed Protocol
-// moves to Implements. It orders declarations by qualified name and leaves
-// the source units' slices unmodified.
+// Finalize drops type aliases, which are no diagram nodes, and classifies
+// explicit Protocol subclasses as implementations: a base of a class (not of
+// a Protocol) that resolves to an analysed Protocol moves to Implements. It
+// orders declarations by qualified name and leaves the source units' slices
+// unmodified.
 func Finalize(types []model.Type) []model.Type {
-	types = slices.Clone(types)
 	index := relations.NewIndex(types)
+	types = slices.DeleteFunc(slices.Clone(types), func(t model.Type) bool { return t.Kind == model.Alias })
 	for i := range types {
 		t := &types[i]
 		if t.Kind == model.Interface || len(t.Extends) == 0 {
@@ -112,6 +128,9 @@ type fileParser struct {
 	path          string
 	imports       []model.Import
 	typeVariables []string
+	// aliases holds the module-level declarations of names that denote a
+	// type but no class: type aliases, type variables and NewType types.
+	aliases []model.Type
 }
 
 // moduleStatements visits module-level statements, including those inside
@@ -163,14 +182,91 @@ func (p *fileParser) moduleStatement(node *sitter.Node) {
 			return
 		}
 		left, right := assignment.ChildByFieldName("left"), assignment.ChildByFieldName("right")
-		if left == nil || left.Kind() != "identifier" || right == nil || right.Kind() != "call" {
+		if left == nil || left.Kind() != "identifier" || right == nil {
+			return
+		}
+		name := left.Utf8Text(p.source)
+		if annotation := assignment.ChildByFieldName("type"); annotation != nil {
+			if lastSegment(compactText(annotation, p.source)) == "TypeAlias" {
+				p.alias(name, right, node)
+			}
+			return
+		}
+		if right.Kind() != "call" {
+			if typeExpression(right) {
+				p.alias(name, right, node)
+			}
 			return
 		}
 		switch lastSegment(compactText(right.ChildByFieldName("function"), p.source)) {
 		case "TypeVar", "ParamSpec", "TypeVarTuple":
-			p.typeVariables = append(p.typeVariables, left.Utf8Text(p.source))
+			p.typeVariables = append(p.typeVariables, name)
+			p.alias(name, nil, node)
+		case "NewType", "TypeAliasType":
+			p.alias(name, nil, node)
+		}
+	case "type_alias_statement":
+		if name := firstIdentifier(node.ChildByFieldName("left")); name != nil {
+			p.alias(name.Utf8Text(p.source), node.ChildByFieldName("right"), node)
 		}
 	}
+}
+
+// alias records a module-level alias declaration of name. A value that
+// spells a plain (dotted) name is its target, through which Link resolves
+// references to a class; other aliases denote themselves. The first
+// declaration of a name stands for it.
+func (p *fileParser) alias(name string, value, node *sitter.Node) {
+	for _, alias := range p.aliases {
+		if alias.Name == name {
+			return
+		}
+	}
+	t := model.Type{Name: name, Kind: model.Alias, Visibility: visibility(name), Source: p.path, Line: row(node)}
+	if value != nil {
+		if target := p.typeText(value); dottedName(target) {
+			t.Extends = []model.TypeReference{{Name: target, Source: p.path, Line: row(value)}}
+		}
+	}
+	p.aliases = append(p.aliases, t)
+}
+
+// typeExpression reports whether the value of an unannotated module-level
+// assignment spells a type, making the assignment an implicit type alias
+// (PEP 484): a name ("Alias = Other"), a subscripted name ("Pair =
+// tuple[int, int]") or a union ("Id = int | str"). Calls, literals and other
+// expressions are values.
+func typeExpression(node *sitter.Node) bool {
+	switch node.Kind() {
+	case "identifier", "attribute":
+		return true
+	case "subscript":
+		value := node.ChildByFieldName("value")
+		return value != nil && (value.Kind() == "identifier" || value.Kind() == "attribute")
+	case "binary_operator":
+		operator, left, right := node.ChildByFieldName("operator"), node.ChildByFieldName("left"), node.ChildByFieldName("right")
+		return operator != nil && operator.Kind() == "|" && left != nil && right != nil && unionMember(left) && unionMember(right)
+	}
+	return false
+}
+
+func unionMember(node *sitter.Node) bool {
+	return node.Kind() == "none" || node.Kind() == "string" || typeExpression(node)
+}
+
+// dottedName reports whether text is a plain, possibly dotted, name.
+func dottedName(text string) bool {
+	for _, part := range strings.Split(text, ".") {
+		if part == "" || unicode.IsDigit(rune(part[0])) {
+			return false
+		}
+		for _, r := range part {
+			if !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // importedName returns an import's dotted name and alias.
