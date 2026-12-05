@@ -25,7 +25,7 @@ python3 scripts/measure-accuracy.py --binary /tmp/umlgen --work-dir /tmp/umlgen-
 | Type aliases | 構造体・クラスでない型エイリアスへの参照（未解決とは分けて数える） |
 | Package unresolved／ambiguous | package 図の凡例の診断件数 |
 
-## 修正後の計測（2026-12-06、`98b42e0`）
+## 修正後の計測（2026-12-06、`98b42e0`。C# は `3c15fc0`）
 
 | Project | Language | Types | Relations | Files dropped | Unresolved (class) | Naming project declarations | Type aliases | Package unresolved | Package ambiguous |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -33,7 +33,7 @@ python3 scripts/measure-accuracy.py --binary /tmp/umlgen --work-dir /tmp/umlgen-
 | gson | java | 118 | 357 | 0 | 590 | 2 | 0 | 978 | 0 |
 | cobra | go | 15 | 14 | 0 | 58 | 0 | 5 | 38 | 0 |
 | gin | go | 95 | 142 | 0 | 141 | 0 | 0 | 142 | 0 |
-| eShop | csharp | 512 | 753 | 0 | 1697 | 15 | 0 | 1729 | 0 |
+| eShop | csharp | 512 | 758 | 0 | 1692 | 10 | 0 | 1724 | 0 |
 | CleanArchitecture | csharp | 85 | 95 | 0 | 278 | 0 | 0 | 282 | 0 |
 | typeorm | typescript | 694 | 2268 | 0 | 116 | 0 | 948 | 54 | 0 |
 | excalidraw | typescript | 230 | 328 | 0 | 225 | 39 | 862 | 491 | 0 |
@@ -46,7 +46,7 @@ python3 scripts/measure-accuracy.py --binary /tmp/umlgen --work-dir /tmp/umlgen-
 
 | Project | Naming project declarations | Unresolved (class) | Relations |
 | --- | --- | --- | --- |
-| eShop | 370 → 15 | 1968 → 1697 | 463 → 753 |
+| eShop | 370 → 10 | 1968 → 1692 | 463 → 758 |
 | CleanArchitecture | 12 → 0 | 290 → 278 | 83 → 95 |
 | excalidraw | 465 → 39 | 651 → 225 | 294 → 328 |
 | Exposed | 119 → 60（package ambiguous 92 → 0） | 2161 → 2089 | 5731 → 5766 |
@@ -78,7 +78,7 @@ cobra の関係線が 1 本減ったのは、関数型の引数名を型参照�
 | Project | 件数 | 内容 |
 | --- | ---: | --- |
 | gson | 2 | JDK の `java.io.ObjectInputStream`（テスト内の同名クラスとは別） |
-| eShop | 15 | ビルド時に `.proto` から生成される gRPC の型（9 件、ClientApp に同名の生成済みコードがある）、SDK の `ImplicitUsings` や csproj の `<Compile Include>` で見える名前（`IEventBusBuilder`・`IDbSeeder` の 5 件）、MAUI の `Location`（1 件） |
+| eShop | 10 | ビルド時に `.proto` から生成される gRPC の型（9 件、ClientApp に同名の生成済みコードがある）、MAUI の `Location`（1 件）。csproj の `ImplicitUsings`・`<Compile Include>` で見える名前（`IEventBusBuilder`・`IDbSeeder` の 5 件）は [#310](https://github.com/Mino829/umlgen/issues/310) で解決 |
 | excalidraw | 39 | React・DOM の型（`React.ReactNode`・`JSX.Element`・`CanvasRenderingContext2D` など） |
 | Exposed | 60 | JDBC・Reactive Streams・Kotlin 標準ライブラリなど外部の同名の型（`java.sql.Statement`・`Publisher`・`Sequence` など） |
 | nowinandroid | 5 | OkHttp の `Call.Factory`、Kotlin の `Result` |
