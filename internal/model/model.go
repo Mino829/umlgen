@@ -123,6 +123,11 @@ type Type struct {
 	// compilation branch, which another branch may declare again, or a
 	// file-local (`file`) type, or a type nested in either.
 	Namesake bool `json:",omitempty"`
+	// FileLocal marks a C# file-local (`file`) type or a type nested in one.
+	// Only references written in its own source file (Source) denote it, and
+	// there it shadows the declarations of its name that are not file-local;
+	// see relations.Denoted.
+	FileLocal bool `json:",omitempty"`
 	// Arity is the number of the type's own type parameters in languages
 	// whose declarations of one name differ by it (langspec GenericArity).
 	// QualifiedName ends with "`N" for a nonzero arity, as .NET metadata

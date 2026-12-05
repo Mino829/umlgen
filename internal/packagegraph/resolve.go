@@ -15,7 +15,10 @@ type qualifiedName struct {
 }
 
 type resolverIndex struct {
-	types        map[qualifiedName][]Target
+	types map[qualifiedName][]Target
+	// fileTypes holds the file-local types (Type.FileLocal), which types
+	// never holds, by declaring source file; see csharpTypes.
+	fileTypes    map[fileType][]Target
 	packages     map[qualifiedName][]PackageID
 	packageNames map[PackageID][]string
 	aliases      map[Target]struct{}
@@ -36,6 +39,12 @@ type resolverIndex struct {
 	filePackages map[*model.SourceUnit]PackageID
 	// pythonNamespaces memoizes the analyzed Python module name prefixes.
 	pythonNamespaces map[string]bool
+}
+
+// fileType identifies a file-local type by its source file and qualified
+// name.
+type fileType struct {
+	Path, Name string
 }
 
 type javaScope struct {
@@ -183,7 +192,12 @@ func newResolverIndex(sources []Source) *resolverIndex {
 			typ.Package = id.Name
 			key := qualifiedName{Language: id.Language, Name: typ.QualifiedName()}
 			target := Target{Package: id, Type: key.Name}
-			if !slices.Contains(index.types[key], target) {
+			if typ.FileLocal {
+				if index.fileTypes == nil {
+					index.fileTypes = make(map[fileType][]Target)
+				}
+				index.fileTypes[fileType{Path: source.Unit.Path, Name: key.Name}] = []Target{target}
+			} else if !slices.Contains(index.types[key], target) {
 				index.types[key] = append(index.types[key], target)
 			}
 			if resolvers[id.Language].prepareTypes != nil {

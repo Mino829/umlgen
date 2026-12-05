@@ -248,3 +248,24 @@ func TestCSharpPartialTypesAcrossFiles(t *testing.T) {
 		}
 	}
 }
+
+func TestCSharpFileLocalTypesAreSeenOnlyFromTheirFile(t *testing.T) {
+	first := csharpSource(t, "a.cs", "namespace N; file class Helper { public int A; } public class UsesA { private Helper h; }")
+	second := csharpSource(t, "b.cs", "namespace N; file class Helper { public string B; } public class UsesB { private Helper h; }")
+	second.Context = "other"
+	shapes := csharpSource(t, "Shapes.cs", "namespace Shapes; file class Helper { } public class Circle { private Helper h; }")
+	more := csharpSource(t, "More.cs", "namespace More; file class Helper { }")
+	user := csharpSource(t, "User.cs", "namespace App; using Shapes; using More; public class User { private Helper h; private Shapes.Helper q; }")
+	graph := javaBuild(t, []Source{first, second, shapes, more, user}, DeclaredTypes)
+	if edges := csharpEdges(graph); len(edges) != 0 {
+		t.Fatalf("another file's file-local type was a dependency: %q", edges)
+	}
+	var diagnostics []string
+	for _, diagnostic := range graph.Diagnostics {
+		diagnostics = append(diagnostics, string(diagnostic.Status)+" "+diagnostic.Owner+" "+diagnostic.Reference)
+	}
+	slices.Sort(diagnostics)
+	if want := []string{"unresolved App.User Helper", "unresolved App.User Shapes.Helper"}; !slices.Equal(diagnostics, want) {
+		t.Fatalf("diagnostics = %q, want %q", diagnostics, want)
+	}
+}

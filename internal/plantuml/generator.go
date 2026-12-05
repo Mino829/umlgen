@@ -164,7 +164,7 @@ func Generate(analysis relations.Analysis, opts Options) string {
 		}
 	}
 	if opts.ShowRelations {
-		rels := relationLines(analysis.Relations, nameAliases, relationOwners(types, aliases), opts)
+		rels := relationLines(analysis.Relations, nameAliases, relationOwners(types, aliases), fileScopes(types, aliases), opts)
 		if len(rels) > 0 {
 			b.WriteByte('\n')
 			for _, rel := range rels {
@@ -471,7 +471,27 @@ func relationOwners(types []model.Type, aliases map[string]string) map[relationI
 	return owners
 }
 
-func relationLines(graph []relations.Relation, aliases map[string][]string, owners map[relationIdentity][]string, opts Options) []string {
+// fileScope is the source file of an aliased declaration and whether it is
+// file-local, as relations.Denoted reads them.
+type fileScope struct {
+	source    string
+	fileLocal bool
+}
+
+// fileScopes maps each declaration's alias to its fileScope, or returns nil
+// when no declaration is file-local and every reference reaches every copy.
+func fileScopes(types []model.Type, aliases map[string]string) map[string]fileScope {
+	if !slices.ContainsFunc(types, func(t model.Type) bool { return t.FileLocal }) {
+		return nil
+	}
+	scopes := make(map[string]fileScope, len(types))
+	for _, t := range types {
+		scopes[aliases[declarationKey(t)]] = fileScope{t.Source, t.FileLocal}
+	}
+	return scopes
+}
+
+func relationLines(graph []relations.Relation, aliases map[string][]string, owners map[relationIdentity][]string, scopes map[string]fileScope, opts Options) []string {
 	// Lines are ordered by their unescaped spelling, so escaping a label or
 	// multiplicity never reorders relations and thereby the layout.
 	type relationLine struct{ order, text string }
@@ -502,8 +522,16 @@ func relationLines(graph []relations.Relation, aliases map[string][]string, owne
 		}
 		for _, from := range froms {
 			// A reference to a shared qualified name cannot tell the copies
-			// apart, so it reaches every declaration of that name.
-			for _, to := range aliases[relation.To] {
+			// apart, so it reaches every declaration of that name the
+			// referring file sees.
+			tos := aliases[relation.To]
+			if scopes != nil {
+				tos = relations.Denoted(scopes[from].source, tos, func(alias string) (string, bool) {
+					scope := scopes[alias]
+					return scope.source, scope.fileLocal
+				})
+			}
+			for _, to := range tos {
 				lines = append(lines, relationLine{
 					order: fmt.Sprintf(arrow, from, to, relation.Multiplicity, relation.Label),
 					text:  fmt.Sprintf(arrow, from, to, multiplicityText(relation.Multiplicity), packageText(relation.Label)),
