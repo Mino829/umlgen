@@ -182,19 +182,14 @@ func (b *binder) resolve(specifier string) string {
 	if b.config == nil {
 		return ""
 	}
+	// Like tsc, a matching paths pattern whose substitutions name no file
+	// falls through to baseUrl and then to an external package.
 	if substitutions, ok := b.config.match(specifier); ok {
-		first := ""
 		for _, substitution := range substitutions {
-			candidate := modulePath(b.files, substitution)
-			if b.files.IsFile(candidate) {
+			if candidate := modulePath(b.files, substitution); b.files.IsFile(candidate) {
 				return candidate
 			}
-			if first == "" {
-				first = candidate
-			}
 		}
-		// A matching paths pattern names a project file even if it is missing.
-		return first
 	}
 	if b.config.baseURL != "" {
 		if candidate := modulePath(b.files, filepath.Join(b.config.baseURL, filepath.FromSlash(specifier))); b.files.IsFile(candidate) {

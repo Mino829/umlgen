@@ -1156,7 +1156,7 @@ TypeScriptの宣言構文はTree-sitterのTypeScript／TSX文法（`.ts`／`.tsx
 - `extends`は継承、`implements`は実装、interfaceの`extends`は継承として表示する。**構造的に互換なだけのclassから実装関係は推定しない**（明示した`implements`のみ）
 - 文字列リテラルやobject型のプロパティ名は型への関係に含めない。テンプレートリテラル型では `${...}` 内の型参照だけを使う
 - `T[]`・`Array<T>`・`ReadonlyArray<T>`・`Set`・`Map`・`Record`などは多重度`*`、`T | undefined`・`T | null`と省略可能なプロパティ・引数（`name?: T`は`T | undefined`と表示）は`0..1`
-- importは相対パス（`./x`、`../y`、`.ts`／`.tsx`／`index.ts`の補完、`./x.js`のような`.js`表記）と、`tsconfig.json`の`baseUrl`／`paths`（`extends`はリポジトリ内のパス指定だけをたどる。リポジトリ外では指定した対象ディレクトリ内だけ。symlinkの設定ファイルや、symlinkのディレクトリを経由して対象・リポジトリの外に出る設定ファイルは読まない）で解決する。相互に`export *`し合う循環したmoduleは、循環内の名前を互いにexportするものとして解決する。それ以外のpackage名（`react`、`@scope/pkg`）は外部とし、`package.json`の`exports`や`node_modules`は読まない
+- importは相対パス（`./x`、`../y`、`.ts`／`.tsx`／`index.ts`の補完、`./x.js`のような`.js`表記）と、`tsconfig.json`の`baseUrl`／`paths`（`extends`はリポジトリ内のパス指定だけをたどる。リポジトリ外では指定した対象ディレクトリ内だけ。symlinkの設定ファイルや、symlinkのディレクトリを経由して対象・リポジトリの外に出る設定ファイルは読まない）で解決する。`paths`の置換先にファイルが無いimportは、`baseUrl`、次に外部packageとして扱う。相互に`export *`し合う循環したmoduleは、循環内の名前を互いにexportするものとして解決する。それ以外のpackage名（`react`、`@scope/pkg`）は外部とし、`package.json`の`exports`や`node_modules`は読まない
 - default／named／namespace import、`import x = require()`、`export { X } from`・`export * from`・`export * as ns from`による再export（barrel）、`export default`、`export { A as B }`をたどって参照先の宣言を特定する。複数の`export *`が同名を公開する曖昧な場合は解決しない
 - `type X = Y`（`Y`が型名だけの単純なalias）は`Y`へ解決する。aliasそのものとobject型・union型などのaliasは図に出さない
 - 型注釈のないプロパティは型なしで表示し、初期値から型を推論しない
