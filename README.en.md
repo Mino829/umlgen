@@ -435,6 +435,7 @@ All detailed documents are in Japanese:
 - [PR diff guide](docs/pr-diff.md) (Japanese) and [GitHub Actions integration](docs/github-actions.md) (Japanese)
 - [Architecture: analysis, shared model, and projection](docs/architecture.md) (Japanese)
 - [Performance baseline](docs/performance.md) (Japanese)
+- [Analysis accuracy on real projects](docs/accuracy.md) (Japanese)
 - [Development direction](docs/development-direction.md) (Japanese)
 - [PR diff demo](examples/order-service/README.md) (Japanese), [package diagram examples](examples/package-diagrams/README.md) (Japanese), [sequence examples](examples/sequence/README.md) (Japanese)
 - [umlgen's own package diagram](docs/diagrams/README.md) (Japanese)

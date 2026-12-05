@@ -94,6 +94,7 @@ umlgen class ./src --include com.example.service
 - **[PR差分図の使い方](docs/pr-diff.md)** - Pull Requestでの活用法
 - **[GitHub Actions 連携](docs/github-actions.md)** - CI/CDでの自動生成
 - **[パフォーマンス](docs/performance.md)** - ベンチマーク結果
+- **[実プロジェクトでの解析精度](docs/accuracy.md)** - 公開OSSで測った解析失敗・未解決参照・関係線の正しさ
 - **[開発方針と説明機能の完了条件](docs/development-direction.md)** - 学習者の理解を最優先にした拡張順序
 
 ## 💡 主な機能
