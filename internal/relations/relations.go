@@ -707,7 +707,11 @@ normalized:
 // language when nil).
 func Multiplicity(language *langspec.Spec, text string) string {
 	trimmed := strings.TrimSpace(text)
-	if members, nullable := nullableUnion(language, trimmed); nullable {
+	union := trimmed
+	if language == langspec.Python {
+		union = pythonUnion(trimmed)
+	}
+	if members, nullable := nullableUnion(language, union); nullable {
 		if len(members) == 1 && Multiplicity(language, members[0]) == "*" {
 			return "*"
 		}
@@ -739,33 +743,35 @@ func Multiplicity(language *langspec.Spec, text string) string {
 	}
 }
 
-// nullableUnion splits text at top-level "|" (outside <>, (), [] and {}) and
-// drops the members that are null types of language (any registered language
-// when nil). It reports nullable only for a union with a dropped member.
+// pythonUnion spells typing's Optional[X] and Union[A, B] (also qualified, as
+// typing.Optional) as the equivalent X | None and A | B.
+func pythonUnion(text string) string {
+	open := strings.IndexByte(text, '[')
+	if open < 0 || !strings.HasSuffix(text, "]") {
+		return text
+	}
+	name := strings.TrimSpace(text[:open])
+	if dot := strings.LastIndexByte(name, '.'); dot >= 0 {
+		name = name[dot+1:]
+	}
+	arguments := splitTopLevel(text[open+1:len(text)-1], ',')
+	switch {
+	case name == "Optional" && len(arguments) == 1:
+		return arguments[0] + " | None"
+	case name == "Union":
+		return strings.Join(arguments, " | ")
+	}
+	return text
+}
+
+// nullableUnion splits text at top-level "|" and drops the members that are
+// null types of language (any registered language when nil). It reports
+// nullable only for a union with a dropped member.
 func nullableUnion(language *langspec.Spec, text string) ([]string, bool) {
 	if !strings.Contains(text, "|") {
 		return nil, false
 	}
-	var members []string
-	depth, start := 0, 0
-	for position, r := range text {
-		switch r {
-		case '<', '(', '[', '{':
-			depth++
-		case '>', ')', ']', '}':
-			// "=>" in a function type closes nothing.
-			if r == '>' && position > 0 && text[position-1] == '=' {
-				continue
-			}
-			depth--
-		case '|':
-			if depth == 0 {
-				members = append(members, strings.TrimSpace(text[start:position]))
-				start = position + 1
-			}
-		}
-	}
-	members = append(members, strings.TrimSpace(text[start:]))
+	members := splitTopLevel(text, '|')
 	if len(members) < 2 {
 		return nil, false
 	}
@@ -779,6 +785,31 @@ func nullableUnion(language *langspec.Spec, text string) ([]string, bool) {
 		}
 	}
 	return kept, dropped
+}
+
+// splitTopLevel splits text at separator outside <>, (), [] and {}, trimming
+// each part.
+func splitTopLevel(text string, separator rune) []string {
+	var parts []string
+	depth, start := 0, 0
+	for position, r := range text {
+		switch r {
+		case '<', '(', '[', '{':
+			depth++
+		case '>', ')', ']', '}':
+			// "=>" in a function type closes nothing.
+			if r == '>' && position > 0 && text[position-1] == '=' {
+				continue
+			}
+			depth--
+		case separator:
+			if depth == 0 {
+				parts = append(parts, strings.TrimSpace(text[start:position]))
+				start = position + 1
+			}
+		}
+	}
+	return append(parts, strings.TrimSpace(text[start:]))
 }
 
 func typeKeyword(language *langspec.Spec, name string) bool {
