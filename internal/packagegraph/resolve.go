@@ -21,9 +21,11 @@ type resolverIndex struct {
 	aliases      map[Target]struct{}
 	// javaInherits memoizes javaSupertypesMayBeAnalyzed per declaration.
 	javaInherits map[javaScope]bool
-	// kinds and namespacePrefixes index Namespaces languages only: the kind
-	// of each declaration and every proper prefix of an analysed namespace.
-	kinds             map[Target]model.TypeKind
+	// kinds holds the kind of each declaration, for languages whose possible
+	// base classes are classified once resolved (prepareTypes).
+	kinds map[Target]model.TypeKind
+	// namespacePrefixes indexes, for Namespaces languages only, every proper
+	// prefix of an analysed namespace.
 	namespacePrefixes map[string]bool
 	// unappliedImports reports a C# global using directive, which may bind
 	// any unresolved name.
@@ -74,6 +76,7 @@ var resolvers = map[string]languageResolver{
 		resolveType: func(index *resolverIndex, source Source, owner model.Type, reference string, _, _ bool) resolutionResult {
 			return index.resolveJavaType(source, owner, reference)
 		},
+		prepareTypes: (*resolverIndex).kotlinClassifySupertypes,
 	},
 	langspec.Go.Name: {
 		resolveImport: (*resolverIndex).resolveGoImport,
@@ -167,7 +170,7 @@ func newResolverIndex(sources []Source) *resolverIndex {
 			if !slices.Contains(index.types[key], target) {
 				index.types[key] = append(index.types[key], target)
 			}
-			if namespaces {
+			if resolvers[id.Language].prepareTypes != nil {
 				if index.kinds == nil {
 					index.kinds = make(map[Target]model.TypeKind)
 				}
@@ -223,6 +226,35 @@ func (i *resolverIndex) projectsType(source Source, typ model.Type) bool {
 	typ.Package = id.Name
 	_, alias := i.aliases[Target{Package: id, Type: typ.QualifiedName()}]
 	return !alias
+}
+
+// classifyBases moves each possible base class of the types accept selects
+// to Implements when resolve binds it to an analysed interface, as the
+// language's Finalize does for class diagrams. Source units stay unmodified.
+func (i *resolverIndex) classifyBases(types []model.Type, accept func(model.Type) bool, resolve func(model.Type, string) resolutionResult) []model.Type {
+	copied := false
+	for n, typ := range types {
+		if len(typ.Extends) == 0 || !accept(typ) {
+			continue
+		}
+		var extends, implemented []model.TypeReference
+		for _, reference := range typ.Extends {
+			if result := resolve(typ, reference.Name); result.Status == Resolved && i.kinds[result.Target] == model.Interface {
+				implemented = append(implemented, reference)
+			} else {
+				extends = append(extends, reference)
+			}
+		}
+		if len(implemented) == 0 {
+			continue
+		}
+		if !copied {
+			types, copied = slices.Clone(types), true
+		}
+		types[n].Extends = extends
+		types[n].Implements = append(slices.Clip(typ.Implements), implemented...)
+	}
+	return types
 }
 
 // resolveTargets retains all distinct candidates rather than choosing map or

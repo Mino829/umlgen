@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/Mino829/umlgen/internal/kotlin"
+	"github.com/Mino829/umlgen/internal/relations"
 )
 
 func kotlinSource(t *testing.T, path, text string) Source {
@@ -63,5 +64,43 @@ enum class Role { ADMIN }`)
 	}
 	if len(unresolved) != 2 || unresolved[0] != "util.Missing.value" || unresolved[1] != "missing.helper" {
 		t.Fatalf("unresolved imports = %q, diagnostics = %+v", unresolved, graph.Diagnostics)
+	}
+}
+
+// A receiver function type depends on its receiver, and a supertype the
+// parser could not classify implements an analysed interface, as in class
+// diagrams.
+func TestKotlinReceiverTypesAndUnclassifiedSupertypes(t *testing.T) {
+	api := kotlinSource(t, "Api.kt", `package api
+
+interface Listener { fun on() }
+open class Base
+class Config`)
+	view := kotlinSource(t, "View.kt", `package view
+
+import api.Base
+import api.Config
+import api.Listener
+
+class View : Listener, Base { constructor(x: Int) : super(); override fun on() {} }
+expect class Port : Listener
+class Server { fun configure(block: Config.() -> Unit) {} }`)
+	graph := javaBuild(t, []Source{api, view}, DeclaredTypes)
+	got := map[string]relations.Kind{}
+	for _, relation := range javaDependency(t, graph, packageID(view), packageID(api)).TypeRelations {
+		got[relation.From+" "+relation.Label] = relation.Kind
+	}
+	want := map[string]relations.Kind{
+		"view.View ":                   relations.Implementation,
+		"view.Port ":                   relations.Implementation,
+		"view.Server configure(block)": relations.Parameter,
+	}
+	for key, kind := range want {
+		if got[key] != kind {
+			t.Errorf("relation %q = %q, want %q (all: %v)", key, got[key], kind, got)
+		}
+	}
+	if len(graph.Diagnostics) != 0 {
+		t.Errorf("diagnostics = %+v", graph.Diagnostics)
 	}
 }

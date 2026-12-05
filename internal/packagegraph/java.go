@@ -63,6 +63,18 @@ func (i *resolverIndex) resolveKotlinImport(source Source, imported model.Import
 	return resolveTargets(targets)
 }
 
+// kotlinClassifySupertypes moves a supertype the parser could not classify
+// (one without a constructor call, in a class without a primary constructor
+// or an expect class) to Implements when it binds to an analysed interface,
+// as kotlin.Finalize does for class diagrams.
+func (i *resolverIndex) kotlinClassifySupertypes(source Source, types []model.Type) []model.Type {
+	return i.classifyBases(types, func(typ model.Type) bool {
+		return typ.Kind != model.Interface
+	}, func(typ model.Type, name string) resolutionResult {
+		return i.resolveJavaType(source, typ, relations.LookupName(langspec.Kotlin, name))
+	})
+}
+
 func (i *resolverIndex) resolveJavaType(source Source, owner model.Type, reference string) resolutionResult {
 	scope := make([]string, 0, len(owner.Enclosing)+1)
 	scope = append(append(scope, owner.Enclosing...), owner.Name)
