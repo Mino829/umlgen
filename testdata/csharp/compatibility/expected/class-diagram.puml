@@ -97,9 +97,9 @@ package "Shop<U+002E>Infrastructure" as P_5 {
   T_Shop_Application_IOrderService ..> "1" T_Shop_Domain_Order : parameter PlaceAsync<U+0028>order<U+0029>
   T_Shop_Application_IOrderService <|.. T_Shop_Application_OrderService
   T_Shop_Application_OrderService --> "*" T_Shop_Application_Ports_Events_OrderPlaced : field <U+005F>published
+  T_Shop_Application_OrderService ..> "0..1" T_Shop_Domain_Order : returns FindAsync
   T_Shop_Application_OrderService ..> "1" T_Shop_Application_Ports_IOrderRepository : parameter OrderService<U+0028>repository<U+0029>
   T_Shop_Application_OrderService ..> "1" T_Shop_Domain_Order : parameter PlaceAsync<U+0028>order<U+0029>
-  T_Shop_Application_OrderService ..> "1" T_Shop_Domain_Order : returns FindAsync
   T_Shop_Application_Ports_Events_OrderPlaced --> "1" T_Shop_Domain_Order : field Order
   T_Shop_Application_Ports_IOrderRepository <|.. T_Shop_Infrastructure_SqlOrderRepository
   T_Shop_Application_Ports_IRepository_1 <|-- T_Shop_Application_Ports_IOrderRepository

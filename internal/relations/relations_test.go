@@ -249,6 +249,30 @@ func TestMultiplicityPythonTypingUnions(t *testing.T) {
 	}
 }
 
+// Asynchronous wrappers take their argument's multiplicity; Go variadics,
+// C# DbSet and Kotlin iterators hold many values.
+func TestMultiplicityWrappersVariadicsAndIterators(t *testing.T) {
+	for _, test := range []struct {
+		language *langspec.Spec
+		text     string
+		want     string
+	}{
+		{langspec.CSharp, "Task<IEnumerable<Order>>", "*"},
+		{langspec.CSharp, "ValueTask<Order?>", "0..1"},
+		{langspec.CSharp, "Task<Order>", "1"},
+		{langspec.CSharp, "Task", "1"},
+		{langspec.CSharp, "DbSet<Order>", "*"},
+		{langspec.Go, "...HandlerFunc", "*"},
+		{langspec.Kotlin, "Iterator<Row>", "*"},
+		{langspec.Kotlin, "MutableListIterator<Row>?", "*"},
+		{langspec.Java, "Task<List<Order>>", "1"},
+	} {
+		if got := Multiplicity(test.language, test.text); got != test.want {
+			t.Errorf("%s Multiplicity(%q) = %q, want %q", test.language.Name, test.text, got, test.want)
+		}
+	}
+}
+
 func TestBuildCompatibilityFixtureRelations(t *testing.T) {
 	root := filepath.Join("..", "..", "testdata", "java", "compatibility", "project")
 	files, err := scanner.JavaFiles([]string{root}, nil)
