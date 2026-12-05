@@ -1091,13 +1091,13 @@ Goの宣言構文は標準ライブラリの`go/parser`から取得します。`
 - slice、array、mapと可変長引数（`...T`）を多重度`*`として表示する
 - `_test.go`と`vendor`、Goのツールチェーンが無視する`testdata`と`_`・`.`で始まるディレクトリ・ファイルはデフォルトの解析対象から除外する
 - パッケージ名がimport pathの末尾と違っても（`example.com/m/v2`の`package m`、`…/go-client`の`package client`）、解析したpackageの宣言名でimportを解決する
-- 関数型のフィールド（`onClose func(code int) error`）はメソッドではなくフィールドとして表示する
+- 関数型のフィールド（`onClose func(code int) error`）はメソッドではなくフィールドとして表示する。関数型の引数名・結果名、無名structのフィールド名・タグ、interface literalのメソッド名、配列の長さは型への参照として扱わない
 - `go.mod`の引用符付きmodule path（`module "example.com/m"`）も解釈する
 - receiver methodが型宣言とは別ファイルにあっても統合する
 - `type X = ...`はaliasの構文情報として保持するが、独立したclassや偽の`value`フィールドとして図へ出さない。`type X string`などの名前付き定義型は従来の表現を維持する
 - 型パラメーターはJavaと同じく山括弧で型名に付けて表示する（`type Pair[K comparable, V int | string]`は`Pair<K comparable, V int | string>`）
 - 型宣言とreceiverで宣言した型パラメーターを区別し、`Box[T]`のメソッドが`Box[U]`をreceiverに使っても、`U`を同名の実型へ結び付けない
-- aliasの展開・alias経由のメソッド転送は行わないため、aliasを使った参照が未解決になる場合がある。宣言未取得のreceiverだけの部分解析と、既知のaliasへのreceiverは混同しない
+- aliasの展開・alias経由のメソッド転送は行わないため、aliasを使った参照は関係線にならない。解析したソースで宣言したaliasへの参照は、`--explain`では未解決ではなく「Type alias references」に分けて表示し、package図ではaliasを宣言したpackageへの依存として数える。宣言未取得のreceiverだけの部分解析と、既知のaliasへのreceiverは混同しない
 
 現在、次の要素はGoの意味解析対象外です。
 

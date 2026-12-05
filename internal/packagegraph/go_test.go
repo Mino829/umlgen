@@ -450,8 +450,10 @@ func (Unknown) Use(value dep.Item) {}
 		{methods, foreign, dep, aliases},
 	} {
 		index := newResolverIndex(sources)
-		if result := index.resolveGoType(aliases, "Alias", false); result.Status != Unresolved {
-			t.Fatalf("alias gained a declaration target: %#v", result)
+		// An alias binds as itself, never as its target or a class declaration.
+		if result := index.resolveGoType(aliases, "Alias", false); result.Status != Resolved ||
+			result.Target != (Target{Package: packageID(aliases), Type: "example.com/app.Alias"}) {
+			t.Fatalf("alias binding = %#v", result)
 		}
 		for _, mode := range []DependencySource{DeclaredTypes, Both} {
 			graph := goBuild(t, sources, mode)
@@ -478,7 +480,8 @@ import (
 )
 type Holder struct {
  At time.Time
- Missing dep.Alias
+ Missing dep.Missing
+ Aliased dep.Alias
  Local Unknown
 }
 `)
@@ -487,10 +490,19 @@ type Holder struct {
 	for reference, exhaustive := range map[string]bool{
 		// A default selector matching no analyzed package name is bound outside
 		// the module; a matched package without the declaration may alias it.
-		"time.Time": true, "dep.Alias": false, "Unknown": false,
+		"time.Time": true, "dep.Missing": false, "Unknown": false,
 	} {
 		if got := goDiagnostic(t, graph, app.Unit.Path, reference, Unresolved); got.Exhaustive != exhaustive || len(got.Candidates) != 0 {
 			t.Errorf("%s diagnostic = %#v; want exhaustive=%t", reference, got, exhaustive)
 		}
+	}
+	// An analyzed alias is no unresolved reference: its package is a dependency.
+	dependency := goDependency(t, graph, packageID(app), packageID(dep))
+	if len(dependency.TypeRelations) != 1 || dependency.TypeRelations[0].To != "example.com/dep.Alias" ||
+		dependency.TypeRelations[0].Label != "Aliased" {
+		t.Fatalf("alias relations = %#v", dependency.TypeRelations)
+	}
+	if len(graph.Diagnostics) != 3 {
+		t.Fatalf("diagnostics = %#v", graph.Diagnostics)
 	}
 }

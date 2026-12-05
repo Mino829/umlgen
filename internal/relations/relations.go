@@ -52,8 +52,9 @@ const (
 	StatusUnresolved     ReferenceStatus = "unresolved"
 	StatusOutsideDiagram ReferenceStatus = "outside-diagram"
 	// StatusTypeAlias marks a reference to a type alias declared in the
-	// analysed sources whose target is no class declaration (a TypeScript
-	// union, object or primitive type). Aliases are not diagram nodes.
+	// analysed sources whose target is no class declaration: a TypeScript
+	// union, object or primitive type, or any Go alias (Go aliases are not
+	// expanded). Aliases are not diagram nodes.
 	StatusTypeAlias ReferenceStatus = "type-alias"
 )
 
@@ -159,6 +160,12 @@ func (i *Index) Declaring(owner model.Type) *Index {
 }
 
 func (i *Index) Resolve(owner model.Type, reference string, kind Kind) (string, bool) {
+	return i.resolve(owner, reference, kind, i.has)
+}
+
+// resolve binds reference by the rules of owner's language to a qualified
+// name that has reports as declared.
+func (i *Index) resolve(owner model.Type, reference string, kind Kind, has func(string) bool) (string, bool) {
 	language := langspec.ForExtension(owner.Source)
 	if name := bare(Base(reference)); name == "" || language.IsBuiltinType(name) || isTypeParameter(owner, name) {
 		return "", false
@@ -171,11 +178,11 @@ func (i *Index) Resolve(owner model.Type, reference string, kind Kind) (string, 
 		return "", false
 	}
 	if language != nil && language.FileScopedNames {
-		return i.resolveFileScoped(owner, reference)
+		return fileScoped(owner, reference, has)
 	}
 	// A dotless exact match is a default-package type, visible only from the
 	// default package and resolved there with same-package precedence below.
-	if strings.Contains(reference, ".") && i.has(reference) {
+	if strings.Contains(reference, ".") && has(reference) {
 		return reference, true
 	}
 
@@ -193,7 +200,7 @@ func (i *Index) Resolve(owner model.Type, reference string, kind Kind) (string, 
 		}
 		parts = append(parts, scope[:depth]...)
 		parts = append(parts, reference)
-		if candidate := strings.Join(parts, "."); i.has(candidate) {
+		if candidate := strings.Join(parts, "."); has(candidate) {
 			return candidate, true
 		}
 	}
@@ -203,7 +210,7 @@ func (i *Index) Resolve(owner model.Type, reference string, kind Kind) (string, 
 			continue
 		}
 		if imported.Alias == "." {
-			if candidate := imported.Name + "." + reference; i.has(candidate) {
+			if candidate := imported.Name + "." + reference; has(candidate) {
 				return candidate, true
 			}
 			continue
@@ -212,7 +219,7 @@ func (i *Index) Resolve(owner model.Type, reference string, kind Kind) (string, 
 			continue
 		}
 		if qualifier, name, ok := strings.Cut(reference, "."); ok && i.qualifies(imported, qualifier) {
-			if candidate := imported.Name + "." + name; i.has(candidate) {
+			if candidate := imported.Name + "." + name; has(candidate) {
 				return candidate, true
 			}
 		}
@@ -227,10 +234,10 @@ func (i *Index) Resolve(owner model.Type, reference string, kind Kind) (string, 
 			bound = imported.Alias == head
 		}
 		if bound {
-			if !dotted && i.has(imported.Name) {
+			if !dotted && has(imported.Name) {
 				return imported.Name, true
 			}
-			if !i.has(imported.Name) {
+			if !has(imported.Name) {
 				return "", false
 			}
 		}
@@ -241,44 +248,39 @@ func (i *Index) Resolve(owner model.Type, reference string, kind Kind) (string, 
 	if owner.Package != "" {
 		candidate = owner.Package + "." + reference
 	}
-	if i.has(candidate) {
+	if has(candidate) {
 		return candidate, true
 	}
 	for _, imported := range owner.Imports {
 		if imported.Static || !imported.Wildcard {
 			continue
 		}
-		if candidate := imported.Name + "." + reference; i.has(candidate) {
+		if candidate := imported.Name + "." + reference; has(candidate) {
 			return candidate, true
 		}
 	}
 	return "", false
 }
 
-// resolveFileScoped resolves a reference whose names are visible only in the
-// declaring file, from the owner's innermost enclosing namespace out to the
-// file's top level. At each level a declaration wins over a linked binding
-// (see typescript.Link): a plain type alias or enum member declared there, or
-// at the top level an import or a namespace member. Same-directory
-// declarations are never visible without an import.
-func (i *Index) resolveFileScoped(owner model.Type, reference string) (string, bool) {
-	return fileScoped(owner, reference, i.has)
-}
-
-// Alias returns the type alias that reference names in a language with file
-// scoped names (TypeScript), found as resolveFileScoped finds declarations.
-// Aliases are no diagram nodes, so Resolve never returns them.
-func (i *Index) Alias(owner model.Type, reference string) (string, bool) {
+// Alias returns the type alias that reference names, found as Resolve finds
+// declarations: by a TypeScript file's scope or a Go package and its imports.
+// Aliases are no diagram nodes, so Resolve never returns them. C# using
+// aliases are expanded instead (ExpandAlias).
+func (i *Index) Alias(owner model.Type, reference string, kind Kind) (string, bool) {
 	language := langspec.ForExtension(owner.Source)
-	if i == nil || i.aliases == nil || language == nil || !language.FileScopedNames {
+	if i == nil || i.aliases == nil || language == nil || language.Namespaces {
 		return "", false
 	}
-	return fileScoped(owner, LookupName(language, reference), func(name string) bool { return i.aliases[name] })
+	return i.resolve(owner, reference, kind, func(name string) bool { return i.aliases[name] })
 }
 
-// fileScoped looks reference up from owner's innermost enclosing namespace
-// out to its file's top level, where known names a declaration; see
-// resolveFileScoped.
+// fileScoped looks reference up among the names visible only in owner's file
+// in a language with FileScopedNames (TypeScript), from owner's innermost
+// enclosing namespace out to the file's top level, where known names a
+// declaration. At each level a declaration wins over a linked binding (see
+// typescript.Link): a plain type alias or enum member declared there, or at
+// the top level an import or a namespace member. Same-directory declarations
+// are never visible without an import.
 func fileScoped(owner model.Type, reference string, known func(string) bool) (string, bool) {
 	for depth := len(owner.Enclosing); depth >= 0; depth-- {
 		name := strings.Join(append(slices.Clone(owner.Enclosing[:depth]), reference), ".")
@@ -477,7 +479,7 @@ func build(types, known []model.Type, explain bool, resolve func(model.Type, str
 		if target, ok := knownResolve(owner, ref, kind, evidence.Inferred); ok {
 			diagnostic.Target = target
 			diagnostic.Status = StatusOutsideDiagram
-		} else if target, ok := aliases.Alias(owner, ref); ok {
+		} else if target, ok := aliases.Alias(owner, ref, kind); ok {
 			diagnostic.Target = target
 			diagnostic.Status = StatusTypeAlias
 		}
