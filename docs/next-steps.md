@@ -6,6 +6,14 @@
 
 - Windowsのネイティブ配布検証（Scoop）で、ローカルPlantUMLの描画がまれに時間切れになる（再実行で成功）。継続して起きる場合は描画期限を見直す。
 
+## v0.9.0公開安定版
+
+[v0.9.0 Release](https://github.com/Mino829/umlgen/releases/tag/v0.9.0)、公開ソース `02f334699d67ba3344a1355b2ec8dcf0a296c474`。[タグのRelease workflow](https://github.com/Mino829/umlgen/actions/runs/47579424417)で4環境のネイティブ配布物を検証し、公開後に全アーカイブのSHA-256とbuild provenanceを照合しました。6言語のclass／package図の解析精度を実在のOSSで測り、見つかった問題を修正した版です（#293、[計測結果](accuracy.md)）。
+
+- **#299：解析精度の計測** — 固定したコミットの公開OSS 12件を解析する`scripts/measure-accuracy.py`と手動実行のworkflow。
+- **#301・#303・#304・#305・#306・#310：言語別の解決漏れの修正** — Goの型リテラル内の名前とalias、Pythonの再export・`TypeVar`／`TypeAlias`、Kotlinの継承したネスト型とワイルドカードimport、C#のプロジェクト単位の`global using`・csprojの`ImplicitUsings`／`<Using>`／`<Compile Include>`、TypeScriptのworkspaceパッケージ。
+- **#302・#308：多重度** — ラッパー型（`Task<List<T>>`・`Promise<T>`）、Goの可変長引数、コレクションを継承した独自型、Javaの具体的なコレクション型、Pythonの`**kwargs: Unpack[T]`。
+
 ## v0.8.1公開安定版
 
 [v0.8.1 Release](https://github.com/Mino829/umlgen/releases/tag/v0.8.1)、公開ソース `75b417e31033f301d58e5447e79a8719e90502b4`。[タグのRelease workflow](https://github.com/Mino829/umlgen/actions/runs/47534468336)で4環境のネイティブ配布物を検証し、公開後に全アーカイブのSHA-256とbuild provenanceを照合しました。v0.8.0で追加したC#／TypeScript／Kotlin／Pythonの解析の修正版です。
