@@ -53,6 +53,11 @@ type Import struct {
 	// Scope is the full name of the C# namespace declaration containing the
 	// using directive; empty at compilation-unit level and for other languages.
 	Scope string `json:",omitempty"`
+	// Global marks a C# global using directive (empty Scope), a using
+	// directive of every file of its compilation. The C# Link copies it into
+	// the Imports of every unit of the compilation and their types, where it
+	// binds names but is no import of the file's own namespaces.
+	Global bool `json:",omitempty"`
 	// TypeScript records one Import per binding: Name is the module specifier,
 	// Alias the local (or, with Export, the exported) name, Symbol the
 	// exported name it binds ("default" included) and Wildcard a namespace

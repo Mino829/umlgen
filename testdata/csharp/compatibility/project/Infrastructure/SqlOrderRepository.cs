@@ -5,7 +5,7 @@ namespace Shop.Infrastructure;
 
 // DbRepository is not declared in the analysed sources, so whether it is a
 // base class or an interface stays undecided. Order resolves only through the
-// global using directive, which umlgen does not apply.
+// global using directive of GlobalUsings.cs, which applies to the whole project.
 internal sealed class SqlOrderRepository : DbRepository, IOrderRepository
 {
     private readonly ILogger<SqlOrderRepository> _logger;

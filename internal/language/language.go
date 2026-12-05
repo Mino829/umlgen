@@ -43,8 +43,8 @@ type Parser interface {
 	// from project markers search them up to the enclosing Git repository
 	// root, or up to root outside a repository.
 	BindContext(unit *model.SourceUnit, root string)
-	// Link binds names across the bound units of one snapshot. Languages with
-	// FileScopedNames need it before types are filtered, copied or finalized;
+	// Link binds names across the bound units of one snapshot. Languages whose
+	// Spec is Linked need it before types are filtered, copied or finalized;
 	// it does nothing for the others.
 	Link([]*model.SourceUnit)
 	Finalize([]model.Type, bool) []model.Type
@@ -331,17 +331,19 @@ func (csharpParser) RecoverDeclaredPackage(_ string, source []byte) string {
 }
 
 // BindContext keeps each type's declared namespace: a C# file may declare
-// several, and namespaces are independent of directories.
-func (csharpParser) BindContext(unit *model.SourceUnit, _ string) {
+// several, and namespaces are independent of directories. The project
+// directory, which delimits the compilation, scopes global using directives.
+func (csharpParser) BindContext(unit *model.SourceUnit, root string) {
 	unit.PackagePath = unit.Package.Name
+	csharp.BindContext(unit, root)
 }
 func (csharpParser) Finalize(types []model.Type, _ bool) []model.Type {
 	return csharp.Finalize(types)
 }
 
-func (javaParser) Link([]*model.SourceUnit)   {}
-func (goParser) Link([]*model.SourceUnit)     {}
-func (csharpParser) Link([]*model.SourceUnit) {}
+func (javaParser) Link([]*model.SourceUnit)         {}
+func (goParser) Link([]*model.SourceUnit)           {}
+func (csharpParser) Link(units []*model.SourceUnit) { csharp.Link(units) }
 
 func (typeScriptParser) Spec() *langspec.Spec         { return langspec.TypeScript }
 func (typeScriptParser) Name() string                 { return langspec.TypeScript.Name }

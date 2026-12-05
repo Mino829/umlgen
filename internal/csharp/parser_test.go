@@ -237,18 +237,19 @@ namespace Shop.Billing { class Invoice { } }
 		t.Fatalf("unit package = %q", unit.Package.Name)
 	}
 	type using struct {
-		name, alias, scope string
-		static, wildcard   bool
+		name, alias, scope       string
+		static, wildcard, global bool
 	}
 	var usings []using
 	for _, imported := range unit.Imports {
-		usings = append(usings, using{imported.Name, imported.Alias, imported.Scope, imported.Static, imported.Wildcard})
+		usings = append(usings, using{imported.Name, imported.Alias, imported.Scope, imported.Static, imported.Wildcard, imported.Global})
 	}
 	want := []using{
-		{"System", "", "", false, true},
-		{"Shop.Events", "", "", true, true},
-		{"Shop.Persistence.IStore<int>", "Store", "", false, false},
-		{"Shop.Catalog", "", "Shop.Domain", false, true},
+		{"System.Linq", "", "", false, true, true},
+		{"System", "", "", false, true, false},
+		{"Shop.Events", "", "", true, true, false},
+		{"Shop.Persistence.IStore<int>", "Store", "", false, false, false},
+		{"Shop.Catalog", "", "Shop.Domain", false, true, false},
 	}
 	if !slices.Equal(usings, want) {
 		t.Fatalf("usings = %+v", usings)
@@ -257,7 +258,7 @@ namespace Shop.Billing { class Invoice { } }
 	for _, diagnostic := range unit.Diagnostics {
 		codes = append(codes, diagnostic.Code)
 	}
-	if !slices.Equal(codes, []string{DiagnosticGlobalUsing, DiagnosticExternAlias}) {
+	if !slices.Equal(codes, []string{DiagnosticExternAlias}) {
 		t.Fatalf("diagnostics = %q", codes)
 	}
 	for _, typ := range unit.Types {

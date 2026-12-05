@@ -9,10 +9,6 @@ import (
 	"github.com/Mino829/umlgen/internal/relations"
 )
 
-// csharpGlobalUsing is the C# parser's diagnostic for a global using
-// directive, which it records without applying.
-const csharpGlobalUsing = "unsupported-global-using"
-
 // splitNamespaces gives every namespace of a source unit its own source: the
 // namespaces of its types, and the namespace declaration of a using directive
 // that applies to none of them. Each part keeps the file identity and the
@@ -141,14 +137,11 @@ func (i *resolverIndex) resolveCSharpType(source Source, owner model.Type, refer
 }
 
 // csharpMayDenoteAnalyzed reports whether an unbound reference could still
-// denote an analysed declaration: through a global using directive (never
-// applied), below an analysed qualifier or unknown using target, or as a
-// member type inherited by owner or an enclosing type. An owner without a
-// Name is a namespace declaration, which inherits no member types.
+// denote an analysed declaration: below an analysed qualifier or unknown
+// using target, or as a member type inherited by owner or an enclosing type.
+// An owner without a Name is a namespace declaration, which inherits no
+// member types.
 func (i *resolverIndex) csharpMayDenoteAnalyzed(source Source, owner model.Type, reference string) bool {
-	if i.unappliedImports {
-		return true
-	}
 	head, _, dotted := strings.Cut(reference, ".")
 	levels := []string{owner.Package}
 	for namespace := owner.Package; namespace != ""; {
