@@ -17,6 +17,11 @@ import (
 // The test executable doubles as plantuml/java so command failures are tested
 // through Render on every platform without requiring shell scripts or Java.
 func TestMain(m *testing.M) {
+	if os.Getenv("UMLGEN_RENDERER_HELPER_HOLD") == "1" {
+		// A descendant that keeps the renderer's output pipes open.
+		time.Sleep(3 * time.Second)
+		os.Exit(0)
+	}
 	if os.Getenv("UMLGEN_RENDERER_HELPER") == "1" {
 		name := strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe")
 		mode := os.Getenv("UMLGEN_RENDERER_HELPER_" + strings.ToUpper(name))
@@ -60,13 +65,22 @@ func TestMain(m *testing.M) {
 			fmt.Fprintln(os.Stderr, "renderer started")
 			time.Sleep(time.Minute)
 			os.Exit(0)
-		case "success", "empty":
+		case "success", "empty", "lingering":
+			if mode == "lingering" {
+				hold := exec.Command(os.Args[0])
+				hold.Env = append(os.Environ(), "UMLGEN_RENDERER_HELPER_HOLD=1")
+				hold.Stdout, hold.Stderr = os.Stdout, os.Stderr
+				if err := hold.Start(); err != nil {
+					fmt.Fprintln(os.Stderr, err)
+					os.Exit(14)
+				}
+			}
 			format := "svg"
 			if os.Args[len(os.Args)-2] == "-tpng" {
 				format = "png"
 			}
 			var image []byte
-			if mode == "success" {
+			if mode != "empty" {
 				image = []byte("mock image")
 			}
 			if err := os.WriteFile(outputPath(os.Args[len(os.Args)-1], format), image, 0o644); err != nil {
@@ -167,6 +181,29 @@ func TestRenderAutoAvailableCommandFailure(t *testing.T) {
 				t.Fatalf("input was not preserved: data=%q err=%v", data, readErr)
 			}
 		})
+	}
+}
+
+// A renderer that exits successfully while a descendant still holds its
+// output pipes (slow console draining on a loaded machine) has rendered: the
+// bounded drain must not turn its success into a failure.
+func TestRenderAcceptsSuccessWhileOutputDrains(t *testing.T) {
+	dir := installRendererHelpers(t, "plantuml")
+	t.Setenv("PATH", dir)
+	t.Setenv("PLANTUML_JAR", "")
+	t.Setenv("UMLGEN_RENDERER_HELPER", "1")
+	t.Setenv("UMLGEN_RENDERER_HELPER_PLANTUML", "lingering")
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile("diagram.puml", []byte("@startuml\nclass A\n@enduml\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	out, err := Render("svg", "diagram.puml", Config{Type: TypeLocal, Timeout: 10 * time.Second})
+	if err != nil || out != "diagram.svg" {
+		t.Fatalf("Render = %q, %v", out, err)
+	}
+	if elapsed := time.Since(start); elapsed >= 3*time.Second {
+		t.Fatalf("Render waited %v for the descendant", elapsed)
 	}
 }
 
