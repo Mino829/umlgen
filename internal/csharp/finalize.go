@@ -35,6 +35,10 @@ func Finalize(types []model.Type) []model.Type {
 		merged = append(merged, current)
 	}
 	for i := range merged {
+		if merged[i].Partial {
+			merged[i].Fields = collapsePartialMembers(merged[i].Fields, func(field *model.Field) model.PartialMember { return field.PartialMember })
+			merged[i].Methods = collapsePartialMembers(merged[i].Methods, func(method *model.Method) model.PartialMember { return method.PartialMember })
+		}
 		if merged[i].Visibility == "" {
 			// No part declared an access modifier.
 			merged[i].Visibility = DefaultTypeVisibility(len(merged[i].Enclosing) != 0, false)
@@ -85,6 +89,54 @@ func mergePart(target *model.Type, part model.Type) {
 	if part.Change != target.Change {
 		target.Change = model.Modified
 	}
+}
+
+// collapsePartialMembers keeps the defining declaration of each unambiguous
+// declaration/implementation pair. Incomplete and ambiguous declarations
+// stay visible. The input slice may belong to a cached syntax unit.
+func collapsePartialMembers[M any](members []M, partial func(*M) model.PartialMember) []M {
+	if len(members) < 2 {
+		return members
+	}
+	type pair struct{ declarations, implementations int }
+	var pairs map[string]pair
+	for i := range members {
+		info := partial(&members[i])
+		if info.Signature == "" {
+			continue
+		}
+		if pairs == nil {
+			pairs = make(map[string]pair)
+		}
+		counts := pairs[info.Signature]
+		if info.Implementation {
+			counts.implementations++
+		} else {
+			counts.declarations++
+		}
+		pairs[info.Signature] = counts
+	}
+	if len(pairs) == 0 {
+		return members
+	}
+	var result []M
+	for i := range members {
+		info := partial(&members[i])
+		counts := pairs[info.Signature]
+		if info.Implementation && counts.declarations == 1 && counts.implementations == 1 {
+			if result == nil {
+				result = append(make([]M, 0, len(members)-1), members[:i]...)
+			}
+			continue
+		}
+		if result != nil {
+			result = append(result, members[i])
+		}
+	}
+	if result == nil {
+		return members
+	}
+	return result
 }
 
 // classifyBases moves a class's possible base class to Implements when it
