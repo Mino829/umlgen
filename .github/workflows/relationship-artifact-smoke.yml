@@ -24,7 +24,7 @@ jobs:
       # This main-history range adds both the Java order example and the Go fixture.
       base-sha: 156422030096301ad5960751c1f215b2128aa66a
       head-sha: 4c8144e26e90df9b77c183faf397edd3ff15c293
-      umlgen-version: v0.8.0
+      umlgen-version: v0.8.1
       relationship-report: true
       artifact-name: umlgen-relationship-smoke-java
 
@@ -36,7 +36,7 @@ jobs:
       source: testdata/go/compatibility/domain
       base-sha: 156422030096301ad5960751c1f215b2128aa66a
       head-sha: 4c8144e26e90df9b77c183faf397edd3ff15c293
-      umlgen-version: v0.8.0
+      umlgen-version: v0.8.1
       relationship-report: true
       artifact-name: umlgen-relationship-smoke-go
 
@@ -111,7 +111,7 @@ jobs:
                   'config_changed_in_pr': False,
                   'language': language,
                   'source_path': source,
-                  'umlgen_version': 'v0.8.0',
+                  'umlgen_version': 'v0.8.1',
                   'status': 'generated',
                   'relationship_report_status': 'complete',
                   'no_source_changes': False,

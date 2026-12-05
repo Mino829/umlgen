@@ -29,7 +29,7 @@ jobs:
 
 導入直後の試用では`@main`を利用できます。本運用ではumlgenのリリースタグ、または変更されない完全なcommit SHAへ固定してください。
 
-Goでは`language: go`を指定します。`source`は対象ソースの場所に合わせます（リポジトリ全体なら`.`）。`main`の既定CLI v0.8.0はJava、Go、C#、TypeScript、Kotlin、Pythonに対応します。`@v0.8.0`でworkflowを固定した場合は、そのタグ内の既定CLIは旧版のため、`umlgen-version: v0.8.0`も指定してください。
+Goでは`language: go`を指定します。`source`は対象ソースの場所に合わせます（リポジトリ全体なら`.`）。`main`の既定CLI v0.8.1はJava、Go、C#、TypeScript、Kotlin、Pythonに対応します。`@v0.8.1`でworkflowを固定した場合は、そのタグ内の既定CLIは旧版のため、`umlgen-version: v0.8.1`も指定してください。
 
 C#では`*.g.cs`・`*.g.i.cs`・`*.Designer.cs`・`*.AssemblyInfo.cs`・`*.AssemblyAttributes.cs`だけの変更はソース変更として扱いません。Kotlinでは`.kt`を対象とし、`build.gradle.kts`などの`*.kts`は対象外です。JavaとKotlinが混在するリポジトリでは、言語ごとにworkflowを呼び出してください。
 
@@ -53,7 +53,7 @@ review-scope.json
 | `language` | `java` | `java`、`go`、`csharp`、`typescript`、`kotlin`、`python`のいずれか。自動判定しない |
 | `depth` | `1` | 変更型から含める関係の深さ |
 | `direction` | `both` | 関係の探索方向：`in`、`out`、`both` |
-| `umlgen-version` | `v0.8.0` | ダウンロードするumlgenのリリースタグ（mainのworkflowの既定値。タグなど古いworkflow refでは明示指定） |
+| `umlgen-version` | `v0.8.1` | ダウンロードするumlgenのリリースタグ（mainのworkflowの既定値。タグなど古いworkflow refでは明示指定） |
 | `umlgen-sha256` | 空 | `umlgen-linux-amd64.tar.gz`のSHA-256（16進数64文字）。指定時はこの値も照合する。既定CLIの固定値は上書きしない |
 | `body-filters` | `true` | PR本文からレビュー範囲を受け取る。`false`にすると本文フィルタを無視する |
 | `relationship-report` | `false` | クラス関係の差分テキストをartifactに追加する。対応する公開CLIが必要 |
@@ -106,7 +106,7 @@ review-scope.json
 
 ## クラス関係の差分レポートを追加する
 
-呼び出し側の`with`に`relationship-report: true`を指定すると、既存の図に加え`relationship-changes.txt`を同じartifactに保存します。workflowとCLIの両方が対応している必要があります。未レビューのソースを描画する場合は、CLIにv0.8.0以降を使ってください。使用するバイナリは図と同じ検証済みダウンロードです。
+呼び出し側の`with`に`relationship-report: true`を指定すると、既存の図に加え`relationship-changes.txt`を同じartifactに保存します。workflowとCLIの両方が対応している必要があります。未レビューのソースを描画する場合は、CLIにv0.8.1以降を使ってください。使用するバイナリは図と同じ検証済みダウンロードです。
 
 比較は差分図と同じ比較merge-base／headの完全SHA、比較merge-baseの設定、および同じ`source`と`language`を使います。PR本文からは`--include`と`--relations`だけを渡し、`--depth`／`--direction`は差分図にのみ適用します。include／relationsが未指定ならレポート側でもCLIとrepository設定の既定を維持します。
 
@@ -116,7 +116,7 @@ review-scope.json
 
 `--explain`は使わず、レポートにソースの抜粋は含めません。レポート本文はartifactにだけ保存し、SummaryやPRコメントには掲載しません。各結果の読み方は[ローカルCLIの説明](./pr-diff.md#クラス関係の差分レポート)を参照してください。
 
-umlgen自身の`Relationship artifact smoke`は、再利用ワークフローを公開CLI v0.8.0と`relationship-report: true`で呼び、main履歴の固定commit間でJavaとGoを比較します。ダウンロードした成果物で両方の図・期待した関係の追加・receiptを検証し、ソースの抜粋や宣言位置がレポートに含まれないことも確認します。
+umlgen自身の`Relationship artifact smoke`は、再利用ワークフローを公開CLI v0.8.1と`relationship-report: true`で呼び、main履歴の固定commit間でJavaとGoを比較します。ダウンロードした成果物で両方の図・期待した関係の追加・receiptを検証し、ソースの抜粋や宣言位置がレポートに含まれないことも確認します。
 
 smokeは自身または差分・フィルタ用の再利用ワークフローが変わるbranch pushで動作するため、既定ブランチへのマージ前にも確認できます。既定ブランチに追加された後は`workflow_dispatch`でも実行できます。どちらもPR本文を受け取らず、通常のPR図・プレビューや`relationship-report: false`の既定値には影響しません。
 

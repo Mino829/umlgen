@@ -41,7 +41,7 @@ umlgen version
 次のようにバージョンが表示されれば完了です。
 
 ```text
-umlgen version 0.8.0
+umlgen version 0.8.1
 ```
 
 ## 3. Javaプロジェクトへ移動する
@@ -125,7 +125,7 @@ umlgen version
 
 ## 公開前の候補版を試す
 
-通常導入は公開安定版（現在[v0.8.0](https://github.com/Mino829/umlgen/releases/tag/v0.8.0)）を取得します。候補をオフラインで試すには、成功した準備CIのartifact `release-assets`からZIPと`SHA256SUMS.txt`を同じフォルダーへ展開し、**artifactを作ったcommitのinstaller**に候補の版を明示します。下の`0.6.0-rc.1`は過去の例です。
+通常導入は公開安定版（現在[v0.8.1](https://github.com/Mino829/umlgen/releases/tag/v0.8.1)）を取得します。候補をオフラインで試すには、成功した準備CIのartifact `release-assets`からZIPと`SHA256SUMS.txt`を同じフォルダーへ展開し、**artifactを作ったcommitのinstaller**に候補の版を明示します。下の`0.6.0-rc.1`は過去の例です。
 
 ```powershell
 # 候補checkoutのrepository rootで実行。安定版とは別の場所へ配置
