@@ -318,26 +318,38 @@ func (i *Index) Type(name string) (model.Type, bool) {
 	return i.types[position], true
 }
 
+// ExpandAlias spells reference with a C# using alias at its head replaced by
+// the alias target; see ExpandUsingAlias. Other languages expand nothing.
+func (i *Index) ExpandAlias(owner model.Type, reference string) (string, bool) {
+	if language := langspec.ForExtension(owner.Source); language == nil || !language.Namespaces {
+		return "", false
+	}
+	return ExpandUsingAlias(owner, reference, i.has)
+}
+
 // Analyze builds the selected graph once. Details adds declaration evidence and
 // reference diagnostics without changing its edges. Input slices are read-only.
 func Analyze(input Input, details bool) Analysis {
-	return build(input.Types, input.Known, details, nil, details)
+	return build(input.Types, input.Known, details, nil, nil, details)
 }
 
 // AnalyzeWithResolver reuses declaration relation semantics with a scoped name
 // resolver. It receives the reference kind and whether the reference is inferred.
 // Inferred parents can use canonical names without capturing file-local selectors.
-func AnalyzeWithResolver(types []model.Type, resolve func(model.Type, string, Kind, bool) (string, bool)) Analysis {
-	return build(types, nil, true, resolve, false)
+// expand, when not nil, spells a reference with the alias at its head replaced
+// by the alias target, as Index.ExpandAlias does.
+func AnalyzeWithResolver(types []model.Type, resolve func(model.Type, string, Kind, bool) (string, bool), expand func(model.Type, string) (string, bool)) Analysis {
+	return build(types, nil, true, resolve, expand, false)
 }
 
-func build(types, known []model.Type, explain bool, resolve func(model.Type, string, Kind, bool) (string, bool), captureReferences bool) Analysis {
+func build(types, known []model.Type, explain bool, resolve func(model.Type, string, Kind, bool) (string, bool), expand func(model.Type, string) (string, bool), captureReferences bool) Analysis {
 	var index *Index
 	if resolve == nil {
 		index = NewIndex(types)
 		resolve = func(owner model.Type, reference string, kind Kind, _ bool) (string, bool) {
 			return index.Resolve(owner, reference, kind)
 		}
+		expand = index.ExpandAlias
 	}
 	knownResolve := resolve
 	if explain && known != nil {
@@ -405,7 +417,23 @@ func build(types, known []model.Type, explain bool, resolve func(model.Type, str
 		if refText == "" {
 			refText = evidence.Type
 		}
-		for _, ref := range extractReferences(language, refText, owner.Imports) {
+		refs := extractReferences(language, refText, owner.Imports)
+		if expand != nil {
+			// A using alias stands for its target: the target's type arguments
+			// are references too, and an alias naming the whole type gives
+			// the target's multiplicity, as Orders does for List<Order>.
+			for n, ref := range refs {
+				expanded, ok := expand(owner, ref)
+				if !ok {
+					continue
+				}
+				refs = append(refs, AliasArguments(language, expanded)...)
+				if n == 0 && strings.HasPrefix(evidence.Type, ref) {
+					multiplicity = Multiplicity(language, expanded+evidence.Type[len(ref):])
+				}
+			}
+		}
+		for _, ref := range refs {
 			if isTypeParameter(owner, ref) {
 				continue
 			}
@@ -581,27 +609,91 @@ func extractReferences(language *langspec.Spec, text string, imports []model.Imp
 			continue
 		}
 		if language != nil && language.GenericArity {
-			next := pos
-			for next < len(runes) && unicode.IsSpace(runes[next]) {
-				next++
+			var arguments []string
+			word, pos, arguments = genericName(runes, word, pos)
+			result = append(result, word)
+			for _, list := range arguments {
+				result = append(result, extractReferences(language, list, imports)...)
 			}
-			if next < len(runes) && runes[next] == '<' {
-				word += "`" + strconv.Itoa(genericArity(string(runes[next:])))
-			}
+			continue
 		}
 		result = append(result, word)
 	}
 	return result
 }
 
+// genericName continues name, read from text up to pos in a language with
+// GenericArity, over the type argument lists that follow it. A member type of
+// a generic type, Outer<T>.Inner, is qualified by the plain names of its
+// enclosing types, as its declaration is; the last name carries "`N" for its N
+// type arguments. It returns the name, the position after it and the contents
+// of its argument lists.
+func genericName(text []rune, name string, pos int) (string, int, []string) {
+	var arguments []string
+	for {
+		open := skipSpaces(text, pos)
+		if open == len(text) || text[open] != '<' {
+			return name, pos, arguments
+		}
+		end, depth := open, 0
+	scan:
+		for ; end < len(text); end++ {
+			switch text[end] {
+			case '<', '(', '[':
+				depth++
+			case '>', ')', ']':
+				if depth--; depth == 0 {
+					break scan
+				}
+			}
+		}
+		arguments = append(arguments, string(text[open+1:end]))
+		end = min(end+1, len(text))
+		if dot := skipSpaces(text, end); dot < len(text) && text[dot] == '.' {
+			start := skipSpaces(text, dot+1)
+			pos = start
+			for pos < len(text) && isNameRune(text[pos]) {
+				pos++
+			}
+			if pos > start && !unicode.IsDigit(text[start]) {
+				name += "." + string(text[start:pos])
+				continue
+			}
+		}
+		return name + "`" + strconv.Itoa(genericArity(string(text[open:end]))), end, arguments
+	}
+}
+
+func skipSpaces(text []rune, pos int) int {
+	for pos < len(text) && unicode.IsSpace(text[pos]) {
+		pos++
+	}
+	return pos
+}
+
+func isNameRune(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == '$' || r == '.'
+}
+
+// AliasArguments returns the references in the type arguments of a C# using
+// alias target, such as Order in List<Order>: the target's own name binds
+// through the alias (NamespaceLookup). Builtin types are left out.
+func AliasArguments(language *langspec.Spec, target string) []string {
+	references := extractReferences(language, target, nil)
+	if len(references) != 0 && references[0] == LookupName(language, target) {
+		references = references[1:]
+	}
+	return slices.DeleteFunc(references, func(reference string) bool { return language.IsBuiltinType(bare(reference)) })
+}
+
 // LookupName returns the declared name a type reference denotes: Base(text),
-// followed by "`N" for N type arguments in a language with GenericArity.
+// followed by "`N" for N type arguments in a language with GenericArity, where
+// Outer<T>.Inner denotes the member type Outer.Inner.
 func LookupName(language *langspec.Spec, text string) string {
 	name := Base(text)
-	if language != nil && language.GenericArity {
-		if arity := genericArity(text); arity != 0 {
-			name += "`" + strconv.Itoa(arity)
-		}
+	if language != nil && language.GenericArity && strings.ContainsRune(text, '<') {
+		runes := []rune(text)
+		name, _, _ = genericName(runes, name, slices.Index(runes, '<'))
 	}
 	return name
 }
@@ -732,7 +824,8 @@ func Multiplicity(language *langspec.Spec, text string) string {
 		}
 		return "0..1"
 	}
-	base := Base(trimmed)
+	// List<T>.Enumerator names the member type Enumerator, not a List.
+	base := bare(LookupName(language, trimmed))
 	if dot := strings.LastIndex(base, "."); dot >= 0 {
 		base = base[dot+1:]
 	}

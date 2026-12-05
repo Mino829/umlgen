@@ -110,6 +110,34 @@ namespace Shop.App { public class App { Placed placed; Store store; } }`)
 	}
 }
 
+func TestCSharpAliasToClosedGenericTypeDependsOnTypeArguments(t *testing.T) {
+	web := csharpSource(t, "Web.cs", `using Lookup = System.Collections.Generic.Dictionary<string, Shop.Domain.Missing>;
+namespace Shop.Web
+{
+    using Orders = System.Collections.Generic.List<Domain.Order>;
+    public class Holder { Orders orders; }
+}`)
+	domain := csharpSource(t, "Domain.cs", "namespace Shop.Domain { public class Order { } }")
+	graph := javaBuild(t, []Source{web, domain}, Both)
+	if got := csharpEdges(graph); !slices.Equal(got, []string{"Shop.Web -> Shop.Domain field:Shop.Domain.Order"}) {
+		t.Fatalf("edges = %q", got)
+	}
+	// The type argument binds in the directive's namespace declaration, and
+	// the directive is import evidence of the argument's namespace.
+	if imports := javaDependency(t, graph, csharpID("Shop.Web"), csharpID("Shop.Domain")).Imports; len(imports) != 1 || imports[0].Import.Alias != "Orders" {
+		t.Fatalf("Shop.Web imports = %+v", imports)
+	}
+	found := false
+	for _, diagnostic := range graph.Diagnostics {
+		if diagnostic.Reference == "Shop.Domain.Missing" {
+			found = diagnostic.Code == "unresolved-import" && !diagnostic.Exhaustive
+		}
+	}
+	if !found {
+		t.Fatalf("missing type argument diagnostic: %+v", graph.Diagnostics)
+	}
+}
+
 func TestCSharpUnresolvedTypesExhaustiveness(t *testing.T) {
 	sources := []Source{
 		csharpSource(t, "App.cs", `using System;

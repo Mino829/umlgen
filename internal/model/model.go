@@ -118,6 +118,11 @@ type Type struct {
 	// partial type or a Kotlin expect or actual declaration; Finalize merges
 	// the parts sharing a qualified name, possibly from several files.
 	Partial bool `json:",omitempty"`
+	// Namesake marks a declaration whose qualified name others may share
+	// without conflict and without being merged: a C# type in a conditional
+	// compilation branch, which another branch may declare again, or a
+	// file-local (`file`) type, or a type nested in either.
+	Namesake bool `json:",omitempty"`
 	// Arity is the number of the type's own type parameters in languages
 	// whose declarations of one name differ by it (langspec GenericArity).
 	// QualifiedName ends with "`N" for a nonzero arity, as .NET metadata

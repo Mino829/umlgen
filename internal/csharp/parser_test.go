@@ -185,6 +185,37 @@ func TestNestedTypesSeeEnclosingTypeParameters(t *testing.T) {
 	}
 }
 
+func TestMemberTypeOfConstructedGenericTypeBindsNestedType(t *testing.T) {
+	unit := parse(t, "Tree.cs", `namespace Graphs;
+public class Tree<T> { public class Node { } }
+public class Node { }
+public class Order { }
+public class User : Tree<int>.Node {
+    Tree<int>.Node root;
+    Tree<Order>.Node? branch;
+    System.Collections.Generic.List<Tree<int>.Node> nodes;
+}`)
+	analysis := relations.Analyze(relations.Input{Types: Finalize(unit.Types)}, false)
+	var edges []string
+	for _, relation := range analysis.Relations {
+		edges = append(edges, relation.From+" -"+string(relation.Kind)+"-> "+relation.To+" "+relation.Label+" "+relation.Multiplicity)
+	}
+	slices.Sort(edges)
+	// The member type is qualified by the plain name of its generic container;
+	// the unrelated top-level Node is never bound, and type arguments are
+	// still references.
+	want := []string{
+		"Graphs.User -field-> Graphs.Order branch 0..1",
+		"Graphs.User -field-> Graphs.Tree.Node branch 0..1",
+		"Graphs.User -field-> Graphs.Tree.Node nodes *",
+		"Graphs.User -field-> Graphs.Tree.Node root 1",
+		"Graphs.User -inheritance-> Graphs.Tree.Node  ",
+	}
+	if !slices.Equal(edges, want) {
+		t.Fatalf("edges = %q, want %q", edges, want)
+	}
+}
+
 func TestNamespacesAndUsingDirectives(t *testing.T) {
 	unit := parse(t, "Mixed.cs", `global using System.Linq;
 extern alias Legacy;
@@ -272,6 +303,90 @@ public class Host {
 	}
 	if len(unit.Diagnostics) != 2 || unit.Diagnostics[0].Code != DiagnosticConditional {
 		t.Fatalf("diagnostics = %+v", unit.Diagnostics)
+	}
+}
+
+func TestConditionalAndFileLocalTypesAreNamesakes(t *testing.T) {
+	unit := parse(t, "Namesakes.cs", `namespace App;
+#if NET8_0
+public class Widget { public class Part { } }
+#else
+public class Widget { public class Part { } }
+#endif
+file class Helper { class Inner { } }
+public class Host {
+#if DEBUG
+    class Probe { }
+#endif
+    class Fixed { }
+}`)
+	var namesakes []string
+	for _, typ := range unit.Types {
+		if typ.Namesake {
+			namesakes = append(namesakes, typ.QualifiedName())
+		}
+	}
+	want := []string{"App.Widget", "App.Widget.Part", "App.Widget", "App.Widget.Part", "App.Helper", "App.Helper.Inner", "App.Host.Probe"}
+	if !slices.Equal(namesakes, want) {
+		t.Fatalf("namesakes = %q, want %q", namesakes, want)
+	}
+}
+
+func TestExtensionBlockMembersBelongToStaticClass(t *testing.T) {
+	unit := parse(t, "Extensions.cs", `namespace App;
+public class Widget { }
+public static class WidgetExtensions
+{
+    extension(Widget widget)
+    {
+        public int Size => 0;
+        public void Grow(int by) { }
+        public static Widget Create() => new();
+        public static Widget operator +(Widget left, Widget right) => left;
+    }
+    extension<T>(System.Collections.Generic.List<T> items) where T : Widget
+    {
+        public T First => items[0];
+    }
+    public static void Classic(this Widget widget) { }
+}`)
+	extensions := find(t, unit.Types, "App.WidgetExtensions")
+	var got []string
+	for _, method := range extensions.Methods {
+		var parameters []string
+		for _, parameter := range method.Parameters {
+			parameters = append(parameters, parameter.Name+" "+parameter.Type)
+		}
+		signature := method.Name + "(" + strings.Join(parameters, ", ") + "): " + method.ReturnType
+		if method.Static {
+			signature = "static " + signature
+		}
+		got = append(got, signature)
+	}
+	want := []string{
+		"Size(widget Widget): int",
+		"Grow(widget Widget, by int): void",
+		"static Create(widget Widget): Widget",
+		"static operator +(left Widget, right Widget): Widget",
+		"First(items System.Collections.Generic.List<T>): T",
+		"static Classic(widget Widget): void",
+	}
+	if !slices.Equal(got, want) || len(unit.Types) != 2 {
+		t.Fatalf("members = %q, want %q (types %q)", got, want, names(unit.Types))
+	}
+	analysis := relations.Analyze(relations.Input{Types: Finalize(unit.Types)}, true)
+	for _, diagnostic := range analysis.Diagnostics {
+		if diagnostic.Reference == "T" {
+			t.Fatalf("extension type parameter treated as a type: %+v", diagnostic)
+		}
+	}
+	if len(analysis.Relations) == 0 {
+		t.Fatal("receiver parameters gave no relations")
+	}
+	for _, relation := range analysis.Relations {
+		if relation.To != "App.Widget" {
+			t.Fatalf("relation = %+v", relation)
+		}
 	}
 }
 
@@ -536,7 +651,7 @@ public class Item { }
 public class Holder {
     Item one; Item? maybe; Nullable<Item> boxed; Item[] array; Item[,] grid; Item?[] sparse;
     List<Item> list; IEnumerable<Item> sequence; IReadOnlyDictionary<string, Item> map; List<Item>? optionalList;
-    HashSet<Item> set; Task<Item> pending;
+    HashSet<Item> set; Task<Item> pending; List<Item>.Enumerator cursor;
 }`)
 	analysis := relations.Analyze(relations.Input{Types: Finalize(unit.Types)}, false)
 	got := map[string]string{}
@@ -545,7 +660,7 @@ public class Holder {
 	}
 	want := map[string]string{
 		"one": "1", "maybe": "0..1", "boxed": "0..1", "array": "*", "grid": "*", "sparse": "*",
-		"list": "*", "sequence": "*", "map": "*", "optionalList": "*", "set": "*", "pending": "1",
+		"list": "*", "sequence": "*", "map": "*", "optionalList": "*", "set": "*", "pending": "1", "cursor": "1",
 	}
 	for label, multiplicity := range want {
 		if got[label] != multiplicity {
@@ -616,6 +731,39 @@ namespace Shop.Third { class Mixed { Shared shared; } }`),
 	}
 	if !unresolved["Shared"] || !unresolved["Missing"] || !unresolved["Order"] {
 		t.Fatalf("diagnostics = %+v", analysis.Diagnostics)
+	}
+}
+
+func TestUsingAliasToClosedGenericTypeKeepsTypeArguments(t *testing.T) {
+	domain := parse(t, "Domain.cs", "namespace Shop.Domain { public class Order { } public class Customer { } }")
+	web := parse(t, "Web.cs", `namespace Shop.Web
+{
+    using Orders = System.Collections.Generic.List<Shop.Domain.Order>;
+    using Index = System.Collections.Generic.Dictionary<string, Shop.Domain.Customer>;
+    public class Holder {
+        Orders orders;
+        Orders? maybe;
+        Index index;
+        public void Add(Orders batch) { }
+    }
+    public class Shadow { class Orders { } Orders own; }
+}`)
+	analysis := relations.Analyze(relations.Input{Types: Finalize(slices.Concat(domain.Types, web.Types))}, false)
+	var edges []string
+	for _, relation := range analysis.Relations {
+		edges = append(edges, relation.From+" -"+string(relation.Kind)+"-> "+relation.To+" "+relation.Label+" "+relation.Multiplicity)
+	}
+	slices.Sort(edges)
+	// A member type named like the alias shadows it.
+	want := []string{
+		"Shop.Web.Holder -field-> Shop.Domain.Customer index *",
+		"Shop.Web.Holder -field-> Shop.Domain.Order maybe *",
+		"Shop.Web.Holder -field-> Shop.Domain.Order orders *",
+		"Shop.Web.Holder -parameter-> Shop.Domain.Order Add(batch) *",
+		"Shop.Web.Shadow -field-> Shop.Web.Shadow.Orders own 1",
+	}
+	if !slices.Equal(edges, want) {
+		t.Fatalf("edges = %q, want %q", edges, want)
 	}
 }
 

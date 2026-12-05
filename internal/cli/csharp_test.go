@@ -127,6 +127,30 @@ func TestCSharpDiffCommandsMergePartialTypes(t *testing.T) {
 	}
 }
 
+func TestCSharpRelationshipReportAcceptsNamesakes(t *testing.T) {
+	root := packageDiffRepo(t, "csharp")
+	widget := filepath.Join(root, "Widget.cs")
+	packageCLIWrite(t, widget, "namespace App;\n#if NET8_0\npublic class Widget { Gadget modern; }\n#else\npublic class Widget { Gadget legacy; }\n#endif\npublic class Gadget { }\nfile class Helper { }\n")
+	packageCLIWrite(t, filepath.Join(root, "Other.cs"), "namespace App;\nfile class Helper { Gadget gadget; }\n")
+	base := packageDiffCommit(t, root, "base")
+	packageCLIWrite(t, widget, "namespace App;\n#if NET8_0\npublic class Widget { Gadget modern; }\n#else\npublic class Widget { }\n#endif\npublic class Gadget { }\nfile class Helper { }\n")
+	head := packageDiffCommit(t, root, "drop a branch field")
+	packageCLIWrite(t, filepath.Join(root, "Duplicate.cs"), "namespace App;\npublic class Gadget { }\n")
+	duplicate := packageDiffCommit(t, root, "duplicate declaration")
+
+	code, err, report, stderr := runRelationshipCLI("diff", base+".."+head, "--report", "relationships", "--language", "csharp")
+	if code != exitOK || err != nil {
+		t.Fatalf("namesakes treated as duplicates: code %d, error %v\n%s", code, err, stderr)
+	}
+	if !strings.Contains(report, "evidence-changed App.Widget -> App.Gadget [field] (evidence: 2 -> 1)") || strings.Contains(report, "App.Helper") {
+		t.Fatalf("namesake relationships not joined by name:\n%s", report)
+	}
+	code, err, _, _ = runRelationshipCLI("diff", head+".."+duplicate, "--report", "relationships", "--language", "csharp")
+	if code != exitParse || err == nil || !strings.Contains(err.Error(), `ambiguous type "App.Gadget"`) {
+		t.Fatalf("duplicate declaration joined snapshots: code %d, error %v", code, err)
+	}
+}
+
 func TestCSharpSemanticDiagramsAreUnsupported(t *testing.T) {
 	root := t.TempDir()
 	packageCLIWrite(t, filepath.Join(root, "Flow.cs"), "namespace App; public class Flow { public void Run() { } }\n")

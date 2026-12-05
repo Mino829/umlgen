@@ -107,10 +107,30 @@ func (i *resolverIndex) resolveCSharpImport(source Source, imported model.Import
 	return result
 }
 
+// resolveCSharpAliasArguments resolves the type arguments of a using alias
+// directive's target, such as Order in `using Orders = List<Order>;`, as
+// written in the namespace declaration holding the directive.
+func (i *resolverIndex) resolveCSharpAliasArguments(source Source, imported model.Import) []importReference {
+	if imported.Alias == "" {
+		return nil
+	}
+	scope := model.Type{Package: imported.Scope, Source: source.Unit.Path, Imports: source.Unit.Imports}
+	var result []importReference
+	for _, reference := range relations.AliasArguments(langspec.CSharp, imported.Name) {
+		result = append(result, importReference{reference, i.resolveCSharpType(source, scope, reference)})
+	}
+	return result
+}
+
+// expandCSharpAlias spells reference with the using alias at its head replaced
+// by the alias target, as relations.ExpandUsingAlias does.
+func (i *resolverIndex) expandCSharpAlias(owner model.Type, reference string) (string, bool) {
+	return relations.ExpandUsingAlias(owner, reference, i.csharpExists)
+}
+
 func (i *resolverIndex) resolveCSharpType(source Source, owner model.Type, reference string) resolutionResult {
-	exists := func(name string) bool { return len(i.csharpTypes(name)) != 0 }
 	var targets []Target
-	for _, name := range relations.NamespaceLookup(owner, reference, exists) {
+	for _, name := range relations.NamespaceLookup(owner, reference, i.csharpExists) {
 		targets = append(targets, i.csharpTargets(source, name)...)
 	}
 	result := resolveTargets(targets)
@@ -123,7 +143,8 @@ func (i *resolverIndex) resolveCSharpType(source Source, owner model.Type, refer
 // csharpMayDenoteAnalyzed reports whether an unbound reference could still
 // denote an analysed declaration: through a global using directive (never
 // applied), below an analysed qualifier or unknown using target, or as a
-// member type inherited by owner or an enclosing type.
+// member type inherited by owner or an enclosing type. An owner without a
+// Name is a namespace declaration, which inherits no member types.
 func (i *resolverIndex) csharpMayDenoteAnalyzed(source Source, owner model.Type, reference string) bool {
 	if i.unappliedImports {
 		return true
@@ -160,6 +181,9 @@ func (i *resolverIndex) csharpMayDenoteAnalyzed(source Source, owner model.Type,
 			}
 		}
 	}
+	if owner.Name == "" {
+		return false
+	}
 	scope := append(slices.Clip(owner.Enclosing), owner.Name)
 	for depth := len(scope); depth > 0; depth-- {
 		enclosing, name := scope[:depth-1], scope[depth-1]
@@ -173,9 +197,8 @@ func (i *resolverIndex) csharpMayDenoteAnalyzed(source Source, owner model.Type,
 				// Another part may declare a base class.
 				return true
 			}
-			exists := func(name string) bool { return len(i.csharpTypes(name)) != 0 }
 			for _, base := range slices.Concat(declared.Extends, declared.Implements) {
-				if len(relations.NamespaceLookup(declared, relations.LookupName(langspec.CSharp, base.Name), exists)) != 0 {
+				if len(relations.NamespaceLookup(declared, relations.LookupName(langspec.CSharp, base.Name), i.csharpExists)) != 0 {
 					return true
 				}
 			}
@@ -185,6 +208,10 @@ func (i *resolverIndex) csharpMayDenoteAnalyzed(source Source, owner model.Type,
 		}
 	}
 	return false
+}
+
+func (i *resolverIndex) csharpExists(name string) bool {
+	return len(i.csharpTypes(name)) != 0
 }
 
 // csharpClassifyBases moves a class's possible base class to Implements when

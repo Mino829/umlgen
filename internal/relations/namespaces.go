@@ -14,57 +14,84 @@ import (
 // enclosing namespace from the innermost to the global one, its types followed
 // by the using directives of that namespace declaration (Import.Scope). A
 // using alias whose name matches the reference's first identifier ends the
-// lookup. exists reports whether a qualified name is a known declaration.
+// lookup. exists reports whether a qualified name is a known declaration. An
+// owner without a Name stands for the namespace declaration Package itself.
 //
 // One result is a binding; several are ambiguous using-namespace candidates.
 // No result means the reference is unbound or bound outside the known
 // declarations; the lookup never guesses.
 func NamespaceLookup(owner model.Type, reference string, exists func(string) bool) []string {
+	names, alias := namespaceLookup(owner, reference, exists)
+	if alias == nil {
+		return names
+	}
+	// Nested types are qualified by the plain names of their enclosing types;
+	// only an alias used as a whole names a generic type itself.
+	target := LookupName(langspec.CSharp, alias.Name)
+	if head, _, dotted := strings.Cut(reference, "."); dotted {
+		target = bare(target) + reference[len(head):]
+	}
+	return existing(exists, target)
+}
+
+// ExpandUsingAlias spells reference with its first identifier replaced by the
+// target of the using alias directive NamespaceLookup binds it to: under
+// `using Orders = List<Order>;`, Orders.Enumerator is List<Order>.Enumerator.
+// The expansion keeps the target's type arguments, which the binding drops.
+func ExpandUsingAlias(owner model.Type, reference string, exists func(string) bool) (string, bool) {
+	_, alias := namespaceLookup(owner, reference, exists)
+	if alias == nil {
+		return "", false
+	}
+	head, _, _ := strings.Cut(reference, ".")
+	return alias.Name + reference[len(head):], true
+}
+
+// namespaceLookup returns NamespaceLookup's declarations, or the using alias
+// directive that binds the reference's first identifier.
+func namespaceLookup(owner model.Type, reference string, exists func(string) bool) ([]string, *model.Import) {
 	head, _, dotted := strings.Cut(reference, ".")
-	scope := append(slices.Clip(owner.Enclosing), owner.Name)
-	for depth := len(scope); depth > 0; depth-- {
-		container := qualify(owner.Package, strings.Join(scope[:depth], "."))
-		if exists(container + "." + head) {
-			return existing(exists, container+"."+reference)
+	if owner.Name != "" {
+		scope := append(slices.Clip(owner.Enclosing), owner.Name)
+		for depth := len(scope); depth > 0; depth-- {
+			container := qualify(owner.Package, strings.Join(scope[:depth], "."))
+			if exists(container + "." + head) {
+				return existing(exists, container+"."+reference), nil
+			}
 		}
 	}
 	for namespace := owner.Package; ; namespace = parentNamespace(namespace) {
 		if name := qualify(namespace, reference); exists(name) {
-			return []string{name}
+			return []string{name}, nil
 		}
 		if dotted && exists(qualify(namespace, head)) {
 			// The qualifier is a known type without the named member type.
-			return nil
+			return nil, nil
 		}
 		var candidates []string
-		for _, imported := range owner.Imports {
+		for n, imported := range owner.Imports {
 			if imported.Scope != namespace {
 				continue
 			}
-			// Nested types are qualified by the plain names of their enclosing
-			// types; only an alias used as a whole names a generic type itself.
-			target := Base(imported.Name)
 			if imported.Alias != "" {
 				if imported.Alias == head {
-					if !dotted {
-						target = LookupName(langspec.CSharp, imported.Name)
-					}
-					return existing(exists, target+reference[len(head):])
+					return nil, &owner.Imports[n]
 				}
 				continue
 			}
 			// A using namespace directive imports its types; a using static
-			// directive imports the nested types of its type.
-			if name := target + "." + reference; exists(name) && !slices.Contains(candidates, name) {
+			// directive imports the nested types of its type, which are
+			// qualified by its plain name.
+			if name := bare(LookupName(langspec.CSharp, imported.Name)) + "." + reference; exists(name) && !slices.Contains(candidates, name) {
 				candidates = append(candidates, name)
 			}
 		}
 		if len(candidates) != 0 {
 			slices.Sort(candidates)
-			return candidates
+			return candidates, nil
 		}
 		if namespace == "" {
-			return nil
+			return nil, nil
 		}
 	}
 }

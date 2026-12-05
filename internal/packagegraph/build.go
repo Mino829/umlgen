@@ -175,25 +175,32 @@ func (b *graphBuilder) dependency(from PackageID, target Target, status Resoluti
 
 func (b *graphBuilder) addImports(index *resolverIndex, source Source) {
 	from, file := packageID(source), sourceFile(source)
-	resolveImport := resolvers[source.Unit.Language].resolveImport
-	for _, imported := range source.Unit.Imports {
-		result := resolveImport(index, source, imported)
+	resolver := resolvers[source.Unit.Language]
+	add := func(imported model.Import, reference string, result resolutionResult) {
 		if result.Status != Resolved && result.Status != External {
 			b.addDiagnostic(Diagnostic{
 				From: from, Status: result.Status, Code: string(result.Status) + "-import",
-				Reference: imported.Name, File: file, Span: imported.Span, Candidates: result.Candidates,
+				Reference: reference, File: file, Span: imported.Span, Candidates: result.Candidates,
 				Exhaustive: result.Exhaustive,
 			})
-			continue
+			return
 		}
 		edge := b.dependency(from, result.Target, result.Status)
 		if edge == nil {
-			continue
+			return
 		}
 		key := importIdentity{file, imported.Span}
 		if _, exists := edge.imports[key]; !exists {
 			edge.imports[key] = struct{}{}
 			edge.Imports = append(edge.Imports, ImportEvidence{File: file, Import: imported})
+		}
+	}
+	for _, imported := range source.Unit.Imports {
+		add(imported, imported.Name, resolver.resolveImport(index, source, imported))
+		if resolver.importReferences != nil {
+			for _, reference := range resolver.importReferences(index, source, imported) {
+				add(imported, reference.name, reference.result)
+			}
 		}
 	}
 }
@@ -252,7 +259,13 @@ func (b *graphBuilder) addTypes(index *resolverIndex, source Source) {
 	if prepare := resolvers[source.Unit.Language].prepareTypes; prepare != nil {
 		types = prepare(index, source, types)
 	}
-	analysis := relations.AnalyzeWithResolver(types, resolve)
+	var expand func(model.Type, string) (string, bool)
+	if expandAlias := resolvers[source.Unit.Language].expandAlias; expandAlias != nil {
+		expand = func(owner model.Type, reference string) (string, bool) {
+			return expandAlias(index, owner, reference)
+		}
+	}
+	analysis := relations.AnalyzeWithResolver(types, resolve, expand)
 	from, file := packageID(source), sourceFile(source)
 	for _, diagnostic := range analysis.Diagnostics {
 		result := resolved[lookupKey(diagnostic.From, diagnostic.LookupName(), diagnostic.Kind, diagnostic.Evidence.Inferred)]

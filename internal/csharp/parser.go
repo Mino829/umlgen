@@ -4,6 +4,7 @@
 package csharp
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strconv"
@@ -18,7 +19,7 @@ import (
 )
 
 // SchemaVersion identifies the persisted C# source-unit syntax model.
-const SchemaVersion = "csharp-tree-sitter-v3"
+const SchemaVersion = "csharp-tree-sitter-v4"
 
 // Diagnostic codes for syntax the parser records but does not apply.
 const (
@@ -193,6 +194,7 @@ func (p *fileParser) typeDeclaration(node *sitter.Node, namespace string, enclos
 		Abstract:   modifiers["abstract"],
 		Sealed:     modifiers["sealed"],
 		Partial:    modifiers["partial"],
+		Namesake:   p.namesake(node),
 		Source:     p.path,
 		Line:       line(node),
 	}
@@ -346,6 +348,8 @@ func (p *fileParser) members(t *model.Type, body *sitter.Node) []*sitter.Node {
 		case "method_declaration", "constructor_declaration", "operator_declaration",
 			"conversion_operator_declaration", "indexer_declaration":
 			t.Methods = append(t.Methods, p.method(t, child))
+		case "extension_declaration":
+			p.extension(t, child)
 		case "preproc_if", "preproc_elif", "preproc_else":
 			if kind == "preproc_if" {
 				p.diagnose(DiagnosticConditional, child)
@@ -358,6 +362,65 @@ func (p *fileParser) members(t *model.Type, body *sitter.Node) []*sitter.Node {
 		}
 	}
 	return nested
+}
+
+// namesake reports whether node, a type declaration, may share its qualified
+// name with another declaration: it is a file-local type, or it lies in a
+// conditional compilation branch or in a file-local type.
+func (p *fileParser) namesake(node *sitter.Node) bool {
+	for ; node != nil; node = node.Parent() {
+		switch kind := node.Kind(); {
+		case kind == "preproc_if" || kind == "preproc_elif" || kind == "preproc_else":
+			return true
+		case isTypeDeclaration(kind) && modifierSet(node, p.source)["file"]:
+			return true
+		}
+	}
+	return false
+}
+
+// extension reads a C# 14 extension block, whose members the enclosing static
+// class declares. Each member takes the receiver as its first parameter, as
+// the static member it compiles to does, so a property becomes a method like
+// an indexer; an operator already takes it among its operands.
+func (p *fileParser) extension(t *model.Type, node *sitter.Node) {
+	block := model.Type{Name: t.Name, Kind: t.Kind, TypeParameterNames: t.TypeParameterNames}
+	var receiver []model.Parameter
+	var body *sitter.Node
+	for i := uint(0); i < node.NamedChildCount(); i++ {
+		switch child := node.NamedChild(i); child.Kind() {
+		case "type_parameter_list":
+			names, _ := typeParameters(child, p.source)
+			block.TypeParameterNames = append(slices.Clone(t.TypeParameterNames), names...)
+		case "receiver_parameter":
+			receiver = []model.Parameter{{
+				Name: nodeText(child.ChildByFieldName("name"), p.source),
+				Type: renderType(child.ChildByFieldName("type"), p.source),
+				Line: line(child),
+			}}
+		case "extension_body":
+			body = child
+		}
+	}
+	if body == nil {
+		return
+	}
+	p.members(&block, body)
+	members := slices.Grow(block.Methods, len(block.Fields))
+	for _, property := range block.Fields {
+		members = append(members, model.Method{
+			Name: property.Name, ReturnType: property.Type, Visibility: property.Visibility, Static: property.Static,
+			Source: property.Source, Line: property.Line, TypeParameterNames: block.TypeParameterNames,
+			PartialMember: property.PartialMember,
+		})
+	}
+	slices.SortStableFunc(members, func(a, b model.Method) int { return cmp.Compare(a.Line, b.Line) })
+	for _, member := range members {
+		if !strings.HasPrefix(member.Name, "operator ") && !strings.HasSuffix(member.Name, " operator") {
+			member.Parameters = append(slices.Clip(receiver), member.Parameters...)
+		}
+		t.Methods = append(t.Methods, member)
+	}
 }
 
 func (p *fileParser) fields(t *model.Type, node *sitter.Node) {
