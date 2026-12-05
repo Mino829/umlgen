@@ -427,7 +427,7 @@ func TestParameterScopesApplyToIndexesResolversAndDiagnostics(t *testing.T) {
 			t.Fatalf("generic parameter escaped to the custom resolver: %q", reference)
 		}
 		return index.Resolve(scope, reference, kind)
-	})
+	}, nil)
 	if len(analysis.Relations) != 2 || len(analysis.Diagnostics) != 0 {
 		t.Fatalf("scoped custom analysis = %#v", analysis)
 	}

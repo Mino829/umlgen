@@ -1114,13 +1114,14 @@ C#の宣言構文は公式Tree-sitter C#文法の構文木から取得します�
 
 - class／struct／interface／enumに加え、recordを`<<record>>`、record structを`<<record,struct>>`、static classを`<<static>>`、delegateを`Invoke`メソッドを持つ`<<delegate>>`のclassとして表示する。`sealed`は`<<sealed>>`、`abstract`は抽象classとして表示する
 - フィールドに加え、プロパティ・イベントをフィールドとして表示する。positional recordの引数はpublicプロパティ、class／structのprimary constructorの引数はコンストラクターの引数として扱う。メソッド・コンストラクター・演算子・変換演算子・インデクサー（`this`）を表示し、明示的インターフェース実装は`IDisposable.Dispose`のように表示する
+- C# 14の`extension`ブロックのメンバーは、囲むstatic classのメンバーとして表示し、受け手（`extension(Widget w)`の`w: Widget`）を各メンバーの先頭の引数として記録する。拡張プロパティはインデクサーと同じく引数を持つメソッドとして表示する。演算子は被演算子に受け手の型を含むため、受け手を追加しない
 - アクセス修飾子のない型はnamespace直下で`internal`（`~`）、入れ子で`private`、interface内で`public`。`protected internal`／`private protected`は`protected`として表示する
 - 型・メソッドの型パラメーターは同名の実型へ解決しない。入れ子型は外側の型パラメーターを引き継ぐ。`in`／`out`の変性は型名に表示する
-- `partial`型は複数ファイルにまたがっても1つの型に統合する。各メンバーと基底型は宣言したファイル・行を根拠として保持する。`partial`でない同名の宣言は統合しない
+- `partial`型は複数ファイルにまたがっても1つの型に統合する。各メンバーと基底型は宣言したファイル・行を根拠として保持する。`partial`でない同名の宣言は統合しない。`#if`の各分岐の同名の型や、別ファイルの同名の`file`型は、関係レポート（`--report relationships`）でも重複宣言のエラーにせず、同じ名前の型の関係として比較する
 - `partial`メソッド・プロパティ・インデクサーの宣言と実装を対応付けられる場合は、宣言を根拠に1回だけ表示する。片方だけ解析したメンバーと別シグネチャのオーバーロードは残す
-- 型パラメーターの数だけが違う同名の型（`Result`と`Result<T>`）は別の型として扱い、参照は型引数の数で解決する。`--explain`や関係レポートでは.NETのメタデータ名と同じく``Demo.Result`1``のように型パラメーター数を付けて表示する
+- 型パラメーターの数だけが違う同名の型（`Result`と`Result<T>`）は別の型として扱い、参照は型引数の数で解決する。`--explain`や関係レポートでは.NETのメタデータ名と同じく``Demo.Result`1``のように型パラメーター数を付けて表示する。ジェネリック型の入れ子型への参照`Tree<int>.Node`は入れ子型`Tree.Node`へ解決し、同名の別の型へは結ばない
 - file-scoped namespace（`namespace Shop.Domain;`）とブロックnamespace（入れ子を含む）をpackageとして扱う。1ファイルに複数のnamespaceがあれば、package図ではnamespaceごとに分けて数える
-- 型名は、自身と外側の型の入れ子型、内側から外側へのnamespace、そのnamespace宣言内の`using X;`（namespace）・`using static X.Y;`（入れ子型）・`using A = X.Y;`（alias）の順に解決する。usingは宣言したnamespace宣言の範囲だけに適用する。同じ段階の複数のusingで候補が複数あれば曖昧として関係線を引かない
+- 型名は、自身と外側の型の入れ子型、内側から外側へのnamespace、そのnamespace宣言内の`using X;`（namespace）・`using static X.Y;`（入れ子型）・`using A = X.Y;`（alias）の順に解決する。usingは宣言したnamespace宣言の範囲だけに適用する。同じ段階の複数のusingで候補が複数あれば曖昧として関係線を引かない。aliasが型引数を持つ型（`using Orders = List<Order>;`）を指す場合、型引数への関係・package依存と多重度は対象の型を直接書いた場合と同じに扱い、package図ではalias宣言も型引数のnamespaceへのimportの根拠にする
 - base listの先頭は基底classかinterfaceのどちらかです。解析したinterface宣言に解決した場合だけ実装関係、それ以外は継承関係として扱い、`I`接頭辞では判定しない。2番目以降はinterfaceとして実装関係、structの基底はすべて実装関係、interfaceの基底は継承関係として表示する。enumの基底型（`: byte`）は関係にしない
 - `T?`と`Nullable<T>`を多重度`0..1`、配列（`T[]`・`T[,]`）、`List<T>`・`IEnumerable<T>`・`IReadOnlyList<T>`・`Dictionary<K, V>`・`HashSet<T>`などのコレクションを多重度`*`として表示する。`List<T>?`は`*`のまま
 - tuple要素名と`global::`修飾は型表記から除く

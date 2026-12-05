@@ -60,6 +60,19 @@ type languageResolver struct {
 	// prepareTypes, when set, returns a source's types as relations should
 	// see them; it must not modify the source unit.
 	prepareTypes func(*resolverIndex, Source, []model.Type) []model.Type
+	// importReferences, when set, resolves the type names an import names
+	// besides its target, such as the type arguments of a C# using alias to
+	// a closed generic type; each is a dependency with the import as evidence.
+	importReferences func(*resolverIndex, Source, model.Import) []importReference
+	// expandAlias, when set, spells a declared type reference with the alias
+	// at its head replaced by the alias target (relations.AnalyzeWithResolver).
+	expandAlias func(*resolverIndex, model.Type, string) (string, bool)
+}
+
+// importReference is a type name an import names besides its target.
+type importReference struct {
+	name   string
+	result resolutionResult
 }
 
 var resolvers = map[string]languageResolver{
@@ -89,7 +102,9 @@ var resolvers = map[string]languageResolver{
 		resolveType: func(index *resolverIndex, source Source, owner model.Type, reference string, _, _ bool) resolutionResult {
 			return index.resolveCSharpType(source, owner, reference)
 		},
-		prepareTypes: (*resolverIndex).csharpClassifyBases,
+		prepareTypes:     (*resolverIndex).csharpClassifyBases,
+		importReferences: (*resolverIndex).resolveCSharpAliasArguments,
+		expandAlias:      (*resolverIndex).expandCSharpAlias,
 	},
 	langspec.TypeScript.Name: {
 		resolveImport: (*resolverIndex).resolveTypeScriptImport,

@@ -161,8 +161,10 @@ func relationshipSnapshot(snapshot gitsnapshot.Snapshot, analysis *sourceAnalysi
 		for _, declaration := range types {
 			// Go methods in another file of the package are receiver-only parts
 			// of one type, and C# partial types have several parts; Finalize
-			// merges them, so they are not second declarations.
-			if declaration.ReceiverOnly || declaration.Partial {
+			// merges them, so they are not second declarations. Namesakes,
+			// C# types of conditional branches and file-local types, may
+			// share a name as in class diagrams; the report joins their edges.
+			if declaration.ReceiverOnly || declaration.Partial || declaration.Namesake {
 				continue
 			}
 			name := declaration.QualifiedName()
