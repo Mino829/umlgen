@@ -515,7 +515,13 @@ func build(types, known []model.Type, explain bool, resolve func(model.Type, str
 				if explain {
 					parameterMember = parameter.Name + " of " + member
 				}
-				add(methodOwner, language, parameter.TypeReferenceText, Parameter, method.Name+"("+parameter.Name+")", Multiplicity(language, parameter.Type), Evidence{
+				multiplicity := Multiplicity(language, parameter.Type)
+				if language == langspec.Python && strings.HasPrefix(parameter.Name, "*") {
+					// *args and **kwargs annotate each of any number of values,
+					// like a Kotlin vararg or a Java X... parameter.
+					multiplicity = "*"
+				}
+				add(methodOwner, language, parameter.TypeReferenceText, Parameter, method.Name+"("+parameter.Name+")", multiplicity, Evidence{
 					Member: parameterMember, Type: parameter.Type, Source: method.Source, Line: parameter.Line,
 				})
 			}

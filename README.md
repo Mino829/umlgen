@@ -1222,7 +1222,7 @@ umlgen class . --language python --focus shop.service.orders.OrderService --expl
 - class本体の注釈付き属性（dataclassのfieldを含む）はインスタンス属性、`ClassVar[...]`と注釈の無いclass属性はstaticとして表示します。`Final[...]`は中の型を表示し、`InitVar`・`KW_ONLY`は属性にしません。
 - メソッド内の`self.x: Foo = ...`は注釈どおりの属性です。`self.x = Foo()`（大文字で始まるclassの呼び出し）と、注釈付きの引数をそのまま代入する`self.x = repo`は推定（Inferred）の属性として表示し、`--explain`・関係レポート・package図では推定として区別します。`self.a, self.b = A(), B()`のようなタプル代入は左右を位置で対応付けます。同じ属性へ異なる型を代入する場合と、`make_repo()`のような関数呼び出しは型を付けません。
 - `@staticmethod`・`@classmethod`はstaticメソッド（`self`／`cls`は引数に含めない）、`@property`・`@cached_property`は属性、`@abstractmethod`はabstractメソッドです。`@overload`の宣言とsetter／deleterは重ねて表示しません。`__init__`はコンストラクター、`_name`はprotected、`__name`（dunderを除く）はprivateです。
-- `Optional[X]`・`Union[X, None]`・`X | None`は多重度`0..1`、`list[X]`・`List[X]`・`Sequence[X]`・`set[X]`・`tuple[X, ...]`・`dict[K, X]`などは`*`です（`list[X] | None`・`Optional[list[X]]`は`*`）。`'Foo'`のような文字列の前方参照は引用符を外して解決し、`Annotated[X, ...]`は`X`として表示します。
+- `Optional[X]`・`Union[X, None]`・`X | None`は多重度`0..1`、`list[X]`・`List[X]`・`Sequence[X]`・`set[X]`・`tuple[X, ...]`・`dict[K, X]`などは`*`です（`list[X] | None`・`Optional[list[X]]`は`*`）。`*args: X`・`**kwargs: X`の引数も`*`です。`'Foo'`のような文字列の前方参照は引用符を外して解決し、`Annotated[X, ...]`は`X`として表示します。
 - `Literal["Foo"]` の引数は値なので関係線を作りません。型の前方参照 `"Foo"` は従来どおり解決します。
 - 入れ子のclassは`Outer.Inner`として表示します。
 

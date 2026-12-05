@@ -1,6 +1,7 @@
 package relations
 
 import (
+	"maps"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -439,5 +440,24 @@ func TestParameterScopesApplyToIndexesResolversAndDiagnostics(t *testing.T) {
 		if diagnostic.Status != StatusOutsideDiagram || (diagnostic.Target != "app.T" && diagnostic.Target != "app.Q") {
 			t.Fatalf("parameter produced an unresolved/outside diagnostic: %#v", diagnostic)
 		}
+	}
+}
+
+// A Python *args or **kwargs annotation types each of any number of values.
+func TestPythonVariadicParametersAreMany(t *testing.T) {
+	types := []model.Type{
+		{Package: "m", Name: "Point", Source: "m.py"},
+		{Package: "m", Name: "Shape", Source: "m.py", Methods: []model.Method{{
+			Name: "add", Source: "m.py",
+			Parameters: []model.Parameter{{Name: "*points", Type: "Point"}, {Name: "**named", Type: "Point"}, {Name: "origin", Type: "Point"}},
+		}}},
+	}
+	got := map[string]string{}
+	for _, relation := range Analyze(Input{Types: types}, false).Relations {
+		got[relation.Label] = relation.Multiplicity
+	}
+	want := map[string]string{"add(*points)": "*", "add(**named)": "*", "add(origin)": "1"}
+	if !maps.Equal(got, want) {
+		t.Fatalf("multiplicities = %v, want %v", got, want)
 	}
 }
