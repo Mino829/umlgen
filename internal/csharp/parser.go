@@ -21,7 +21,7 @@ import (
 )
 
 // SchemaVersion identifies the persisted C# source-unit syntax model.
-const SchemaVersion = "csharp-tree-sitter-v7"
+const SchemaVersion = "csharp-tree-sitter-v8"
 
 // Diagnostic codes for syntax the parser records but does not apply.
 const (
@@ -411,12 +411,7 @@ func (p *fileParser) typeDeclaration(node *sitter.Node, namespace string, enclos
 			parameterList = child
 		}
 	}
-	if t.Kind == model.Record {
-		// Positional record parameters declare public properties.
-		for _, parameter := range p.parameters(parameterList, nil) {
-			t.Fields = append(t.Fields, model.Field{Name: parameter.Name, Type: parameter.Type, Visibility: model.Public, Source: p.path, Line: parameter.Line})
-		}
-	} else if node.Kind() == "delegate_declaration" {
+	if node.Kind() == "delegate_declaration" {
 		// A delegate type is a sealed class whose Invoke method has the
 		// delegate's signature.
 		t.Stereotypes = append(t.Stereotypes, "delegate")
@@ -426,13 +421,18 @@ func (p *fileParser) typeDeclaration(node *sitter.Node, namespace string, enclos
 		}
 		t.Methods = append(t.Methods, invoke)
 	} else if parameterList != nil {
-		// A class or struct primary constructor; its parameters are captured
-		// values, not members.
+		parameters := p.parameters(parameterList, nil)
 		t.Methods = append(t.Methods, model.Method{
 			Name: t.Name, Constructor: true, Visibility: model.Public,
-			Parameters: p.parameters(parameterList, nil), Source: p.path, Line: line(parameterList),
+			Parameters: parameters, Source: p.path, Line: line(parameterList),
 			TypeParameterNames: t.TypeParameterNames,
 		})
+		if t.Kind == model.Record {
+			// Only positional records also declare public properties.
+			for _, parameter := range parameters {
+				t.Fields = append(t.Fields, model.Field{Name: parameter.Name, Type: parameter.Type, Visibility: model.Public, Source: p.path, Line: parameter.Line})
+			}
+		}
 	}
 	var nested []*sitter.Node
 	if body := node.ChildByFieldName("body"); body != nil {
@@ -763,7 +763,12 @@ func (p *fileParser) parameters(list *sitter.Node, signature *strings.Builder) [
 				}
 			}
 		}
-		signature.WriteString(typeName)
+		// Tuple labels are display text, not part of a parameter's type identity.
+		if strings.Contains(typeName, ": ") {
+			writeType(signature, typ, nil, p.source, false)
+		} else {
+			signature.WriteString(typeName)
+		}
 	}
 	var pendingType *sitter.Node
 	for i := uint(0); i < list.ChildCount(); i++ {
@@ -861,20 +866,19 @@ func hasToken(node *sitter.Node, token string) bool {
 	return false
 }
 
-// renderType spells a type from its syntax: comments and tuple element names
-// are dropped, the global:: qualifier is removed and spacing is normalized,
-// as in Dictionary<string, (int, Order)>.
+// renderType spells a type from its syntax, dropping comments and global::,
+// normalizing spacing and retaining tuple labels as in (Count: int, Last: Item).
 func renderType(node *sitter.Node, source []byte) string {
 	if node == nil {
 		return ""
 	}
 	var text strings.Builder
-	writeType(&text, node, nil, source)
+	writeType(&text, node, nil, source, true)
 	return strings.TrimSpace(text.String())
 }
 
 // writeType appends node's spelling; next is the sibling that follows node.
-func writeType(text *strings.Builder, node, next *sitter.Node, source []byte) {
+func writeType(text *strings.Builder, node, next *sitter.Node, source []byte, tupleLabels bool) {
 	if node == nil {
 		return
 	}
@@ -882,11 +886,17 @@ func writeType(text *strings.Builder, node, next *sitter.Node, source []byte) {
 	case "comment":
 		return
 	case "tuple_element":
-		writeType(text, node.ChildByFieldName("type"), nil, source)
+		if tupleLabels {
+			if name := node.ChildByFieldName("name"); name != nil {
+				text.WriteString(name.Utf8Text(source))
+				text.WriteString(": ")
+			}
+		}
+		writeType(text, node.ChildByFieldName("type"), nil, source, tupleLabels)
 		return
 	case "alias_qualified_name":
 		if alias := node.ChildByFieldName("alias"); alias != nil && alias.Utf8Text(source) == "global" {
-			writeType(text, node.ChildByFieldName("name"), nil, source)
+			writeType(text, node.ChildByFieldName("name"), nil, source, tupleLabels)
 			return
 		}
 	}
@@ -911,7 +921,7 @@ func writeType(text *strings.Builder, node, next *sitter.Node, source []byte) {
 		if i+1 < len(children) {
 			following = &children[i+1]
 		}
-		writeType(text, &children[i], following, source)
+		writeType(text, &children[i], following, source, tupleLabels)
 	}
 }
 

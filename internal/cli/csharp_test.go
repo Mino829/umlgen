@@ -39,6 +39,38 @@ func TestCSharpFixtureGoldenDiagrams(t *testing.T) {
 	csharpGolden(t, packageCLIRead(t, packageOutput), "package-diagram.puml")
 }
 
+func TestCSharpPrimaryConstructorsAndNamedTuples(t *testing.T) {
+	root := t.TempDir()
+	packageCLIWrite(t, filepath.Join(root, "Order.cs"), `namespace Shop;
+public record Order(Guid Id, string Name);
+public struct Cursor(int offset) { }
+public class Item { }
+public class Count { }
+public class Report {
+    public (int Count, Item Last) Summary() => default;
+    public (Item?, (int Count, Item Last) Details)[] History() => default;
+}
+`)
+	output := filepath.Join(t.TempDir(), "class.puml")
+	packageCLISuccess(t, "class", root, "--no-cache", "-o", output)
+	diagram := packageCLIRead(t, output)
+	for _, want := range []string{
+		"    +Id: Guid\n    +Name: string\n    +Order(Id: Guid, Name: string)\n",
+		"    +Cursor(offset: int)\n  }\n",
+		"    +Summary(): <U+0028>Count<U+003A> int<U+002C> Last<U+003A> Item<U+0029>\n",
+		"    +History(): <U+0028>Item<U+003F><U+002C> Details<U+003A> <U+0028>Count<U+003A> int<U+002C> Last<U+003A> Item<U+0029><U+0029><U+005B><U+005D>\n",
+		`T_Shop_Report ..> "1" T_Shop_Item`,
+		`T_Shop_Report ..> "*" T_Shop_Item`,
+	} {
+		if !strings.Contains(diagram, want) {
+			t.Errorf("class diagram lacks %q:\n%s", want, diagram)
+		}
+	}
+	if strings.Contains(diagram, ` ..> "1" T_Shop_Count`) || strings.Contains(diagram, ` ..> "*" T_Shop_Count`) {
+		t.Errorf("tuple label produced a relationship:\n%s", diagram)
+	}
+}
+
 func TestCSharpClassExplainAndFocus(t *testing.T) {
 	project := filepath.Join(csharpFixture, "project")
 	output := filepath.Join(t.TempDir(), "focus.puml")
@@ -72,7 +104,7 @@ func TestCSharpComponentDiagram(t *testing.T) {
 	for _, want := range []string{
 		`component "Application\n2 source packages" as C0`,
 		`component "Domain\n2 source packages" as C1`,
-		"C0 --> C1 : source package dependencies\\ntype records 4; import declarations 3",
+		"C0 --> C1 : source package dependencies\\ntype records 5; import declarations 3",
 		"C2 --> C0 : source package dependencies\\ntype records 1; import declarations 1",
 		// The global using directive binds Order, but is no import.
 		"C2 --> C1 : source package dependencies\\ntype records 2; import declarations 0",

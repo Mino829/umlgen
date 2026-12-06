@@ -12,9 +12,9 @@ package "Shop<U+002E>Infrastructure" as PKG_4 {
 }
 PKG_0 --> PKG_1 : types=2; imports=2
 PKG_0 --> PKG_3 : types=3; imports=2
-PKG_1 --> PKG_3 : types=1; imports=1
+PKG_1 --> PKG_3 : types=2; imports=1
 PKG_2 --> PKG_3 : types=1; imports=1
-PKG_3 --> PKG_2 : types=1; imports=1
+PKG_3 --> PKG_2 : types=2; imports=1
 PKG_4 --> PKG_1 : types=1; imports=1
 PKG_4 --> PKG_3 : types=2; imports=0
 
@@ -25,7 +25,7 @@ Visible: 5 packages, 7 dependencies; hidden: 2 packages, 2 dependencies
 Type relation selection: all
 External import paths: hidden; existence/types/build compatibility unverified
 Cycle analysis: off (not analyzed)
-Selected-scope diagnostics: unresolved=23; ambiguous=0; syntax failures=0; read failures=0; unsupported=0
+Selected-scope diagnostics: unresolved=24; ambiguous=0; syntax failures=0; read failures=0; unsupported=0
 Incomplete/unresolved analysis is not evidence of absent dependencies
 Solid arrows have declaration/import proof; dashed arrows are inferred-only
 Source model only: not compilation, Go import-cycle validation, or runtime behavior
