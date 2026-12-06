@@ -25,6 +25,24 @@ python3 scripts/measure-accuracy.py --binary /tmp/umlgen --work-dir /tmp/umlgen-
 | Type aliases | 構造体・クラスでない型エイリアスへの参照（未解決とは分けて数える） |
 | Package unresolved／ambiguous | package 図の凡例の診断件数 |
 
+## 基準値との比較・更新
+
+[`scripts/accuracy-baseline.json`](../scripts/accuracy-baseline.json) は、固定したコーパスのプロジェクトごとに、異常終了の有無と Files dropped、Naming project declarations、Package ambiguous、Relations の基準値を記録します。初期値は `4ac18c7` のビルドで全 12 プロジェクトを計測した `results.json` に基づきます。
+
+```sh
+python3 scripts/measure-accuracy.py --binary /tmp/umlgen --work-dir /tmp/umlgen-accuracy --check-baseline
+```
+
+class または package が異常終了した場合（終了コード 0 と、解析が不完全なことを示す 3 は除く）、Files dropped・Naming project declarations・Package ambiguous のいずれかが増えた場合、または Relations が 5% を超えて減った場合は終了コード 1 になります。Package ambiguous を計測できなかった場合も失敗します。それ以外は終了コード 0 です。比較結果は標準出力と `results/summary.md` に出ます。基準値とコーパスのプロジェクトが一致しない場合は、計測前にエラーになります。
+
+解析の改善で計測値が変わったら、変更後の umlgen をビルドし直し、計測結果を確認してから `--update-baseline` で基準値を更新します。異常終了した場合や Package ambiguous を計測できなかった場合は、基準値を書き換えません。更新後は `git diff -- scripts/accuracy-baseline.json` で意図した変更だけが含まれることを確認し、`--check-baseline` を再実行します。
+
+```sh
+python3 scripts/measure-accuracy.py --binary /tmp/umlgen --work-dir /tmp/umlgen-accuracy --update-baseline
+```
+
+`--project 名前`（繰り返し指定可）を付けると、指定したプロジェクトだけを計測し、比較または更新します。別のコーパスを使う場合は、対応する基準値ファイルを `--baseline` で指定できます。
+
 ## 修正後の計測（2026-12-06、`98b42e0`。C# は `3c15fc0`）
 
 | Project | Language | Types | Relations | Files dropped | Unresolved (class) | Naming project declarations | Type aliases | Package unresolved | Package ambiguous |
