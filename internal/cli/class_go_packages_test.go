@@ -71,17 +71,34 @@ type Service struct {
 func TestGoClassDiagramShowsExternalEmbeddingsAndUnnamedParameters(t *testing.T) {
 	root := t.TempDir()
 	packageCLIWrite(t, filepath.Join(root, "types.go"), `package sample
-import ("net/http"; "sync")
+import ("io"; "net/http"; "sync")
 type Base struct{}
-type Wrapper struct { http.FileSystem; sync.Mutex; *Base }
+type Wrapper struct {
+	n int; http.FileSystem; m int
+	sync.Mutex
+	*Base
+}
+type RW interface { io.Reader; Close() error }
+type Extended interface { RW }
 type Binder interface { BindBody([]byte, any) error; Ignore(_ string); BindBase(Base) }
 `)
 	output := filepath.Join(t.TempDir(), "diagram.puml")
 	result := packageCLISuccess(t, "class", root, "--language", "go", "--no-cache", "--explain", "--relations", "inheritance,parameter", "--show-relation-labels", "-o", output)
 	diagram := packageCLIRead(t, output)
 	for _, want := range []string{
-		"{field} <U+007B>embedded<U+007D> http<U+002E>FileSystem",
-		"{field} <U+007B>embedded<U+007D> sync<U+002E>Mutex",
+		`class "Wrapper" as T_sample_Wrapper <<struct>> {
+    -n: int
+    {field} <U+007B>embedded<U+007D> http<U+002E>FileSystem
+    -m: int
+    {field} <U+007B>embedded<U+007D> sync<U+002E>Mutex
+  }`,
+		`interface "RW" as T_sample_RW {
+    {field} <U+007B>embedded<U+007D> io<U+002E>Reader
+    +Close(): error
+  }`,
+		`interface "Extended" as T_sample_Extended {
+  }`,
+		"T_sample_RW <|-- T_sample_Extended",
 		"T_sample_Base <|-- T_sample_Wrapper",
 		"+BindBody(<U+005B><U+005D>byte, any): error",
 		"+Ignore(<U+005F>: string)",
@@ -91,15 +108,58 @@ type Binder interface { BindBody([]byte, any) error; Ignore(_ string); BindBase(
 			t.Errorf("class diagram lacks %q:\n%s", want, diagram)
 		}
 	}
-	if strings.Contains(diagram, "embedded<U+007D> <U+002A>Base") {
-		t.Errorf("local embedding was duplicated as a field:\n%s", diagram)
-	}
 	for _, want := range []string{
 		`sample.Wrapper [inheritance, unresolved]: reference="http.FileSystem"`,
 		`sample.Wrapper [inheritance, unresolved]: reference="sync.Mutex"`,
 	} {
 		if !strings.Contains(result.stdout, want) {
 			t.Errorf("explanation lacks %q:\n%s", want, result.stdout)
+		}
+	}
+}
+
+func TestGoClassDiagramShowsTypeSetsWithoutInheritance(t *testing.T) {
+	root := t.TempDir()
+	packageCLIWrite(t, filepath.Join(root, "items.go"), `package sample
+ type Item struct{}
+ func (Item) Mark() {}
+`)
+	packageCLIWrite(t, filepath.Join(root, "constraints.go"), `package sample
+ type Number interface { ~int | ~float64 }
+ type Only interface { Item }
+ type Marked interface { int; ~int; comparable; Mark() }
+ type Derived interface { Marked }
+`)
+	output := filepath.Join(t.TempDir(), "diagram.puml")
+	result := packageCLISuccess(t, "class", root, "--language", "go", "--no-cache", "--explain", "--relations", "inheritance,implementation", "-o", output)
+	diagram := packageCLIRead(t, output)
+	for _, want := range []string{
+		`interface "Number" as T_sample_Number {
+    {field} <U+007B>constraint<U+007D> <U+007E>int <U+007C> <U+007E>float64
+  }`,
+		`interface "Only" as T_sample_Only {
+    {field} <U+007B>constraint<U+007D> Item
+  }`,
+		`interface "Marked" as T_sample_Marked {
+    {field} <U+007B>constraint<U+007D> int
+    {field} <U+007B>constraint<U+007D> <U+007E>int
+    {field} <U+007B>constraint<U+007D> comparable
+    +Mark()
+  }`,
+		"T_sample_Marked <|-- T_sample_Derived",
+	} {
+		if !strings.Contains(diagram, want) {
+			t.Errorf("class diagram lacks %q:\n%s", want, diagram)
+		}
+	}
+	for _, unwanted := range []string{"T_sample_Item <|-- T_sample_Only", "<|.. T_sample_Item"} {
+		if strings.Contains(diagram, unwanted) {
+			t.Errorf("type set created relation %q:\n%s", unwanted, diagram)
+		}
+	}
+	for _, reference := range []string{"~int | ~float64", "Item", "int", "~int", "comparable"} {
+		if strings.Contains(result.stdout, `reference="`+reference+`"`) {
+			t.Errorf("type restriction %q was reported as a relation:\n%s", reference, result.stdout)
 		}
 	}
 }

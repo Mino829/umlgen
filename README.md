@@ -1096,7 +1096,8 @@ annotation宣言とその要素、enum定数、record、generic型パラメー�
 Goの宣言構文は標準ライブラリの`go/parser`から取得します。`go.mod`のmodule path、package、import aliasを使ってプロジェクト内の型を解決します。
 
 - structは`<<struct>>`付きのclassとして表示する
-- 解析対象の型の埋め込みは継承関係として表示する。外部型をstructに埋め込むと`{embedded} http.FileSystem`のようなメンバー行になり、`--explain`では未解決の参照として表示する
+- 解析対象の型の埋め込みは継承関係として表示する。structに埋め込んだ外部型やinterfaceに埋め込んだ外部interfaceは、`{embedded} http.FileSystem`や`{embedded} io.Reader`のようなメンバー行になり、`--explain`では未解決の参照として表示する
+- interfaceの型集合を指定する要素（`~int | ~float64`などのunion、`~int`などの近似型、interfaceではない型、`comparable`）は、継承関係ではなく`{constraint} ~int | ~float64`のようなメンバー行として表示する。型名がinterfaceかどうかの判定は解析対象内の型と組み込み型に限る
 - 名前のない引数は型だけを表示する。`_`は引数名としてそのまま表示する
 - プロジェクト内interfaceのmethod setを満たすstructを実装関係として表示する。シグネチャの型名は各ファイルのimportを使って完全修飾名で比較し、`any`と`interface{}`は同じ型として扱う。型名の解決が曖昧な場合は推定しない
 - slice、array、mapと可変長引数（`...T`）を多重度`*`として表示する
