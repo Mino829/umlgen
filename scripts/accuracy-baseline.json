@@ -1,0 +1,86 @@
+{
+  "CleanArchitecture": {
+    "crashed": false,
+    "files_dropped": 0,
+    "package_ambiguous": 0,
+    "project_name_misses": 0,
+    "relations": 95
+  },
+  "Exposed": {
+    "crashed": false,
+    "files_dropped": 2,
+    "package_ambiguous": 0,
+    "project_name_misses": 60,
+    "relations": 5766
+  },
+  "cobra": {
+    "crashed": false,
+    "files_dropped": 0,
+    "package_ambiguous": 0,
+    "project_name_misses": 0,
+    "relations": 14
+  },
+  "eShop": {
+    "crashed": false,
+    "files_dropped": 0,
+    "package_ambiguous": 0,
+    "project_name_misses": 10,
+    "relations": 758
+  },
+  "excalidraw": {
+    "crashed": false,
+    "files_dropped": 0,
+    "package_ambiguous": 0,
+    "project_name_misses": 39,
+    "relations": 328
+  },
+  "fastapi": {
+    "crashed": false,
+    "files_dropped": 0,
+    "package_ambiguous": 0,
+    "project_name_misses": 50,
+    "relations": 228
+  },
+  "gin": {
+    "crashed": false,
+    "files_dropped": 0,
+    "package_ambiguous": 0,
+    "project_name_misses": 0,
+    "relations": 142
+  },
+  "gson": {
+    "crashed": false,
+    "files_dropped": 0,
+    "package_ambiguous": 0,
+    "project_name_misses": 2,
+    "relations": 357
+  },
+  "nowinandroid": {
+    "crashed": false,
+    "files_dropped": 0,
+    "package_ambiguous": 0,
+    "project_name_misses": 5,
+    "relations": 492
+  },
+  "requests": {
+    "crashed": false,
+    "files_dropped": 0,
+    "package_ambiguous": 0,
+    "project_name_misses": 0,
+    "relations": 80
+  },
+  "spring-petclinic": {
+    "crashed": false,
+    "files_dropped": 0,
+    "package_ambiguous": 0,
+    "project_name_misses": 0,
+    "relations": 48
+  },
+  "typeorm": {
+    "crashed": false,
+    "files_dropped": 0,
+    "package_ambiguous": 0,
+    "project_name_misses": 0,
+    "relations": 2268
+  }
+}
