@@ -120,6 +120,7 @@ var (
 		"NavigableMap", "EnumMap", "ConcurrentMap", "ConcurrentHashMap", "ArrayDeque", "PriorityQueue",
 		"BlockingQueue", "Iterator", "ListIterator",
 	)
+	jvmExtraMapTypes    = set("IdentityHashMap", "WeakHashMap")
 	javaGoOptionalTypes = set("Optional")
 )
 
@@ -154,12 +155,12 @@ var (
 		"Literal", "Final", "ClassVar", "Annotated", "TypeVar", "ParamSpec", "TypeVarTuple",
 		"Generic", "Protocol", "NoReturn", "Never", "Self", "LiteralString", "TypeAlias",
 		"TypeGuard", "TypeIs", "Required", "NotRequired", "ReadOnly", "Unpack", "Concatenate",
-		"DefaultDict", "Deque", "OrderedDict", "Hashable", "Sized",
+		"DefaultDict", "Deque", "OrderedDict", "Hashable", "Sized", "KeysView", "ValuesView", "ItemsView", "ChainMap",
 	}
 	pythonAbstractCollections = []string{
 		"Iterable", "Iterator", "Sequence", "MutableSequence", "Mapping", "MutableMapping",
 		"Collection", "Set", "MutableSet", "Generator", "AsyncGenerator", "AsyncIterable",
-		"AsyncIterator", "Awaitable", "Coroutine", "Callable", "Hashable", "Sized",
+		"AsyncIterator", "Awaitable", "Coroutine", "Callable", "Hashable", "Sized", "KeysView", "ValuesView", "ItemsView",
 	}
 	pythonBuiltinNames = []string{
 		"int", "float", "complex", "str", "bytes", "bytearray", "bool", "object", "None",
@@ -170,13 +171,14 @@ var (
 		set(pythonTypingNames...), qualified("typing.", pythonTypingNames),
 		qualified("typing_extensions.", pythonTypingNames),
 		qualified("collections.abc.", pythonAbstractCollections),
-		set("deque", "defaultdict", "collections.deque", "collections.defaultdict", "collections.OrderedDict"),
+		set("deque", "defaultdict", "collections.deque", "collections.defaultdict", "collections.OrderedDict", "collections.ChainMap"),
 	)
 	pythonCollectionTypes = set(
 		"list", "List", "set", "Set", "frozenset", "FrozenSet", "tuple", "Tuple", "dict", "Dict",
 		"Sequence", "MutableSequence", "Mapping", "MutableMapping", "Iterable", "Iterator",
 		"Collection", "AbstractSet", "MutableSet", "Generator", "AsyncIterable", "AsyncIterator",
 		"AsyncGenerator", "deque", "Deque", "defaultdict", "DefaultDict", "OrderedDict",
+		"KeysView", "ValuesView", "ItemsView", "ChainMap",
 	)
 )
 
@@ -194,7 +196,7 @@ var (
 		PackageSeparator:    ".",
 		InheritsMemberTypes: true,
 		BuiltinTypes:        javaGoBuiltinTypes,
-		CollectionTypes: union(javaGoCollectionTypes, set(
+		CollectionTypes: union(javaGoCollectionTypes, jvmExtraMapTypes, set(
 			"AbstractMap", "AbstractList", "AbstractSet", "AbstractCollection", "AbstractQueue", "AbstractSequentialList",
 		)),
 		OptionalTypes:   javaGoOptionalTypes,
@@ -286,7 +288,7 @@ var (
 			"BooleanArray", "ByteArray", "ShortArray", "IntArray", "LongArray", "FloatArray", "DoubleArray", "CharArray",
 			"UByteArray", "UShortArray", "UIntArray", "ULongArray", "dynamic", "in", "out", "suspend",
 		),
-		CollectionTypes: union(javaGoCollectionTypes, set(
+		CollectionTypes: union(javaGoCollectionTypes, jvmExtraMapTypes, set(
 			"Array", "MutableIterable", "MutableCollection", "MutableList", "MutableSet", "MutableMap",
 			"Sequence", "MutableIterator", "MutableListIterator",
 		)),

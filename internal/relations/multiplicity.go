@@ -101,17 +101,29 @@ func (p painter) paint(lo, hi int) {
 		}
 		return
 	}
+	if p.language == langspec.Go {
+		if p.text[lo] == '*' {
+			p.paint(lo+1, hi)
+			return
+		}
+		if strings.HasPrefix(text, "func(") {
+			open := lo + len("func")
+			if close := p.matchingClose(open, hi); close >= 0 {
+				p.paint(open, close+1)
+				p.paint(close+1, hi)
+				return
+			}
+		}
+	}
 	switch {
 	case p.bracketed(lo, hi):
-		// A TypeScript tuple holds one value of each element type; a Python
-		// parameter list names one type per parameter.
 		for _, element := range p.split(lo+1, hi-1, ',') {
 			p.paint(element[0], element[1])
 		}
 		return
 	case strings.HasSuffix(text, "[]"), strings.HasSuffix(text, "..."), strings.HasPrefix(text, "..."),
 		strings.HasPrefix(text, "[]"), strings.HasPrefix(text, "map["), strings.HasPrefix(text, "["),
-		strings.HasSuffix(text, ",]"):
+		p.language != langspec.Python && strings.HasSuffix(text, ",]"):
 		p.fill(lo, hi, "*")
 		return
 	}
@@ -141,6 +153,11 @@ func (p painter) paint(lo, hi int) {
 			own = Multiplicity(p.language, string(p.text[arguments[0][0]:arguments[0][1]]))
 		}
 		p.fill(lo, hi, own)
+	case p.language == langspec.Python && isPythonTuple(base):
+		if p.variadicTuple(arguments) {
+			p.fill(lo, hi, "*")
+			return
+		}
 	case p.language.IsCollectionType(base):
 		p.fill(lo, hi, "*")
 		return
@@ -199,11 +216,27 @@ func (p painter) unionMembers(lo, hi int) ([][2]int, bool) {
 	return nil, false
 }
 
-// bracketed reports whether text[lo:hi] is one bracketed list: a TypeScript
-// tuple or the parameter list of a Python Callable.
+func isPythonTuple(name string) bool {
+	return name == "tuple" || name == "Tuple"
+}
+
+func (p painter) variadicTuple(arguments [][2]int) bool {
+	if len(arguments) > 0 && arguments[len(arguments)-1][0] == arguments[len(arguments)-1][1] {
+		arguments = arguments[:len(arguments)-1]
+	}
+	return len(arguments) == 2 && string(p.text[arguments[1][0]:arguments[1][1]]) == "..."
+}
+
+// bracketed reports whether text[lo:hi] is a single tuple or parameter list.
 func (p painter) bracketed(lo, hi int) bool {
-	return (p.language == langspec.TypeScript || p.language == langspec.Python) &&
-		p.text[lo] == '[' && p.matchingClose(lo, hi) == hi-1
+	switch p.language {
+	case langspec.TypeScript, langspec.Python:
+		return p.text[lo] == '[' && p.matchingClose(lo, hi) == hi-1
+	case langspec.CSharp, langspec.Go:
+		return p.text[lo] == '(' && p.matchingClose(lo, hi) == hi-1
+	default:
+		return false
+	}
 }
 
 // genericBrackets finds the argument list of text[lo:hi] when it is a name
@@ -228,7 +261,9 @@ func (p painter) matchingClose(open, hi int) int {
 	for i := open; i < hi; i++ {
 		switch r := p.text[i]; r {
 		case '<', '(', '[', '{':
-			depth++
+			if !p.channelArrow(i) {
+				depth++
+			}
 		case '>', ')', ']', '}':
 			if p.arrow(i) {
 				continue
@@ -246,6 +281,10 @@ func (p painter) arrow(i int) bool {
 	return p.text[i] == '>' && i > 0 && (p.text[i-1] == '=' || p.text[i-1] == '-')
 }
 
+func (p painter) channelArrow(i int) bool {
+	return p.language == langspec.Go && p.text[i] == '<' && i+1 < len(p.text) && p.text[i+1] == '-'
+}
+
 // split divides text[lo:hi] at separator outside brackets, giving the trimmed
 // span of each part.
 func (p painter) split(lo, hi int, separator rune) [][2]int {
@@ -254,7 +293,9 @@ func (p painter) split(lo, hi int, separator rune) [][2]int {
 	for i := lo; i < hi; i++ {
 		switch r := p.text[i]; {
 		case r == '<' || r == '(' || r == '[' || r == '{':
-			depth++
+			if !p.channelArrow(i) {
+				depth++
+			}
 		case r == '>' || r == ')' || r == ']' || r == '}':
 			if !p.arrow(i) {
 				depth--

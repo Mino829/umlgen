@@ -344,6 +344,8 @@ class Catalog(
     val deque: kotlin.collections.ArrayDeque<Item>,
     val hashed: HashMap<String, Item>,
     val linked: LinkedHashMap<String, Item>,
+    val identity: IdentityHashMap<Item, Int>,
+    val weak: java.util.WeakHashMap<String, Item>,
     val set: HashSet<Item>,
     val ordered: LinkedHashSet<Item>,
     val list: ArrayList<Item>,
@@ -358,7 +360,7 @@ class Catalog(
 		}
 	}
 	want := map[string]string{"namesake p.Sequence": "*"}
-	for _, field := range []string{"concurrent", "tree", "deque", "hashed", "linked", "set", "ordered", "list", "sequence", "namesake"} {
+	for _, field := range []string{"concurrent", "tree", "deque", "hashed", "linked", "identity", "weak", "set", "ordered", "list", "sequence", "namesake"} {
 		want[field+" p.Item"] = "*"
 	}
 	if !reflect.DeepEqual(got, want) {

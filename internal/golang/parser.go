@@ -22,7 +22,7 @@ import (
 	sourcefiles "github.com/Mino829/umlgen/internal/scanner"
 )
 
-const SchemaVersion = "go-ast-v10"
+const SchemaVersion = "go-ast-v11"
 
 func ParseFile(path string) (*model.SourceUnit, error) {
 	source, err := sourcefiles.ReadSource(path)
@@ -242,59 +242,126 @@ func parseResults(fields *ast.FieldList, fset *token.FileSet) (string, string) {
 			references = append(references, reference)
 		}
 	}
+	if len(result) == 1 {
+		if masked {
+			return result[0], references[0]
+		}
+		return result[0], ""
+	}
 	text := ""
 	if masked {
-		text = strings.Join(references, " ")
-	}
-	if len(result) == 1 {
-		return result[0], text
+		text = "(" + strings.Join(references, ", ") + ")"
 	}
 	return "(" + strings.Join(result, ", ") + ")", text
 }
 
-// referenceText returns the names of the types expression refers to, space
-// separated, when its displayed text also holds names that denote no type:
-// parameter and result names of function types, field names and tags of
-// struct types, method names of interface types and array lengths. Composite
-// type literals contribute their keyword, so the text is never empty. It
-// returns "" when the displayed text names types only.
+// referenceText omits names that are not type references (field, method,
+// parameter and result names, tags, and array lengths) without flattening the
+// type's structure. It returns "" when the display spelling needs no masking.
 func referenceText(expression ast.Expr) string {
-	var names []string
 	masked := false
-	var visit func(ast.Node) bool
-	visit = func(node ast.Node) bool {
+	ast.Inspect(expression, func(node ast.Node) bool {
 		switch node := node.(type) {
 		case *ast.Field:
 			masked = masked || len(node.Names) != 0 || node.Tag != nil
-			ast.Inspect(node.Type, visit)
-			return false
 		case *ast.ArrayType:
-			if node.Len != nil {
-				masked = true
-				ast.Inspect(node.Elt, visit)
-				return false
-			}
-		case *ast.FuncType:
-			names = append(names, "func")
-		case *ast.StructType:
-			names = append(names, "struct")
-		case *ast.InterfaceType:
-			names = append(names, "interface")
-		case *ast.SelectorExpr:
-			if qualifier, ok := node.X.(*ast.Ident); ok {
-				names = append(names, qualifier.Name+"."+node.Sel.Name)
-			}
-			return false
-		case *ast.Ident:
-			names = append(names, node.Name)
+			masked = masked || node.Len != nil
 		}
-		return true
-	}
-	ast.Inspect(expression, visit)
+		return !masked
+	})
 	if !masked {
 		return ""
 	}
-	return strings.Join(names, " ")
+	var text strings.Builder
+	writeReferenceType(&text, expression)
+	return text.String()
+}
+
+func writeReferenceType(text *strings.Builder, expression ast.Expr) {
+	switch node := expression.(type) {
+	case *ast.Ident:
+		text.WriteString(node.Name)
+	case *ast.SelectorExpr:
+		writeReferenceType(text, node.X)
+		text.WriteByte('.')
+		text.WriteString(node.Sel.Name)
+	case *ast.StarExpr:
+		text.WriteByte('*')
+		writeReferenceType(text, node.X)
+	case *ast.ArrayType:
+		text.WriteString("[]")
+		writeReferenceType(text, node.Elt)
+	case *ast.MapType:
+		text.WriteString("map[")
+		writeReferenceType(text, node.Key)
+		text.WriteByte(']')
+		writeReferenceType(text, node.Value)
+	case *ast.ChanType:
+		switch node.Dir {
+		case ast.SEND:
+			text.WriteString("chan<- ")
+		case ast.RECV:
+			text.WriteString("<-chan ")
+		default:
+			text.WriteString("chan ")
+		}
+		writeReferenceType(text, node.Value)
+	case *ast.Ellipsis:
+		text.WriteString("...")
+		writeReferenceType(text, node.Elt)
+	case *ast.IndexExpr:
+		writeReferenceType(text, node.X)
+		text.WriteByte('[')
+		writeReferenceType(text, node.Index)
+		text.WriteByte(']')
+	case *ast.IndexListExpr:
+		writeReferenceType(text, node.X)
+		text.WriteByte('[')
+		for i, argument := range node.Indices {
+			if i > 0 {
+				text.WriteByte(',')
+			}
+			writeReferenceType(text, argument)
+		}
+		text.WriteByte(']')
+	case *ast.FuncType:
+		text.WriteString("func(")
+		writeReferenceFields(text, node.Params, ',')
+		text.WriteByte(')')
+		if node.Results != nil {
+			text.WriteString(" (")
+			writeReferenceFields(text, node.Results, ',')
+			text.WriteByte(')')
+		}
+	case *ast.StructType:
+		text.WriteString("struct{")
+		writeReferenceFields(text, node.Fields, ';')
+		text.WriteByte('}')
+	case *ast.InterfaceType:
+		text.WriteString("interface{")
+		writeReferenceFields(text, node.Methods, ';')
+		text.WriteByte('}')
+	case *ast.ParenExpr:
+		text.WriteByte('(')
+		writeReferenceType(text, node.X)
+		text.WriteByte(')')
+	case *ast.UnaryExpr:
+		text.WriteString(node.Op.String())
+		writeReferenceType(text, node.X)
+	case *ast.BinaryExpr:
+		writeReferenceType(text, node.X)
+		text.WriteString(node.Op.String())
+		writeReferenceType(text, node.Y)
+	}
+}
+
+func writeReferenceFields(text *strings.Builder, fields *ast.FieldList, separator byte) {
+	for i, field := range fields.List {
+		if i > 0 {
+			text.WriteByte(separator)
+		}
+		writeReferenceType(text, field.Type)
+	}
 }
 
 func parseImports(file *ast.File, fset *token.FileSet) []model.Import {

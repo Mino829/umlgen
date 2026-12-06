@@ -320,6 +320,48 @@ class Holder:
 	}
 }
 
+func TestTupleAndCollectionViewMultiplicities(t *testing.T) {
+	unit := parse(t, `
+from collections import ChainMap
+from collections.abc import KeysView
+from typing import Tuple, ValuesView, ItemsView
+
+class Scope: pass
+class Route: pass
+class Counter: pass
+class Holder:
+    fixed: tuple[Scope, Route | None]
+    qualified: typing.Tuple[Scope, list[Route]]
+    single: tuple[Scope,]
+    variadic: Tuple[Route, ...]
+    builtin_variadic: tuple[Scope, ...]
+    keys: KeysView[Scope]
+    values: ValuesView[Route]
+    items: ItemsView[Scope, Route]
+    chain: ChainMap[str, Route]
+    counter: Counter[Scope]
+`)
+	got := map[string]string{}
+	for _, relation := range relations.Analyze(relations.Input{Types: Finalize(unit.Types)}, false).Relations {
+		if relation.Kind == relations.Field {
+			got[relation.Label+"->"+relation.To] = relation.Multiplicity
+		}
+	}
+	scope := typeNamed(t, unit, "Scope").QualifiedName()
+	route := typeNamed(t, unit, "Route").QualifiedName()
+	counter := typeNamed(t, unit, "Counter").QualifiedName()
+	want := map[string]string{
+		"fixed->" + scope: "1", "fixed->" + route: "0..1",
+		"qualified->" + scope: "1", "qualified->" + route: "*",
+		"single->" + scope: "1", "variadic->" + route: "*", "builtin_variadic->" + scope: "*",
+		"keys->" + scope: "*", "values->" + route: "*", "items->" + scope: "*", "items->" + route: "*", "chain->" + route: "*",
+		"counter->" + counter: "1", "counter->" + scope: "1",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("field relations = %v, want %v", got, want)
+	}
+}
+
 func TestMultiplicity(t *testing.T) {
 	for text, want := range map[string]string{
 		"Item": "1", "Optional[Item]": "0..1", "Item | None": "0..1", "None | Item": "0..1",
