@@ -201,7 +201,7 @@ func analyzePackageSnapshot(snapshot gitsnapshot.Snapshot, targets []string, o p
 			if analysis.parser.Spec().ModulePackages() {
 				context = parsed.Unit.PackageContext
 			}
-			sources = append(sources, packagegraph.Source{Context: context, Unit: parsed.Unit})
+			sources = append(sources, packagegraph.Source{Context: context, Unit: parsed.Unit, Language: analysis.parser.Name()})
 		}
 	}
 	result.report.Scope.Files = result.files
@@ -232,11 +232,12 @@ func (a *sourceAnalysis) parseSnapshotSource(path string, content []byte) (parse
 	if a.verbose {
 		textsafe.Fprintf(a.stdout, "Parsing Git source: %s\n", path)
 	}
-	if a.cache == nil {
+	cache := a.caches[language.ForPath(a.parser, path).Name()]
+	if cache == nil {
 		parsed.Unit, parsed.Err = a.parser.ParseSource(path, content)
 		return parsed
 	}
-	cached, err := a.cache.ParseSource(path, content)
+	cached, err := cache.ParseSource(path, content)
 	parsed.Unit, parsed.Err = cached.Unit, err
 	if cached.Hit {
 		a.hits++

@@ -226,7 +226,7 @@ func validateProjectionSource(source packagegraph.Graph, modules []Module) (map[
 }
 
 func matchesPackage(id packagegraph.PackageID, selector Selector, modules map[string]Module, roots *rootIdentities) bool {
-	if id.Language != selector.Language {
+	if !langspec.SharePackages(id.Language, selector.Language) {
 		return false
 	}
 	if selector.PackagePrefix != "" {

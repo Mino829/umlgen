@@ -29,9 +29,9 @@ jobs:
 
 導入直後の試用では`@main`を利用できます。本運用ではumlgenのリリースタグ、または変更されない完全なcommit SHAへ固定してください。
 
-Goでは`language: go`を指定します。`source`は対象ソースの場所に合わせます（リポジトリ全体なら`.`）。`main`の既定CLI v0.9.0はJava、Go、C#、TypeScript、Kotlin、Pythonに対応します。`@v0.9.0`でworkflowを固定した場合は、そのタグ内の既定CLIは旧版のため、`umlgen-version: v0.9.0`も指定してください。
+Goでは`language: go`を指定します。`source`は対象ソースの場所に合わせます（リポジトリ全体なら`.`）。`main`の既定CLI v0.9.0はJava、Go、C#、TypeScript、Kotlin、Pythonに対応します。JavaとKotlinを一緒に解析するには`language: jvm`を指定し、`umlgen-version`にv0.9.0より新しいリリースを指定してください。`@v0.9.0`でworkflowを固定した場合は、そのタグ内の既定CLIは旧版のため、`umlgen-version: v0.9.0`も指定してください。
 
-C#では`*.g.cs`・`*.g.i.cs`・`*.Designer.cs`・`*.AssemblyInfo.cs`・`*.AssemblyAttributes.cs`だけの変更はソース変更として扱いません。Kotlinでは`.kt`を対象とし、`build.gradle.kts`などの`*.kts`は対象外です。JavaとKotlinが混在するリポジトリでは、言語ごとにworkflowを呼び出してください。
+C#では`*.g.cs`・`*.g.i.cs`・`*.Designer.cs`・`*.AssemblyInfo.cs`・`*.AssemblyAttributes.cs`だけの変更はソース変更として扱いません。`kotlin`と`jvm`ではKotlinの`.kt`を対象とし、`build.gradle.kts`などの`*.kts`は対象外です。
 
 実行後、Actionsのrun summaryに適用条件・比較commit・本文hashを表示し、Artifactsから`umlgen-pr-diff`をダウンロードする。既定の内容は次の5ファイル。
 
@@ -50,7 +50,7 @@ review-scope.json
 | Input | Default | 説明 |
 | --- | --- | --- |
 | `source` | `.` | リポジトリ相対のソースパス |
-| `language` | `java` | `java`、`go`、`csharp`、`typescript`、`kotlin`、`python`のいずれか。自動判定しない |
+| `language` | `java` | `java`、`go`、`csharp`、`typescript`、`kotlin`、`python`、`jvm`のいずれか。`jvm`はJavaとKotlinを一緒に解析し、v0.9.0より新しいCLIが必要。自動判定しない |
 | `depth` | `1` | 変更型から含める関係の深さ |
 | `direction` | `both` | 関係の探索方向：`in`、`out`、`both` |
 | `umlgen-version` | `v0.9.0` | ダウンロードするumlgenのリリースタグ（mainのworkflowの既定値。タグなど古いworkflow refでは明示指定） |

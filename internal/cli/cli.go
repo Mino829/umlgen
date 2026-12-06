@@ -490,7 +490,7 @@ Usage:
 Flags:
       --exclude string      exclude paths or packages (repeatable)
   -f, --format string       output format: plantuml, svg, or png
-      --language string     source language: `+languageChoices()+`
+      --language string     source language: `+languageChoices()+languageGroupNote()+`
       --hide-fields         hide class fields
       --hide-methods        hide class methods
       --hide-private        hide private members

@@ -96,6 +96,10 @@ type Spec struct {
 	// ToolDirectories are directory names whose files are never source inputs
 	// of this language, at any depth below a target, such as virtualenvs.
 	ToolDirectories []string
+	// Members, when non-empty, marks a language group: languages analysed
+	// together in one run because they share one package model. A group's
+	// reference tables are empty; each file keeps the rules of its member.
+	Members []*Spec
 }
 
 // Java and Go have always shared one builtin and multiplicity table, so each
@@ -307,12 +311,57 @@ var (
 	}
 )
 
+// JVM groups Java and Kotlin, which share dotted packages and imports. It is
+// not in the registry: detection, extension lookup and project markers see
+// only the members.
+var JVM = &Spec{
+	Name:                "jvm",
+	DisplayName:         "Java and Kotlin",
+	Extensions:          slices.Concat(Java.Extensions, Kotlin.Extensions),
+	PackageSeparator:    ".",
+	InheritsMemberTypes: true,
+	Members:             []*Spec{Java, Kotlin},
+}
+
 // registry orders languages in help, error text and detection.
 var registry = []*Spec{Java, Go, CSharp, TypeScript, Kotlin, Python}
+
+// groups are the language groups, kept apart from registry.
+var groups = []*Spec{JVM}
 
 // All returns the registered languages in registration order. Callers must
 // not modify the result.
 func All() []*Spec { return registry }
+
+// Groups returns the language groups. Callers must not modify the result.
+func Groups() []*Spec { return groups }
+
+// Covers reports whether s is the language called name or a group containing it.
+func (s *Spec) Covers(name string) bool {
+	if s.Name == name {
+		return true
+	}
+	for _, m := range s.Members {
+		if m.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// SharePackages reports whether packages of languages a and b are one
+// namespace: the names are equal, or one is a group containing the other.
+func SharePackages(a, b string) bool {
+	if a == b {
+		return true
+	}
+	for _, g := range groups {
+		if (g.Name == a && g.Covers(b)) || (g.Name == b && g.Covers(a)) {
+			return true
+		}
+	}
+	return false
+}
 
 // Register adds s until the returned function is called. It lets tests
 // exercise registry-driven plumbing with a language that lacks optional
@@ -324,9 +373,14 @@ func Register(s *Spec) (unregister func()) {
 	}
 }
 
-// ByName returns the language called name, or nil.
+// ByName returns the language or language group called name, or nil.
 func ByName(name string) *Spec {
 	for _, s := range registry {
+		if s.Name == name {
+			return s
+		}
+	}
+	for _, s := range groups {
 		if s.Name == name {
 			return s
 		}
@@ -360,6 +414,9 @@ func ForSource(path string) *Spec {
 
 // MatchesPath reports whether path is a source input of s.
 func (s *Spec) MatchesPath(path string) bool {
+	if len(s.Members) > 0 {
+		return slices.ContainsFunc(s.Members, func(m *Spec) bool { return m.MatchesPath(path) })
+	}
 	lower := strings.ToLower(path)
 	for _, suffix := range s.ExcludedSuffixes {
 		if strings.HasSuffix(lower, suffix) {

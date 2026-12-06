@@ -68,6 +68,23 @@ func TestLoadSupportsGoLanguage(t *testing.T) {
 	}
 }
 
+func TestLoadSupportsJVMLanguageGroup(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".umlgen.yaml")
+	if err := os.WriteFile(path, []byte("language: JVM\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _, err := Load(path, true)
+	if err != nil || cfg.Language != "jvm" {
+		t.Fatalf("language = %q, err = %v", cfg.Language, err)
+	}
+	if err := os.WriteFile(path, []byte("language: jvmx\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := Load(path, true); err == nil {
+		t.Fatal("jvmx was accepted")
+	}
+}
+
 func TestLoadRejectsUnsupportedLanguage(t *testing.T) {
 	path := filepath.Join(t.TempDir(), ".umlgen.yaml")
 	if err := os.WriteFile(path, []byte("language: ruby\n"), 0o644); err != nil {

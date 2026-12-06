@@ -30,7 +30,7 @@ type sourceFileResult struct {
 
 type sourceAnalysis struct {
 	parser           language.Parser
-	cache            *javacache.Cache
+	caches           map[string]*javacache.Cache
 	roots            []string
 	capture, verbose bool
 	stdout, stderr   io.Writer
@@ -66,11 +66,16 @@ func newSourceAnalysis(opts sourceAnalysisOptions, stdout, stderr io.Writer) *so
 		}
 		return a
 	}
-	cache, err := javacache.OpenFor(Version, opts.Parser.Name(), opts.Parser.CacheSchema(), opts.Parser.ParseSource)
-	if err != nil {
-		textsafe.Fprintf(stderr, "Warning: cache disabled: %v\n", err)
-	} else {
-		a.cache = cache
+	for _, member := range language.Members(opts.Parser) {
+		cache, err := javacache.OpenFor(Version, member.Name(), member.CacheSchema(), member.ParseSource)
+		if err != nil {
+			textsafe.Fprintf(stderr, "Warning: cache disabled: %v\n", err)
+			continue
+		}
+		if a.caches == nil {
+			a.caches = make(map[string]*javacache.Cache)
+		}
+		a.caches[member.Name()] = cache
 	}
 	return a
 }
@@ -95,7 +100,7 @@ func (a *sourceAnalysis) parseFile(path string) (parsed sourceFileResult) {
 		}
 		parsed.Captured = true
 	}
-	if a.cache == nil {
+	if cache := a.caches[language.ForPath(a.parser, path).Name()]; cache == nil {
 		if a.capture {
 			parsed.Unit, parsed.Err = a.parser.ParseSource(path, parsed.Content)
 		} else {
@@ -104,9 +109,9 @@ func (a *sourceAnalysis) parseFile(path string) (parsed sourceFileResult) {
 	} else {
 		var result javacache.Result
 		if a.capture {
-			result, parsed.Err = a.cache.ParseSource(path, parsed.Content)
+			result, parsed.Err = cache.ParseSource(path, parsed.Content)
 		} else {
-			result, parsed.Err = a.cache.ParseFile(path)
+			result, parsed.Err = cache.ParseFile(path)
 		}
 		parsed.Unit = result.Unit
 		if result.Hit {
@@ -152,7 +157,7 @@ func (a *sourceAnalysis) reportProjectWarnings(unit *model.SourceUnit, origin st
 }
 
 func (a *sourceAnalysis) reportCache() {
-	if a.verbose && a.cache != nil {
+	if a.verbose && len(a.caches) > 0 {
 		textsafe.Fprintf(a.stdout, "Cache hits: %d, misses: %d\n", a.hits, a.misses)
 	}
 }

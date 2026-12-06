@@ -66,7 +66,7 @@ func OpenFor(
 	// Registered language names are the only directories OpenFor creates under
 	// the root, so Clean never looks into other directories of a shared
 	// UMLGEN_CACHE_DIR.
-	if langspec.ByName(language) == nil {
+	if spec := langspec.ByName(language); spec == nil || spec.Members != nil {
 		return nil, fmt.Errorf("unsupported cache language %q", language)
 	}
 	root, err := RootDir()

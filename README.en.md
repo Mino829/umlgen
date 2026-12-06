@@ -86,9 +86,27 @@ C# support (`--language csharp`, files `*.cs`) reads source syntax and selected 
 
 ### Kotlin notes
 
-Kotlin analyses `.kt` files only (`*.kts` build scripts are skipped). `object`, `companion object`, `data class`, and `value class` get stereotypes; `T?` has multiplicity `0..1`. A supertype with a constructor call (`: Base()`) is inheritance, other class supertypes are interfaces unless the class has no primary constructor or is an `expect` class, in which case analysed declarations decide. A Kotlin Multiplatform `expect` declaration and its `actual` declarations merge into one type. In a mixed Java/Kotlin repository each run analyses one language (`--language` is required when both are found), and Java types referenced from Kotlin stay unresolved; there is no cross-language resolution. In package diagrams, imports of top-level functions, properties, and typealiases, of `object` and `companion object` members, and of enum entries depend on the package or type that qualifies them.
+Kotlin analyses `.kt` files only (`*.kts` build scripts are skipped). `object`, `companion object`, `data class`, and `value class` get stereotypes; `T?` has multiplicity `0..1`. A supertype with a constructor call (`: Base()`) is inheritance, other class supertypes are interfaces unless the class has no primary constructor or is an `expect` class, in which case analysed declarations decide. A Kotlin Multiplatform `expect` declaration and its `actual` declarations merge into one type. In a mixed Java/Kotlin repository, `--language java` or `--language kotlin` analyses one language and types of the other stay unresolved; use `--language jvm` to analyse both together (see [Mixed Java and Kotlin](#mixed-java-and-kotlin---language-jvm)). In package diagrams, imports of top-level functions, properties, and typealiases, of `object` and `companion object` members, and of enum entries depend on the package or type that qualifies them.
 
 In Java and Kotlin, a class body also resolves the nested types that its analysed supertypes declare or inherit (`PrimaryKey` in the body of `class Alias : Table()` becomes `Table.PrimaryKey`); a type's own supertype list does not see the nested types it inherits. Kotlin annotations inside a type (`@UnsafeVariance` in `EntityClass<ID, @UnsafeVariance T>`) are left out of the displayed type and its relations. In package diagrams, a public type supplied by a wildcard import of an analysed package is not ambiguous because of a wildcard import outside the analysis (such as `java.util.*`): two wildcard imports supplying one simple name make its use a compile error.
+
+### Mixed Java and Kotlin (`--language jvm`)
+
+`--language jvm` (display name `Java and Kotlin`) parses `.java` and `.kt` files in one run and draws relations between them: a Kotlin class implementing a Java interface, a Java class extending a Kotlin `open class`, and cross-language fields, parameters, and returns, plus the package dependencies they create.
+
+```bash
+umlgen class . --language jvm
+umlgen package . --language jvm --dependency-source both
+```
+
+- **Commands**: `class`, `package`, and `component`, including `diff` (class, `--diagram package`, `--report relationships`) and `watch` (class and package). `language: jvm` works in `.umlgen.yaml`, in component selectors (a `java` or `kotlin` selector also matches `jvm` packages, and a `jvm` selector matches both), and as the PR workflow `language` input (needs umlgen newer than v0.9.0).
+- **Selection**: `jvm` is a single token. A list such as `--language java,kotlin` is rejected with a hint to use `jvm`. `auto` is unchanged and still picks one language (Java when both are present).
+- **Name resolution**: both languages share the dotted package and import rules, so one type index and one package graph cover both. Each file keeps its own language's rules: Kotlin default imports versus Java's `java.lang`, `import a.B as C`, and Kotlin member and top-level imports (which also bind to Java types and packages). Inherited member types are found across languages.
+- **Multiplicity and builtin types** follow the language of the file that writes the reference: Java `Optional<X>` and Kotlin `X?` are `0..1`, Kotlin `MutableList<X>` is `*`, while `MutableList<X>` in Java is not a collection.
+- **Same name in both languages**: if both declare one qualified name, it is handled like a duplicate within one language (an `ambiguous` package diagnostic across contexts, an `ambiguous type` error in the relationship report).
+- **Output**: class diagrams carry no language marker. `--explain` shows the language of each evidence (`Kotlin class inheritance: ...`, `Java class inheritance: ...`) and `Language: Java and Kotlin`. Package and component nodes are labelled `jvm / <context>`, so package output of a `java` run and a `jvm` run of one repository is not comparable.
+- **Cache**: each file uses the `java` or `kotlin` cache entry, shared with single-language runs.
+- **Not supported**: sequence, activity, and state diagrams (`--language jvm` exits 2: `... diagrams do not support Java and Kotlin sources; supported languages: java and go`). Kotlin file facades (`FooKt`), `@JvmName`, `@JvmStatic`, Kotlin typealiases used from Java, and `java.util.List` versus `kotlin.collections.List` equivalence are not modelled; Java imports of file facades stay unresolved.
 
 ## Installation
 
@@ -385,7 +403,7 @@ jobs:
       source: src/main/java
 ```
 
-The default CLI on `main` is v0.9.0 and supports `java` (default), `go`, `csharp`, `typescript`, `kotlin`, and `python`. If you pin the workflow to `@v0.9.0`, also set `umlgen-version: v0.9.0`, because the workflow at that tag still defaults to the older CLI. Set `umlgen-sha256` to pin the Linux archive when using a non-default CLI version, and prefer a full commit SHA over `@main` for the workflow itself.
+The default CLI on `main` is v0.9.0 and supports `java` (default), `go`, `csharp`, `typescript`, `kotlin`, and `python`, and accepts `jvm` for Java and Kotlin together, which needs a CLI newer than v0.9.0 (set `umlgen-version`). If you pin the workflow to `@v0.9.0`, also set `umlgen-version: v0.9.0`, because the workflow at that tag still defaults to the older CLI. Set `umlgen-sha256` to pin the Linux archive when using a non-default CLI version, and prefer a full commit SHA over `@main` for the workflow itself.
 
 A fenced `umlgen` block in the PR description can narrow the diff with `--include`, `--relations`, `--depth`, and `--direction`. Set `body-filters: false` to ignore PR-body filters. Both diagrams use the comparison merge-base's `.umlgen.yaml`, not the PR head's. See the [GitHub Actions guide](docs/github-actions.md) (Japanese) for all inputs, outputs, and fork security notes.
 

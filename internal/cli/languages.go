@@ -58,6 +58,16 @@ func languageChoices() string {
 	return language.Enumerate(append([]string{"auto"}, language.Names()...), "or")
 }
 
+// languageGroupNote appends the language groups to a languageChoices help
+// value, e.g. "; jvm analyses Java and Kotlin together".
+func languageGroupNote() string {
+	var note string
+	for _, group := range langspec.Groups() {
+		note += "; " + group.Name + " analyses " + group.DisplayName + " together"
+	}
+	return note
+}
+
 // languageList names every registered language in help prose, e.g. "Java or Go".
 func languageList(conjunction string) string {
 	return language.Enumerate(language.DisplayNames(), conjunction)

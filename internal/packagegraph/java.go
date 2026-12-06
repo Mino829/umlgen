@@ -10,10 +10,12 @@ import (
 )
 
 // The Java-style resolvers serve every language whose packages and imports
-// follow Java's dotted rules, currently Java and Kotlin; types are looked up
-// within the source's own language.
+// follow Java's dotted rules, currently Java and Kotlin. Types are looked up
+// in the package namespace of the analysis (Source.packageLanguage), shared by
+// both languages in a jvm run; rules that differ by language (implicit
+// imports, aliases, inherited member types) come from Source.Unit.Language.
 func (i *resolverIndex) resolveJavaImport(source Source, imported model.Import) resolutionResult {
-	language := source.Unit.Language
+	language := source.packageLanguage()
 	var targets []Target
 	if imported.Wildcard {
 		targets = i.javaImportOwners(language, imported)
@@ -53,7 +55,7 @@ func (i *resolverIndex) resolveKotlinImport(source Source, imported model.Import
 	if !ok {
 		return result
 	}
-	targets := i.javaImportOwners(source.Unit.Language, model.Import{Name: owner})
+	targets := i.javaImportOwners(source.packageLanguage(), model.Import{Name: owner})
 	if len(targets) == 0 {
 		return result
 	}
@@ -85,8 +87,9 @@ func (i *resolverIndex) resolveJavaType(source Source, owner model.Type, referen
 // declarations named by scope (outermost first). An empty scope is the
 // compilation unit itself, such as the header of a top-level declaration.
 func (i *resolverIndex) resolveJavaName(source Source, pkg string, scope []string, reference string) resolutionResult {
-	language := source.Unit.Language
-	inherits := langspec.ByName(language).InheritsMemberTypes
+	language := source.packageLanguage()
+	unitSpec := langspec.ByName(source.Unit.Language)
+	inherits := unitSpec.InheritsMemberTypes
 	// Lexically enclosing declarations belong to this source root. A type in
 	// another compilation unit of the same package is considered after imports.
 	// Each body also sees the member types its declaration inherits.
@@ -196,10 +199,8 @@ func (i *resolverIndex) resolveJavaName(source Source, pkg string, scope []strin
 	}
 	// Implicit on-demand namespaces such as java.lang are never import
 	// evidence. Their absence from the source index is not an unknown import.
-	if spec := langspec.ByName(language); spec != nil {
-		for _, namespace := range spec.ImplicitImports {
-			onDemand = append(onDemand, i.javaTypes(language, namespace+"."+reference)...)
-		}
+	for _, namespace := range unitSpec.ImplicitImports {
+		onDemand = append(onDemand, i.javaTypes(language, namespace+"."+reference)...)
 	}
 	if len(ambiguousOwners) != 0 {
 		// Parsing a member under only one of several possible owners does not
@@ -265,7 +266,7 @@ func (i *resolverIndex) javaInheritedMember(source Source, pkg string, scope []s
 			continue
 		}
 		var members []Target
-		for _, target := range i.javaTypes(source.Unit.Language, supertype.Type+"."+reference) {
+		for _, target := range i.javaTypes(source.packageLanguage(), supertype.Type+"."+reference) {
 			if target.Package == supertype.Package {
 				members = append(members, target)
 			}

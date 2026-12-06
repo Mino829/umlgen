@@ -61,6 +61,10 @@ type typeScriptParser struct{ workspace *typescript.Workspace }
 type kotlinParser struct{}
 type pythonParser struct{}
 
+// jvmParser parses Java and Kotlin files of one run; each file goes to the
+// member parser that matches its path.
+type jvmParser struct{}
+
 // parsers holds the parser of every langspec language.
 var parsers = map[string]Parser{
 	langspec.Java.Name:       javaParser{},
@@ -69,6 +73,7 @@ var parsers = map[string]Parser{
 	langspec.TypeScript.Name: typeScriptParser{},
 	langspec.Kotlin.Name:     kotlinParser{},
 	langspec.Python.Name:     pythonParser{},
+	langspec.JVM.Name:        jvmParser{},
 }
 
 // Register adds p and its Spec to the registries until the returned function
@@ -134,7 +139,37 @@ func ForName(name string) (Parser, error) {
 			return p, nil
 		}
 	}
+	if strings.Contains(name, ",") {
+		var listed []string
+		for _, part := range strings.Split(name, ",") {
+			listed = append(listed, strings.ToLower(strings.TrimSpace(part)))
+		}
+		for _, group := range langspec.Groups() {
+			if len(listed) == len(group.Members) && !slices.ContainsFunc(group.Members, func(m *langspec.Spec) bool { return !slices.Contains(listed, m.Name) }) {
+				return nil, fmt.Errorf("%q is not a language; use --language %s to analyse %s together", name, group.Name, group.DisplayName)
+			}
+		}
+	}
 	return nil, fmt.Errorf("unsupported language %q; supported languages: auto, %s", name, strings.Join(Names(), ", "))
+}
+
+// Members returns the parsers that parse the files of p: the member parsers
+// of a language group, otherwise p itself.
+func Members(p Parser) []Parser {
+	if _, ok := p.(jvmParser); ok {
+		return []Parser{javaParser{}, kotlinParser{}}
+	}
+	return []Parser{p}
+}
+
+// ForPath returns the member of p that parses path, or p when none does.
+func ForPath(p Parser, path string) Parser {
+	for _, m := range Members(p) {
+		if m.MatchesPath(path) {
+			return m
+		}
+	}
+	return p
 }
 
 // ForRun scopes project metadata caches to one analysis run.
@@ -404,6 +439,54 @@ func (kotlinParser) BindContext(unit *model.SourceUnit, _ string) {
 }
 func (kotlinParser) Link([]*model.SourceUnit) {}
 func (kotlinParser) Finalize(types []model.Type, _ bool) []model.Type {
+	return kotlin.Finalize(types)
+}
+
+func (jvmParser) Spec() *langspec.Spec         { return langspec.JVM }
+func (jvmParser) Name() string                 { return langspec.JVM.Name }
+func (jvmParser) DisplayName() string          { return langspec.JVM.DisplayName }
+func (jvmParser) Extensions() []string         { return langspec.JVM.Extensions }
+func (jvmParser) MatchesPath(path string) bool { return langspec.JVM.MatchesPath(path) }
+
+// CacheSchema is not used for caching: each member keeps its own cache.
+func (jvmParser) CacheSchema() string { return java.SchemaVersion + "+" + kotlin.SchemaVersion }
+func (p jvmParser) member(path string) (Parser, error) {
+	if m := ForPath(p, path); m != Parser(p) {
+		return m, nil
+	}
+	return nil, fmt.Errorf("%s is not a %s source", path, langspec.JVM.DisplayName)
+}
+func (p jvmParser) ParseFile(path string) (*model.SourceUnit, error) {
+	m, err := p.member(path)
+	if err != nil {
+		return nil, err
+	}
+	return m.ParseFile(path)
+}
+func (p jvmParser) ParseSource(path string, source []byte) (*model.SourceUnit, error) {
+	m, err := p.member(path)
+	if err != nil {
+		return nil, err
+	}
+	return m.ParseSource(path, source)
+}
+func (p jvmParser) RecoverDeclaredPackage(path string, source []byte) string {
+	m, err := p.member(path)
+	if err != nil {
+		return ""
+	}
+	return m.RecoverDeclaredPackage(path, source)
+}
+func (jvmParser) BindContext(unit *model.SourceUnit, root string) {
+	if m := parsers[unit.Language]; m != nil {
+		m.BindContext(unit, root)
+	}
+}
+func (jvmParser) Link([]*model.SourceUnit) {}
+
+// Finalize classifies Kotlin supertypes against Java types too, because the
+// run shares one type index.
+func (jvmParser) Finalize(types []model.Type, _ bool) []model.Type {
 	return kotlin.Finalize(types)
 }
 

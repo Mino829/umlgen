@@ -112,10 +112,14 @@ func prepareSources(sources []Source) ([]Source, error) {
 		if _, ok := resolvers[u.Language]; !ok {
 			return nil, fmt.Errorf("unsupported source language %q", u.Language)
 		}
-		if language != "" && language != u.Language {
+		packages := source.packageLanguage()
+		if group := langspec.ByName(packages); group == nil || !group.Covers(u.Language) {
+			return nil, fmt.Errorf("%s source %s does not belong to language %q", u.Language, u.Path, packages)
+		}
+		if language != "" && language != packages {
 			return nil, fmt.Errorf("package graph requires a single source language")
 		}
-		language = u.Language
+		language = packages
 		if spec := langspec.ByName(u.Language); spec.ModulePackages() && hasPackage(u) && u.PackagePath == "" {
 			return nil, fmt.Errorf("%s source %s has no bound package path", spec.DisplayName, u.Path)
 		}
