@@ -197,13 +197,16 @@ func TestJVMSemanticDiagramsAreUnsupported(t *testing.T) {
 		{"activity", root, "--function=Flow.run"},
 		{"state", root, "--state-config", definition},
 	} {
-		result := packageCLIRun(append(args, "--language=jvm", "-o", filepath.Join(root, "out.puml"))...)
-		want := args[0] + " diagrams do not support Java and Kotlin sources; supported languages: " + supportedSemanticLanguages(args[0])
-		if result.code != exitArgs || result.err == nil || result.err.Error() != want {
-			t.Errorf("%s: code=%d err=%v, want exit %d and %q", args[0], result.code, result.err, exitArgs, want)
-		}
-	}
-	if _, err := os.Stat(filepath.Join(root, "out.puml")); !os.IsNotExist(err) {
-		t.Fatalf("unsupported command wrote output: %v", err)
+		t.Run(args[0], func(t *testing.T) {
+			output := filepath.Join(t.TempDir(), "out.puml")
+			result := packageCLIRun(append(args, "--language=jvm", "-o", output)...)
+			want := args[0] + " diagrams do not support Java and Kotlin sources; supported languages: " + supportedSemanticLanguages(args[0])
+			if result.code != exitArgs || result.err == nil || result.err.Error() != want {
+				t.Fatalf("code=%d err=%v, want exit %d and %q", result.code, result.err, exitArgs, want)
+			}
+			if _, err := os.Stat(output); !os.IsNotExist(err) {
+				t.Fatalf("expected no output file, stat error: %v", err)
+			}
+		})
 	}
 }

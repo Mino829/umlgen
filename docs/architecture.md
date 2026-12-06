@@ -2,11 +2,23 @@
 
 対象: [#82](https://github.com/Mino829/umlgen/issues/82)。新しい万能Node／Edgeや公開APIを作らず、既存の共通宣言モデルと図別モデルを使う。変更点は、クラス図の関係解析を上流で一度行い、focus・PlantUML・説明が同じ結果を消費する境界である。
 
+## 対応言語と図種
+
+| 言語・モード | class／package／component | sequence | activity／state |
+| --- | --- | --- | --- |
+| Java | Tree-sitter | JDK 17以上 | JDK 17以上 |
+| Go | 標準AST | `go/types` | `go/types` |
+| C# | Tree-sitter | Tree-sitter（.NET SDK不要） | — |
+| TypeScript・Kotlin・Python | Tree-sitter | — | — |
+| `jvm`（JavaとKotlinの混在） | Tree-sitter | — | — |
+
+配置図はソース言語によらず、Compose／Kubernetesのmanifestを入力とする。
+
 ## 調査結果とデータフロー
 
 ```mermaid
 flowchart TD
-    CLI["CLI: 設定・対象・Git／watch文脈"] --> Syntax["Go parser／Java・Kotlin Tree-sitter"]
+    CLI["CLI: 設定・対象・Git／watch文脈"] --> Syntax["Go parser／Tree-sitter"]
     Syntax --> Unit["model.SourceUnit: 構文cache"]
     Unit --> Bind["BindContext: 現在のパス・module"]
     Bind --> Select["型の選択・Finalize"]
@@ -17,7 +29,7 @@ flowchart TD
     Package --> View["SCC・関係選択・focus → View"]
     View --> PackageOut["package PlantUML・差分"]
     View --> Component["component.Project → Graph → PlantUML"]
-    CLI --> Semantic["取得済みソース → go/types／JavacTask"]
+    CLI --> Semantic["取得済みソース → go/types／JavacTask／C# Tree-sitter（sequenceのみ）"]
     Semantic --> Behavior["sequence.Program／activity.Graph／state.Analysis"]
     Behavior --> BehaviorOut["図別投影 → PlantUML・説明"]
     CLI --> Manifest["Compose／Kubernetes宣言"]
@@ -31,13 +43,13 @@ flowchart TD
 
 ### 構文・宣言の共通部分
 
-- [language.Parser](../internal/language/language.go)は全言語とも`*model.SourceUnit`を返す。Java・C#・TypeScript・KotlinはTree-sitter、Goは標準`go/parser`を使い、構文エラー時はそのファイルを失敗として扱う。クラス図・package図ではプロジェクトをコンパイルしない。Kotlinのpackage／import解決はJavaの解決器を言語ごとの索引で共用し、sequence／activity／stateのbackendは持たない。
+- [language.Parser](../internal/language/language.go)は全言語とも`*model.SourceUnit`を返す。Java・C#・TypeScript・Kotlin・PythonはTree-sitter、Goは標準`go/parser`を使い、構文エラー時はそのファイルを失敗として扱う。クラス図・package図ではプロジェクトをコンパイルしない。Kotlinのpackage／import解決はJavaの解決器を言語ごとの索引で共用し、sequence／activity／stateのbackendは持たない。
 - [langspec.Spec](../internal/language/langspec/langspec.go)は言語ごとの静的な事実（名前、表示名、拡張子と除外接尾辞、project marker、module file、package区切り、構造的なinterface実装の有無、C#型namespaceの有無、多重度`0..1`を表すnullable接尾辞、ファイル単位の名前空間（`FileScopedNames`）、親型の入れ子型が型本体から見えるか（`InheritsMemberTypes`）、組み込み型と多重度・null許容unionの型名、暗黙のon-demand import）を持つ。parserを持たない関係解析・package graph・component・PlantUML・Git／watchの入力選択・設定は、言語名や拡張子を直接比較せずこれを参照する。JavaとGoは互換性のため組み込み型と多重度の表を共有している。
 - TypeScriptはファイルがmoduleで、packageはディレクトリ。型の完全名は`Type.Module`（ファイル）を含み、同じディレクトリの同名型を区別する。`BindContext`がimport指定子を解析対象のファイルパス（`Import.Path`）へ束縛し、`Parser.Link`が同じsnapshotの全unitを使って再export・default export・namespace import・単純aliasをたどった名前の束縛を各型の`Imports`へ置く。クラスresolverとpackage graphはこの束縛と自ファイルの宣言だけを使い、同じディレクトリの宣言を暗黙に参照しない。
 - [model.SourceUnit](../internal/model/source.go)は言語、内容SHA-256、ファイル範囲、package節、ファイルごとのimport、型、構文上の診断を保持する。型0件のファイルも残る。AST・ソース本文は保存しない。`SourceSpan`は物理UTF-8バイト位置の半開区間で、行・byte列は1始まり。型・メンバーは開始ファイル／行が中心で、完全な宣言終端spanはまだない。
-- [model.Type / Project](../internal/model/model.go)はGo・Java共通のクラス図向け宣言表現。型、入れ子、メンバー、型パラメーターのスコープ、import、親参照とその推定フラグを保持する。Goの自由関数・式・呼び出し・制御フローはこのモデルへ追加しない。
+- [model.Type / Project](../internal/model/model.go)は全対応言語で共通のクラス図向け宣言表現。型、入れ子、メンバー、型パラメーターのスコープ、import、親参照とその推定フラグを保持する。Goの自由関数・式・呼び出し・制御フローはこのモデルへ追加しない。
 - Javaのfinalizeは安定順序を整える。Goは別ファイルのレシーバーメソッドを型宣言へ統合し、構文的メソッド集合の照合からinterface実装候補を加える。説明時のみ一致に使ったメソッドの位置も保持する。alias宣言は`model.Alias`として残し、クラスや参照先への展開と混同しない。
-- C#（`Spec.Namespaces`）は型ごとに宣言namespaceを`Type.Package`に持ち、1ファイルが複数namespaceを宣言できる。usingは`Import.Scope`（宣言したnamespace宣言の名前）の範囲で[relations.NamespaceLookup](../internal/relations/namespaces.go)が解決し、package graphはunitをnamespaceごとに分割する。finalizeは`Type.Partial`の部分を統合し、base list先頭が解析済みinterfaceに解決する場合だけ実装へ移す（package graphでも同じ分類）。`global using`（`Import.Global`）は、`BindContext`が最も近い`*.csproj`のディレクトリを`SourceUnit.PackageContext`へ置き、`Spec.CompilationImports`により呼ばれる`Parser.Link`が同じプロジェクトの全unitと型の`Imports`へ写す。package graphはそれをimportの根拠にしない。csprojの`ImplicitUsings`・`<Using>`と`extern alias`は適用しない。
+- C#（`Spec.Namespaces`）は型ごとに宣言namespaceを`Type.Package`に持ち、1ファイルが複数namespaceを宣言できる。usingは`Import.Scope`（宣言したnamespace宣言の名前）の範囲で[relations.NamespaceLookup](../internal/relations/namespaces.go)が解決し、package graphはunitをnamespaceごとに分割する。finalizeは`Type.Partial`の部分を統合し、base list先頭が解析済みinterfaceに解決する場合だけ実装へ移す（package graphでも同じ分類）。`global using`（`Import.Global`）は、`BindContext`が最も近い`*.csproj`のディレクトリを`SourceUnit.PackageContext`へ置き、`Spec.CompilationImports`により呼ばれる`Parser.Link`が同じプロジェクトの全unitと型の`Imports`へ写す。package graphはそれをimportの根拠にしない。宣言解析では`.csproj`などのリテラル設定（`ImplicitUsings`・`<Using>`・`<Compile Include>`）も使うが、MSBuildの評価や`extern alias`の解決はしない。
 
 ### 関係・投影・出力の変更
 
@@ -70,7 +82,7 @@ flowchart TD
 | クラスメソッド | 宣言配列、引数型を含む説明用signature、元位置 | 独立した永続symbol IDはない。overloadの証拠はsignature・位置で区別するが、任意の構造差分用IDとして流用しない |
 | 型関係 | from／to／kind／label／multiplicityの組 | 同じ辺の根拠を別配列で保持する。辺数・根拠数・import宣言数は異なる。位置を辺IDへ混ぜない |
 | package | `PackageID{Language, Context, Name}` | ContextはGoのmodule／root、Javaの解析source root。物理rootの移動や別snapshotではcallerによる文脈の対応付けが必要 |
-| callable | backendが作る`context::selector`。selectorは完全名と引数型を含む | Goはpackage context、Javaはsource root。overloadを区別するが、ソースの移動やシグネチャ変更をまたぐ永続IDではない。重複宣言には診断がある |
+| callable | backendが作る`context::selector`。selectorは完全名と引数型を含む | Goはpackage context、JavaとC#はsource root。overloadを区別するが、ソースの移動やシグネチャ変更をまたぐ永続IDではない。重複宣言には診断がある |
 | activity | 選択callable＋そのgraph内の整数node ID | 別graph／編集前後でのnode ID一致を保証しない |
 | component | 明示boundary名、または文脈付きPackageID | 所有関係は設定で定義する。ソースだけから実行時サービスを推定しない |
 | deployment | kind／namespace／nameと宣言出典 | manifestの宣言上の同一性で、稼働中の実体や到達性の証明ではない |
@@ -89,6 +101,7 @@ PlantUML aliasは出力時の局所名。クラスは安全化した完全名の
 
 - **package / component:** `packagegraph.Build`は文脈付き`SourceUnit`から型関係とimport宣言を別々に集約し、診断・元ファイルhash・根拠を保持する。`View`は解析範囲と表示を区別する。componentは元のpackage依存を`Originals`に保持して設定境界へ集約し、非表示の外部依存も失わない。この境界をクラス用モデルへ置き換えない。
 - **sequence / activity / state:** Goの`sequencego`は選択されたバイト列を`go/parser + go/types`で解析する。Javaの`sequencejava`は埋込みの信頼済み`CompilerBridge.java`をJDK 17以上で起動し、`JavacTask`で選択ソースとプラットフォーム型だけを束縛する。プロジェクトのbuild tool・annotation processor・アプリを実行しない。依存ソースの自動取得や任意classpathのロードはしない。
+- **C# sequence:** `csharp.AnalyzeSequence`は選択ソースをTree-sitterで解析し、別プロジェクトの型を外部として扱う。`.csproj`は境界の目印にだけ使い、MSBuild設定・参照は評価しない。activity／stateのbackendは持たない。
 - **図別モデル:** `sequence.Program / View`は順序・分岐・非同期・省略、`activity.Graph`は単一関数の制御フローと未対応の終端barrier、`state.Analysis`は明示状態定義と候補代入・関数CFGを保持する。代入から元状態や遷移を推測しない。単一の汎用辺へ潰すと順序・制御領域・状態定義の意味が失われるため、そのまま維持する。
 - **deployment:** Compose／Kubernetesの対応subsetを宣言graphへ変換する別入口。ソースの型やpackageを偽装して使わない。宣言出典・非対応診断・不完全性を保持する。
 - **renderer:** モデルに依存せずPlantUMLファイルを画像へ変換する。local／JAR／明示server、timeout、cancel、応答サイズ制限を維持する。`auto`はlocal→JARで、serverへ勝手に送らない。serverに送るのは生成PlantUMLであり、型名等も機密情報になり得る。新しいIR直描画エンジンは不要。
@@ -97,7 +110,7 @@ PlantUML aliasは出力時の局所名。クラスは安全化した完全名の
 
 `--explain`の抜粋は解析に渡した同一バイト列から作り、現在のファイルを再読込しない。削除ファイルはGit比較元のバイト列と出典を使う。ソース本文・AST・端末向け文章は共通宣言モデルやcacheへ入れない。ファイルの解析失敗、未対応構文、参照の未解決／既知の範囲外、意味解析の型エラーは別の情報であり、欠落した辺を「依存なし」と解釈しない。
 
-`internal/javacache`は名前によらず両言語の構文cacheで、version／parser schemaと内容hashをキーにする。parserは内容以外の入力に依存しないため、設定（解析対象・exclude・出力・表示条件・renderer）はキーに含めず、class／package／component／watchで同じエントリーを共有する。`SourceUnit`を保存し、hit時に物理パスとimport参照を復元した後、現在のGo module等を再束縛する。エントリーの最終利用はファイルの更新日時で記録し、30日間使われないエントリーを1日1回までの走査で削除する。関係解析と投影は実行ごとに行う。cold／warm／無効の意味が一致することが契約である。意味解析backendはこの構文cacheを流用しない。
+`internal/javacache`は名前によらず全対応言語の構文cacheで、version／parser schemaと内容hashをキーにする。parserは内容以外の入力に依存しないため、設定（解析対象・exclude・出力・表示条件・renderer）はキーに含めず、class／package／component／watchで同じエントリーを共有する。`SourceUnit`を保存し、hit時に物理パスとimport参照を復元した後、現在のGo module等を再束縛する。エントリーの最終利用はファイルの更新日時で記録し、30日間使われないエントリーを1日1回までの走査で削除する。関係解析と投影は実行ごとに行う。cold／warm／無効の意味が一致することが契約である。意味解析backendはこの構文cacheを流用しない。
 
 class diffは変更ファイルの型に色を付け、現在の作業ツリーと削除ファイルのGit baseを使う既存方式。変更型を複数seedにして同じ解析graphをfocusする。完全な二snapshot構造比較には変換しない。package diffは既存の固定commit snapshot＋文脈付きpackage graphの別経路を維持する。
 

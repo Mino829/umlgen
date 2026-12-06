@@ -4,7 +4,7 @@
 
 **Java／Go／C#／TypeScript／Kotlin／Pythonのソースコードから各種UML図、Compose／Kubernetesの宣言から配置図を生成するCLIツール**
 
-umlgenは、Java・Go・C#・TypeScript・Kotlin・Pythonのソースコードや対応する配置manifestを解析して、編集可能なPlantUMLを生成します。C#・TypeScript・Kotlin・Pythonはクラス図・パッケージ依存図・コンポーネント図（Git差分・watchを含む）に対応し、シーケンス図・アクティビティ図・状態遷移図はJava／Goのみです。解析はローカルで行い、対象コードをimport・ビルド・実行しません。明示的にserverレンダラーを選んだ場合のみ、生成済みPlantUMLを外部送信します。配置図は環境変数・Secret／ConfigMapの値を取り込みません。
+umlgenは、Java・Go・C#・TypeScript・Kotlin・Pythonのソースコードや対応する配置manifestを解析して、編集可能なPlantUMLを生成します。クラス図・パッケージ依存図・コンポーネント図は全6言語と`--language jvm`（JavaとKotlinの混在）に対応します。シーケンス図はJava・Go・C#、アクティビティ図・状態遷移図はJava・Goに対応します。解析はローカルで行い、対象コードをimport・ビルド・実行しません。明示的にserverレンダラーを選んだ場合のみ、生成済みPlantUMLを外部送信します。配置図は環境変数・Secret／ConfigMapの値を取り込みません。
 
 最新安定版は[v0.9.0](https://github.com/Mino829/umlgen/releases/tag/v0.9.0)です。6言語のclass／package図の解析精度を実在のOSSで測り、見つかった解決漏れと多重度の誤りを修正しました（[計測結果](docs/accuracy.md)）。v0.7.2以前を使っている場合は更新し、未レビューのソースから作った`.puml`は更新後に再生成してください。
 
@@ -100,12 +100,13 @@ umlgen class ./src --include com.example.service
 ## 💡 主な機能
 
 ### 📊 多言語対応
-- **Java**: class／packageはTree-sitter、sequence／activity／stateはJDKコンパイラーによる意味解析
-- **Go**: class／packageは標準AST、sequence／activity／stateは選択済みローカルソースの`go/types`による意味解析
-- **C#**: class／package／componentはTree-sitterによる構文解析（.NET SDK・プロジェクト設定は不要、読まない）。sequence／activity／stateは未対応
+- **Java**: class／package／componentはTree-sitter、sequence／activity／stateはJDKコンパイラーによる意味解析
+- **Go**: class／package／componentは標準AST、sequence／activity／stateは選択済みローカルソースの`go/types`による意味解析
+- **C#**: class／package／component／sequenceはTree-sitterを使用（.NET SDK不要）。activity／stateは未対応
 - **TypeScript**: class／package／componentはTree-sitterのTypeScript／TSX文法。import・barrel・`tsconfig.json`の`paths`をたどってファイル単位で型を解決。sequence／activity／stateは未対応
 - **Kotlin**: class／package／componentはTree-sitter（`.kt`のみ。`*.kts`のビルドスクリプトは対象外）。sequence／activity／stateは未対応
 - **Python**: class／package／componentはTree-sitter。型注釈から関係を作り、対象コードをimport・実行しない。sequence／activity／stateは未対応
+- **`jvm`（JavaとKotlinの混在）**: class／package／componentで両言語をまとめて解析。sequence／activity／stateは未対応
 
 ### 🎨 柔軟な出力
 - PlantUML（編集可能）
@@ -504,12 +505,12 @@ umlgen sequence ./src --entry 'sample.Checkout.PlaceOrder(boolean,sample.Reposit
 - 既定上限は展開深さ3・参加者30・メッセージ200。再帰・上限・非対応の位置と省略を残します。動的dispatchは代替候補で、全候補の本体を直列に展開しません。Goの`go`／`defer`も同期呼び出しとして展開しません。
 - Goは選択済みローカルpackageと`unsafe`だけを解決し、goコマンド・driver・download・cgo・外部ソース読み込みを行いません。標準ライブラリも`unsafe`以外はロードせず、不足する型情報を診断します。
 - Java sequence／activity／stateのみ**JDK 17以上**が必要です（既定`--java-release 17`）。組込みの信頼済みhelperでparse／analyzeのみを行い、対象コード・annotation processor・build・pluginを実行しません。project classpath／sourcepathは使わず、外部依存不足は診断します。既存Java class／packageにJDKは不要です。
-- C# sequenceは選択した`.cs`をTree-sitterで読むだけで、`dotnet`・MSBuild・restore・NuGet・analyzer・source generatorは使いません（.NET SDK不要）。entryは`Shop.Checkout.PlaceOrder`、オーバーロードは`'Shop.Checkout.PlaceOrder(int,ref Shop.Order)'`、ジェネリクスはクラス図と同じバッククォート表記（``Shop.Box`1.Get``）、コンストラクタは`Shop.Derived.ctor`、プロパティは`.get`／`.set`。型・オーバーロードを証明できない呼び出し、interface／virtual／delegate／event／LINQ／reflectionは展開せず候補または未展開で示します。`await`は中断し得る点の印で、完了順序を表しません。C#のactivity／stateは未対応です。
-- `--analysis-timeout`は既定30秒。Java helperを期限付きで終了し、Goは解析段階間の協調的な期限確認を行います。Goの型検査中を強制中断する制限ではありません。
+- C# sequenceは選択した`.cs`をTree-sitterで読み、`dotnet`・MSBuild・restore・NuGet・analyzer・source generatorは使いません（.NET SDK不要）。entryの書式とプロジェクト境界は[C#の解析範囲](#c)を参照してください。型・オーバーロードを証明できない呼び出し、interface／virtual／delegate／event／LINQ／reflectionは本体を展開しません。`await`は中断し得る点の印で、完了順序を表しません。
+- `--analysis-timeout`は既定30秒。Java helperを期限付きで終了し、GoとC#は協調的に期限を確認します。Goの型検査中やC#の1ファイルのTree-sitter解析中は強制中断しません。
 - 構文／型エラーがあってもentryが利用可能なら診断付きの図を出し終了コード3。entryが利用不能なら既存図を保持します。非対応構文は位置付きの警告・barrier・省略で示します。
 - 既定出力は`sequence-diagram.puml`。共有output／renderer／相対パス規約は従来どおり。`diagrams.sequence`にentry・上限・Java release・解析期限を設定できます。class／package専用flag・layout・`--no-cache`・sequence差分は対応していません。
 
-実行できる両言語の例、YAML、動的呼び出し・例外・channelの読み方は[シーケンス図の利用例](examples/sequence/README.md)を参照してください。全フラグは`umlgen sequence --help`で確認できます。
+Java・Go・C#の実行例、YAML、動的呼び出し・例外・channelの読み方は[シーケンス図の利用例](examples/sequence/README.md)を参照してください。全フラグは`umlgen sequence --help`で確認できます。
 
 ## 単一関数アクティビティ図
 
@@ -1151,11 +1152,13 @@ C#の宣言構文は公式Tree-sitter C#文法の構文木から取得します�
 - `extern alias`（`unsupported-extern-alias`診断）
 - `#if`／`#elif`／`#else`（シンボルを評価せず、全分岐の宣言を残して`unevaluated-preprocessor-conditional`診断を付ける）。ただしbase listや式の途中など文法が受け付けない位置の`#if`は、条件が成り立つ場合の最初の分岐だけを読み、`first-branch-preprocessor-conditional`診断を付ける
 
-現在、次の要素はC#の解析対象外です。
+C#の`sequence`では、`--entry Shop.Checkout.PlaceOrder`のように完全名を指定できます。オーバーロードは`--entry 'Shop.Checkout.Overloaded(int)'`のように引数型を指定し、ジェネリック型名は型パラメーター数を付けます（例: ``--entry 'Shop.Box`1.Get'``）。コンストラクターは`Shop.Derived.ctor`、プロパティのアクセサーは`Shop.Order.Total.get`／`Shop.Order.Total.set`のように指定します。
 
-- sequence／activity／state図（終了コード2の引数エラー）
+`sequence`はソースルートまでの最も近い`.csproj`を目印にし、別のプロジェクトの型は、ソースを選択していても呼び出し解決では外部として扱います。プロジェクトファイルの内容や参照は評価しません。`activity`／`state`はC#に未対応です（終了コード2）。
+
+class／package／componentの宣言解析では、次の限界があります。
+
 - 基底classから継承した入れ子型の名前解決
-- 同名で型パラメーター数だけ異なる型（`Result`と`Result<T>`）の区別
 - 型名と同名のnamespaceの区別。また、usingの範囲はnamespace名で判定するため、同じファイルで入れ子ではない`namespace A { using X; }`と`namespace A.B { }`が並ぶと、`A.B`にも`X`を適用する
 - partial型の各部分のusingは統合後の型全体に適用する（Goのreceiver統合と同じ）
 - 属性の意味、source generatorの出力、リフレクション、メソッド本体からの依存関係推論
@@ -1240,7 +1243,7 @@ umlgen package . --language jvm --dependency-source both
 - **同名の型**: 両言語が同じ修飾名を宣言した場合は、同一言語内の重複と同じに扱います（文脈が異なれば`ambiguous`のpackage診断、関係レポートでは`ambiguous type`エラー）
 - **出力**: class図に言語の印は付けません。`--explain`は根拠ごとの言語（`Kotlin class inheritance: ...`、`Java class inheritance: ...`）と`Language: Java and Kotlin`を表示します。packageとcomponentのノードは`jvm / <文脈>`と表示するため、同じリポジトリの`java`実行と`jvm`実行のpackage出力は比較できません
 - **キャッシュ**: 各ファイルは`java`／`kotlin`のキャッシュエントリーを使い、単一言語の実行と共有します
-- **対象外**: sequence／activity／stateは未対応で、`--language jvm`を指定すると終了コード2の引数エラー（`... diagrams do not support Java and Kotlin sources; supported languages: java and go`）になります。Kotlinのファイルファサード（`FooKt`）、`@JvmName`、`@JvmStatic`、Javaから使うKotlinの`typealias`、`java.util.List`と`kotlin.collections.List`の同一視は扱わず、ファサードをJavaからimportした参照は未解決のままです
+- **対象外**: sequence／activity／stateは未対応で、`--language jvm`を指定すると終了コード2になります。sequenceのエラーは `sequence diagrams do not support Java and Kotlin sources; supported languages: java, go, and csharp` です。activity／stateのエラーに表示される対応言語は `java and go` です。Kotlinのファイルファサード（`FooKt`）、`@JvmName`、`@JvmStatic`、Javaから使うKotlinの`typealias`、`java.util.List`と`kotlin.collections.List`の同一視は扱わず、ファサードをJavaからimportした参照は未解決のままです
 
 ### Python
 
@@ -1314,7 +1317,7 @@ export PLANTUML_JAR=/path/to/plantuml.jar
 ### 図が空になる
 
 - `--include`や`--exclude`ですべてのファイルが除外されていないか確認
-- 対象ディレクトリにJava／Go／TypeScriptファイルがあるか確認
+- 対象ディレクトリに、指定した言語に該当するソースファイルがあるか確認
 - `--verbose`オプションで詳細ログを確認
 
 ```bash

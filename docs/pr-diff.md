@@ -1,6 +1,6 @@
 # Pull Request 差分クラス図
 
-`umlgen diff` は、Git リビジョン間で変更された Java／Go の型とその周辺だけを切り出し、編集可能な PlantUML クラス図を生成します。追加された型は緑、変更された型は黄、削除された型は赤で表示されるため、レビュー時の設計影響範囲を素早く把握できます。
+`umlgen diff` は、Git リビジョン間で変更された型とその周辺だけを切り出し、編集可能な PlantUML クラス図を生成します。追加された型は緑、変更された型は黄、削除された型は赤で表示されるため、レビュー時の設計影響範囲を素早く把握できます。Java・Go・C#・TypeScript・Kotlin・Pythonと、Java／Kotlin混在の`--language jvm`に対応します。
 
 実際の出力例は [`examples/order-service/README.md`](../examples/order-service/README.md) を参照してください。
 
@@ -78,7 +78,7 @@ umlgen diff main...HEAD src --report relationships --language java --explain
 umlgen diff HEAD~1..HEAD --report relationships --language go --relations field,implementation
 ```
 
-`--report relationships` は、Java／Goの選択範囲を両方のGitコミットから読み、標準出力にテキストを出します。単独リビジョンは `REV..HEAD`、3点指定はmerge-baseから比較します。作業ツリー・index・未追跡ファイルはソースにも `go.mod` にも使いません。対象・`--include`・`--exclude`・関係種別は両コミットで共通です。
+`--report relationships` は、選択した言語の対象範囲を両方のGitコミットから読み、標準出力にテキストを出します。単独リビジョンは `REV..HEAD`、3点指定はmerge-baseから比較します。作業ツリー・index・未追跡ファイルはソースにも `go.mod` にも使いません。対象・`--include`・`--exclude`・関係種別は両コミットで共通です。
 
 - `added`／`removed` は関係の追加／削除です。同じ型の組み合わせ・方向・種別に複数の宣言がある場合、一部だけ変われば `evidence-changed` になります。宣言の行移動だけは変更にせず、元ファイル・メンバー・型参照・多重度・推論根拠の変化は比較します。
 - `--explain` は変更候補の旧／新それぞれの宣言位置と最大3行の抜粋を表示します。関係の数は既存の静的クラス解析に基づき、Goの実装関係もコンパイラーによる証明ではありません。
@@ -286,7 +286,7 @@ note "No displayable changed types in the selected range" as NoChanges
 
 ### 再利用ワークフローで対象言語を選ぶ
 
-既定はJavaです。`language: go`の場合は`_test.go`を除くGoソースを検知します。両言語を可視化する場合は異なる`artifact-name`で別々に呼び出します。[ワークフロー入力](github-actions.md#入力)を参照してください。
+既定はJavaです。別の言語を解析するには`language`を指定します（例: `language: go`では`_test.go`を除くGoソースを検知）。複数の言語の図を別々に生成するには、異なる`artifact-name`で呼び出します。JavaとKotlinを1枚にまとめるには、対応するCLIで`language: jvm`を指定します。[ワークフロー入力](github-actions.md#入力)を参照してください。
 
 既存の図と一緒に関係差分のテキストを保存する場合は、[関係差分レポートを成果物に追加する](github-actions.md#クラス関係の差分レポートを追加する)を参照してください。
 

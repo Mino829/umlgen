@@ -1,6 +1,6 @@
 # GitHub ActionsでPull Request差分図と変更後の全体図を生成する
 
-再利用ワークフローは、Pull Requestのbase／headからJava・Go・C#・TypeScript・Kotlin・Pythonのいずれかの差分クラス図を生成し、headの全体クラス図とともにPlantUMLとSVGをActions artifactへ保存します。
+再利用ワークフローは、Pull Requestのbase／headから選択した言語（Java・Go・C#・TypeScript・Kotlin・Python、またはJava／Kotlin混在の`jvm`）の差分クラス図を生成し、headの全体クラス図とともにPlantUMLとSVGをActions artifactへ保存します。
 
 差分図の読み方、精度、ローカルCLIの使い方については[`docs/pr-diff.md`](./pr-diff.md)を参照してください。
 

@@ -72,14 +72,35 @@ func TestSemanticDiagramsRejectLanguageWithoutBackend(t *testing.T) {
 	}
 }
 
+func TestSemanticLanguageHelp(t *testing.T) {
+	for command, want := range map[string]string{
+		"sequence": "auto, java, go, or csharp",
+		"activity": "auto, java, or go",
+		"state":    "auto, java, or go",
+	} {
+		t.Run(command, func(t *testing.T) {
+			result := packageCLIRun(command, "--help")
+			if result.code != exitOK || result.err != nil {
+				t.Fatalf("--help: code=%d err=%v", result.code, result.err)
+			}
+			for line := range strings.SplitSeq(result.stdout, "\n") {
+				if choices, ok := strings.CutPrefix(strings.TrimSpace(line), "--language string "); ok {
+					if got := strings.TrimSpace(choices); got != want {
+						t.Errorf("--language choices = %q, want %q", got, want)
+					}
+					return
+				}
+			}
+			t.Fatalf("--help is missing the --language flag:\n%s", result.stdout)
+		})
+	}
+}
+
 func TestLanguageHelpFollowsRegistry(t *testing.T) {
 	t.Cleanup(language.Register(fakeParser{}))
 	for command, want := range map[string]string{
-		"class":    "source language: auto, java, go, csharp, typescript, kotlin, python, or fake",
-		"package":  "auto, java, go, csharp, typescript, kotlin, python, or fake",
-		"sequence": "auto, java, go, or csharp\n",
-		"activity": "auto, java, or go\n",
-		"state":    "auto, java, or go\n",
+		"class":   "source language: auto, java, go, csharp, typescript, kotlin, python, or fake",
+		"package": "auto, java, go, csharp, typescript, kotlin, python, or fake",
 	} {
 		var stdout bytes.Buffer
 		if code, err := Run([]string{command, "--help"}, &stdout, &bytes.Buffer{}); code != exitOK || err != nil {
