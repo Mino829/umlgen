@@ -248,6 +248,12 @@ type Field struct {
 	// TypeReferenceText overrides Type only for relationship extraction.
 	TypeReferenceText string `json:",omitempty"`
 
+	// IndexSignature describes a value that can occur at any number of keys.
+	IndexSignature bool `json:",omitempty"`
+	// Readonly marks a member that cannot be reassigned, such as a TypeScript
+	// readonly property, parameter property or index signature.
+	Readonly bool `json:",omitempty"`
+
 	PartialMember PartialMember `json:",omitzero"`
 }
 
@@ -276,6 +282,8 @@ type Method struct {
 	ReturnReferenceText string `json:",omitempty"`
 	// Overloads carry additional relationship evidence, not displayed members.
 	Overloads []Method `json:",omitempty"`
+	// Readonly is the assignment restriction on a function-valued property.
+	Readonly bool `json:",omitempty"`
 
 	PartialMember PartialMember `json:",omitzero"`
 }

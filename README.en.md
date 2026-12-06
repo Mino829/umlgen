@@ -83,6 +83,10 @@ C# support (`--language csharp`, files `*.cs`) reads source syntax and selected 
 - String literals, object property names, parameter names of function types (`http` in `(http: T) => void`), tuple labels, mapped type keys (`P` in `[P in keyof T]`), and type predicate subjects (`x` in `x is T`) do not create type relationships. Type references inside template substitutions still count.
 - Enum member types (`ActionType.Add`) relate to their enum. Type-only star exports (`export type * from`, `export type * as ns from`) re-export like `export *`. Names resolve from the innermost namespace outward, each level's declarations and aliases before imports.
 - Variance annotations (`<in out T>`) are shown with the type parameters, and `accessor` properties (including `static accessor` and `abstract accessor`) are shown as fields, as are fields and methods named `accessor`.
+- A class property without its own type annotation and initialized with an arrow function or function expression is shown as a method, preserving the property's visibility, `static`, and `readonly`. Only explicit parameter and return annotations are used; unannotated parameters appear by name, and no return type is inferred.
+- `readonly` members (properties, parameter properties, index signatures, and function-valued properties shown as methods) are shown with a `readonly` prefix.
+- Class and interface index signatures (`[k: string]: Foo`) create `field` relations with multiplicity `*`. Interface call and construct signatures (`(x: number): Bar`, `new(s: string): Baz`) create `parameter` and `return` relations like methods.
+- Comments are omitted from displayed types. Optional function types are shown as `((x: T) => U) | undefined` so the optionality applies to the member rather than the return type. Indexed access types such as `Props["kind"]` are displayed but not evaluated and do not create type relations or declared-type package dependencies.
 - `sequence`, `activity`, and `state` reject TypeScript with an argument error (exit 2).
 
 ### Kotlin notes

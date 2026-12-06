@@ -64,7 +64,7 @@ class Hidden {}
 		entity.Methods[0].Visibility != model.Protected || !entity.Methods[1].Abstract || entity.Methods[2].Visibility != model.Protected {
 		t.Fatalf("Entity methods = %+v", entity.Methods)
 	}
-	if len(entity.Fields) != 1 || entity.Fields[0] != (model.Field{Name: "id", Type: "ID", Visibility: model.Public, Source: "/p/src/user.ts", Line: 4}) {
+	if len(entity.Fields) != 1 || entity.Fields[0] != (model.Field{Name: "id", Type: "ID", Visibility: model.Public, Readonly: true, Source: "/p/src/user.ts", Line: 4}) {
 		t.Fatalf("Entity parameter property = %+v", entity.Fields)
 	}
 
@@ -79,7 +79,7 @@ class Hidden {}
 		fields[field.Name] = field
 		order = append(order, field.Name)
 	}
-	wantOrder := []string{"name", "address", "roles", "count", "#secret", "handler", "repo", "alias", "kind"}
+	wantOrder := []string{"name", "address", "roles", "count", "#secret", "repo", "alias", "kind"}
 	if !reflect.DeepEqual(order, wantOrder) {
 		t.Fatalf("User fields = %v, want %v", order, wantOrder)
 	}
@@ -110,6 +110,7 @@ class Hidden {}
 		methods = append(methods, method.Name+"("+strings.Join(parameters, ",")+")"+method.ReturnType)
 	}
 	wantMethods := []string{
+		"handler(e:Event)",
 		"User(repo:Repo,alias:string | undefined,plain:number,kind:Kind)",
 		"label()string",
 		"load(id:K,rest:Item[])Promise<User<T> | undefined>",
@@ -120,8 +121,8 @@ class Hidden {}
 	if !reflect.DeepEqual(methods, wantMethods) {
 		t.Fatalf("User methods = %q\nwant %q", methods, wantMethods)
 	}
-	load := user.Methods[2]
-	if !reflect.DeepEqual(load.TypeParameterNames, []string{"T", "K"}) || !user.Methods[5].Static {
+	load := user.Methods[3]
+	if !reflect.DeepEqual(load.TypeParameterNames, []string{"T", "K"}) || !user.Methods[6].Static {
 		t.Fatalf("method scopes/static = %+v", user.Methods)
 	}
 	if hidden := typeNamed(t, unit, "Hidden"); hidden.Visibility != model.Package {
@@ -153,7 +154,7 @@ export default class {}
 	if repository.Kind != model.Interface || len(repository.Extends) != 2 || repository.Extends[1].Name != "Writer<T>" {
 		t.Fatalf("Repository = %+v", repository)
 	}
-	if len(repository.Fields) != 2 || repository.Fields[1].Type != "User | undefined" || repository.Fields[0].Visibility != model.Public {
+	if len(repository.Fields) != 3 || repository.Fields[1].Type != "User | undefined" || repository.Fields[0].Visibility != model.Public {
 		t.Fatalf("Repository fields = %+v", repository.Fields)
 	}
 	if len(repository.Methods) != 1 || !repository.Methods[0].Abstract || repository.Methods[0].Visibility != model.Public {
@@ -292,8 +293,8 @@ export class Holder { text: "export type * from './x'" }
 
 // TypeScript 4.7's variance modifiers and 4.9's accessor after another
 // modifier, which the grammar does not know, keep the file parsing; type
-// parameters and properties named in, out or accessor, strings, comments
-// and lines stay as written.
+// parameters and properties named in, out or accessor, strings, and line
+// numbers stay as written. Displayed type parameters omit comments.
 func TestParseVarianceAndAccessorModifiers(t *testing.T) {
 	unit := parse(t, "/p/a.ts", `export class Box<in out T, /* c */ out U extends Map<in, out> = Item> { item: Item; }
 export interface Sink<in T> { put<in out V>(value: V): T; }
@@ -310,7 +311,7 @@ export abstract class Shape {
 }
 `)
 	for _, want := range []struct{ name, parameters string }{
-		{"Box", "<in out T, /* c */ out U extends Map<in, out> = Item>"},
+		{"Box", "<in out T, out U extends Map<in, out> = Item>"},
 		{"Sink", "<in T>"},
 		{"Source", "<out T>"},
 		{"Named", "<in, out extends Item, in out>"},
@@ -406,7 +407,7 @@ func TestAnnotationReferenceTextMasksBoundNames(t *testing.T) {
 	for _, test := range []struct{ text, want string }{
 		{i.Fields[0].TypeReferenceText, "Http Rest Out"},
 		{i.Fields[1].TypeReferenceText, "new Opt Made"},
-		{i.Fields[2].TypeReferenceText, "in keyof Src as Src"},
+		{i.Fields[2].TypeReferenceText, "in keyof Src as"},
 		{i.Fields[3].TypeReferenceText, "First Second"},
 		{i.Methods[0].ReturnReferenceText, "is Pred"},
 		{i.Methods[1].ReturnReferenceText, "asserts"},
@@ -510,5 +511,49 @@ export enum Color { Blue = 2 }
 	}
 	if got := typeNamed(t, unit, "Color").EnumValues; !reflect.DeepEqual(got, []string{"Red", "Blue"}) {
 		t.Errorf("Color values = %q", got)
+	}
+}
+
+// Every readonly member records Readonly: index signatures, including one
+// whose static modifier the grammar cannot parse, ordinary properties and
+// parameter properties.
+func TestParseReadonlyMembers(t *testing.T) {
+	unit := parse(t, "/p/a.ts", `export class Foo {}
+export class Bar {}
+export class C {
+  static readonly [k: string]: Foo;
+  [i: number]: Bar;
+  readonly name: Foo;
+  label: Bar;
+  constructor(readonly id: Foo, private count: Bar) {}
+}
+export interface I { readonly item: Foo; other: Bar }
+`)
+	var got []string
+	for _, name := range []string{"C", "I"} {
+		for _, field := range typeNamed(t, unit, name).Fields {
+			got = append(got, fmt.Sprintf("%s.%s static=%t readonly=%t index=%t", name, field.Name, field.Static, field.Readonly, field.IndexSignature))
+		}
+	}
+	want := []string{
+		"C.[k: string] static=true readonly=true index=true",
+		"C.[i: number] static=false readonly=false index=true",
+		"C.name static=false readonly=true index=false",
+		"C.label static=false readonly=false index=false",
+		"C.id static=false readonly=true index=false",
+		"C.count static=false readonly=false index=false",
+		"I.item static=false readonly=true index=false",
+		"I.other static=false readonly=false index=false",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("fields = %q, want %q", got, want)
+	}
+	unit = parse(t, "/p/b.ts", "class C { static readonly [k: string]: Foo; [i: number]: Bar }")
+	got = nil
+	for _, field := range typeNamed(t, unit, "C").Fields {
+		got = append(got, fmt.Sprintf("%s: %s static=%t readonly=%t", field.Name, field.Type, field.Static, field.Readonly))
+	}
+	if want := []string{"[k: string]: Foo static=true readonly=true", "[i: number]: Bar static=false readonly=false"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("one-line fields = %q, want %q", got, want)
 	}
 }

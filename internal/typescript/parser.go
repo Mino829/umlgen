@@ -20,7 +20,7 @@ import (
 )
 
 // SchemaVersion identifies the persisted TypeScript source-unit syntax model.
-const SchemaVersion = "typescript-tree-sitter-v8"
+const SchemaVersion = "typescript-tree-sitter-v9"
 
 // ParseFile parses a TypeScript or TSX file.
 func ParseFile(path string) (*model.SourceUnit, error) {
@@ -36,7 +36,8 @@ func ParseFile(path string) (*model.SourceUnit, error) {
 // adds packages, modules and import paths.
 func ParseSource(path string, source []byte) (*model.SourceUnit, error) {
 	unit := model.NewSourceUnit(langspec.TypeScript.Name, path, source)
-	tree, parsed, err := parseTree(path, source)
+	p := &fileParser{written: source, path: path, unit: unit}
+	tree, parsed, err := p.parseTree(source)
 	if err != nil {
 		return unit, err
 	}
@@ -47,7 +48,7 @@ func ParseSource(path string, source []byte) (*model.SourceUnit, error) {
 		unit.Diagnostics = append(unit.Diagnostics, model.SourceDiagnostic{Code: "syntax-error", Span: span})
 		return unit, err
 	}
-	p := &fileParser{source: parsed, written: source, path: path, unit: unit}
+	p.source = parsed
 	p.statements(root, nil, true)
 	for i := range p.types {
 		p.types[i].Imports = unit.Imports
@@ -60,11 +61,11 @@ func ParseSource(path string, source []byte) (*model.SourceUnit, error) {
 // parseTree parses source and returns the tree with the text it was parsed
 // from: source itself, or a copy in which unknownSyntax blanked or renamed
 // what the grammar does not know. Offsets and lines are the same in both.
-func parseTree(path string, source []byte) (*sitter.Tree, []byte, error) {
+func (p *fileParser) parseTree(source []byte) (*sitter.Tree, []byte, error) {
 	parser := sitter.NewParser()
 	defer parser.Close()
 	grammar := tree_sitter_typescript.LanguageTypescript()
-	if strings.EqualFold(extension(path), ".tsx") {
+	if strings.EqualFold(extension(p.path), ".tsx") {
 		grammar = tree_sitter_typescript.LanguageTSX()
 	}
 	if err := parser.SetLanguage(sitter.NewLanguage(grammar)); err != nil {
@@ -81,7 +82,7 @@ func parseTree(path string, source []byte) (*sitter.Tree, []byte, error) {
 		if !tree.RootNode().HasError() {
 			break
 		}
-		patched := unknownSyntax(tree.RootNode(), parsed)
+		patched := p.unknownSyntax(tree.RootNode(), parsed)
 		if patched == nil {
 			break
 		}
@@ -107,7 +108,9 @@ const maxSyntaxPatches = 4
 //     which do not change which types a declaration uses;
 //   - the accessor keyword (TypeScript 4.9) after static, abstract, override
 //     or readonly, which leaves the property it declares. The grammar knows
-//     a leading accessor by itself.
+//     a leading accessor by itself;
+//   - static on class index signatures (TypeScript 4.3), recorded separately
+//     so the parsed member retains its static scope.
 //
 // A class member named accessor without a modifier (accessor: T, accessor()),
 // which the grammar takes for the keyword, is renamed instead to an
@@ -117,7 +120,7 @@ const maxSyntaxPatches = 4
 // The keywords are found in the parsed tree, so strings and comments never
 // match, and only where the error proves them modifiers: a type parameter
 // or property that is itself named in, out or accessor is kept.
-func unknownSyntax(root *sitter.Node, source []byte) []byte {
+func (p *fileParser) unknownSyntax(root *sitter.Node, source []byte) []byte {
 	var patched []byte
 	replace := func(node *sitter.Node, with func(int) byte) {
 		if patched == nil {
@@ -155,8 +158,34 @@ func unknownSyntax(root *sitter.Node, source []byte) []byte {
 	visit(root)
 	// An unknown member can break the class body itself, leaving its tokens
 	// spread over several error nodes, so the whole file is scanned.
-	for _, name := range accessorNames(root, source) {
+	tokens := syntaxTokens(root)
+	for _, name := range accessorNames(tokens, source) {
 		replace(name, func(i int) byte { return accessorPlaceholder[i] })
+	}
+	for i, token := range tokens {
+		if i+3 >= len(tokens) || token.Utf8Text(source) != "static" {
+			continue
+		}
+		bracket := i + 1
+		if tokens[bracket].Utf8Text(source) == "readonly" {
+			bracket++
+		}
+		if bracket+2 >= len(tokens) || tokens[bracket].Kind() != "[" ||
+			!propertyName(tokens[bracket+1]) || tokens[bracket+2].Kind() != ":" {
+			continue
+		}
+		// The grammar supports readonly index signatures, but not static
+		// ones. Keep the modifier separately while reparsing the signature.
+		for parent := token.Parent(); parent != nil; parent = parent.Parent() {
+			if parent.Kind() == "class_body" {
+				if p.staticIndexes == nil {
+					p.staticIndexes = make(map[uint]bool)
+				}
+				p.staticIndexes[tokens[bracket].StartByte()] = true
+				blank(token)
+				break
+			}
+		}
 	}
 	return patched
 }
@@ -248,11 +277,7 @@ func accessorKeyword(field *sitter.Node, source []byte) *sitter.Node {
 // accessorPlaceholder renames a member named accessor for the grammar.
 const accessorPlaceholder = "accessoR"
 
-// accessorNames returns the accessor tokens below root that name a member:
-// the first token of a member (after {, ; or } or on a new line) followed
-// by what follows a member name (: ( ? = ; ! < or the closing brace), never
-// a further name as the accessor keyword is.
-func accessorNames(root *sitter.Node, source []byte) []*sitter.Node {
+func syntaxTokens(root *sitter.Node) []*sitter.Node {
 	var tokens []*sitter.Node
 	var collect func(*sitter.Node)
 	collect = func(node *sitter.Node) {
@@ -267,6 +292,12 @@ func accessorNames(root *sitter.Node, source []byte) []*sitter.Node {
 		}
 	}
 	collect(root)
+	return tokens
+}
+
+// accessorNames returns the accessor tokens that name a member: the first
+// token of a member followed by punctuation that can follow a member name.
+func accessorNames(tokens []*sitter.Node, source []byte) []*sitter.Node {
 	var names []*sitter.Node
 	for i := 1; i+1 < len(tokens); i++ {
 		token, previous, next := tokens[i], tokens[i-1], tokens[i+1]
@@ -326,6 +357,8 @@ type fileParser struct {
 	// declared indexes the drawn types by scope and name: the declarations
 	// of one name in a scope merge into a single type.
 	declared map[string]int
+	// staticIndexes records repaired class index signatures by opening bracket.
+	staticIndexes map[uint]bool
 }
 
 func (p *fileParser) text(node *sitter.Node) string {
@@ -534,7 +567,7 @@ func (p *fileParser) typeDeclaration(node *sitter.Node, enclosing []string, expo
 	if parameters := node.ChildByFieldName("type_parameters"); parameters != nil {
 		// Variance modifiers were blanked only for the grammar; they are
 		// shown as written, as other languages show theirs.
-		t.TypeParameters = compact(parameters.Utf8Text(p.written))
+		t.TypeParameters = compact(p.withoutComments(parameters, p.written))
 		t.TypeParameterNames = p.typeParameterNames(parameters)
 	}
 	switch node.Kind() {
@@ -554,7 +587,9 @@ func (p *fileParser) typeDeclaration(node *sitter.Node, enclosing []string, expo
 		for i := uint(0); i < node.NamedChildCount(); i++ {
 			if clause := node.NamedChild(i); clause.Kind() == "extends_type_clause" {
 				for j := uint(0); j < clause.NamedChildCount(); j++ {
-					t.Extends = append(t.Extends, p.reference(clause.NamedChild(j)))
+					if parent := clause.NamedChild(j); parent.Kind() != "comment" {
+						t.Extends = append(t.Extends, p.reference(parent))
+					}
 				}
 			}
 		}
@@ -648,7 +683,7 @@ func asClassMembers(t *model.Type) {
 }
 
 func (p *fileParser) reference(node *sitter.Node) model.TypeReference {
-	return model.TypeReference{Name: compact(p.text(node)), Source: p.path, Line: line(node)}
+	return model.TypeReference{Name: compact(p.withoutComments(node, p.source)), Source: p.path, Line: line(node)}
 }
 
 func (p *fileParser) classHeritage(t *model.Type, heritage *sitter.Node) {
@@ -664,13 +699,15 @@ func (p *fileParser) classHeritage(t *model.Type, heritage *sitter.Node) {
 					t.Extends = append(t.Extends, p.reference(child))
 				case "type_arguments":
 					if n := len(t.Extends); n > 0 {
-						t.Extends[n-1].Name += compact(p.text(child))
+						t.Extends[n-1].Name += compact(p.withoutComments(child, p.source))
 					}
 				}
 			}
 		case "implements_clause":
 			for j := uint(0); j < clause.NamedChildCount(); j++ {
-				t.Implements = append(t.Implements, p.reference(clause.NamedChild(j)))
+				if parent := clause.NamedChild(j); parent.Kind() != "comment" {
+					t.Implements = append(t.Implements, p.reference(parent))
+				}
 			}
 		}
 	}
@@ -688,17 +725,25 @@ func (p *fileParser) classBody(t *model.Type, body *sitter.Node) {
 		member := body.NamedChild(i)
 		switch member.Kind() {
 		case "public_field_definition":
-			p.field(t, member, memberVisibility(member, p.source), hasToken(member, "static"))
+			p.classProperty(t, member)
+		case "index_signature":
+			p.indexSignature(t, member)
 		case "method_definition", "method_signature", "abstract_method_signature":
 			name := p.memberName(member)
-			if member.Kind() == "method_definition" && name == "constructor" {
+			constructor := name == "constructor"
+			if member.Kind() == "method_definition" && constructor {
 				// Parameter properties exist only on the implementation.
 				p.parameterProperties(t, member)
 			}
 			if member.Kind() == "method_definition" && overloaded[name] {
 				continue
 			}
-			method := p.method(t, member, memberVisibility(member, p.source))
+			method := p.signature(t, member, name, memberVisibility(member, p.source))
+			if constructor {
+				method.Name = t.Name
+				method.Constructor = true
+				method.ReturnType, method.ReturnReferenceText = "", ""
+			}
 			method.Static = hasToken(member, "static")
 			method.Abstract = member.Kind() == "abstract_method_signature"
 			t.Methods = append(t.Methods, method)
@@ -711,9 +756,15 @@ func (p *fileParser) interfaceBody(t *model.Type, body *sitter.Node) {
 		member := body.NamedChild(i)
 		switch member.Kind() {
 		case "property_signature":
-			p.field(t, member, model.Public, false)
-		case "method_signature":
-			method := p.method(t, member, model.Public)
+			p.field(t, member, p.memberName(member), model.Public, false)
+		case "index_signature":
+			p.indexSignature(t, member)
+		case "method_signature", "call_signature", "construct_signature":
+			name := p.memberName(member)
+			if member.Kind() == "construct_signature" {
+				name = "new"
+			}
+			method := p.signature(t, member, name, model.Public)
 			method.Abstract = true
 			t.Methods = append(t.Methods, method)
 		}
@@ -728,10 +779,30 @@ func (p *fileParser) memberName(member *sitter.Node) string {
 	return ""
 }
 
+func (p *fileParser) classProperty(t *model.Type, member *sitter.Node) {
+	name := p.memberName(member)
+	visibility := memberVisibility(member, p.source)
+	static := hasToken(member, "static")
+	if member.ChildByFieldName("type") == nil {
+		value := member.ChildByFieldName("value")
+		for value != nil && value.Kind() == "parenthesized_expression" {
+			value = firstNonComment(value)
+		}
+		if value != nil && (value.Kind() == "arrow_function" || value.Kind() == "function_expression" || value.Kind() == "generator_function") {
+			method := p.signature(t, value, name, visibility)
+			method.Line = line(member)
+			method.Static = static
+			method.Readonly = hasToken(member, "readonly")
+			t.Methods = append(t.Methods, method)
+			return
+		}
+	}
+	p.field(t, member, name, visibility, static)
+}
+
 // field records a property; an optional property (name?: T) holds T or
 // undefined, which gives its relation multiplicity 0..1.
-func (p *fileParser) field(t *model.Type, member *sitter.Node, visibility model.Visibility, static bool) {
-	name := p.memberName(member)
+func (p *fileParser) field(t *model.Type, member *sitter.Node, name string, visibility model.Visibility, static bool) {
 	if name == "" {
 		return
 	}
@@ -742,30 +813,61 @@ func (p *fileParser) field(t *model.Type, member *sitter.Node, visibility model.
 		TypeReferenceText: refs,
 		Visibility:        visibility,
 		Static:            static,
+		Readonly:          hasToken(member, "readonly"),
 		Source:            p.path,
 		Line:              line(member),
 	})
 }
 
-func (p *fileParser) method(t *model.Type, member *sitter.Node, visibility model.Visibility) model.Method {
-	name := p.memberName(member)
+func (p *fileParser) indexSignature(t *model.Type, member *sitter.Node) {
+	key := member.ChildByFieldName("index_type")
+	if key == nil {
+		return // Mapped types are not declaration members.
+	}
+	typ, refs := p.annotation(member.ChildByFieldName("type"), false)
+	static := hasToken(member, "static")
+	if !static && len(p.staticIndexes) != 0 {
+		for i := uint(0); i < member.ChildCount(); i++ {
+			if child := member.Child(i); child.Kind() == "[" {
+				static = p.staticIndexes[child.StartByte()]
+				break
+			}
+		}
+	}
+	t.Fields = append(t.Fields, model.Field{
+		Name:              "[" + p.memberName(member) + ": " + compact(p.withoutComments(key, p.source)) + "]",
+		Type:              typ,
+		TypeReferenceText: refs,
+		Visibility:        model.Public,
+		Static:            static,
+		Readonly:          hasToken(member, "readonly"),
+		Source:            p.path,
+		Line:              line(member),
+		IndexSignature:    true,
+	})
+}
+
+func (p *fileParser) signature(t *model.Type, node *sitter.Node, name string, visibility model.Visibility) model.Method {
 	m := model.Method{
-		Name:        name,
-		Constructor: name == "constructor" && t.Kind == model.Class,
-		Visibility:  visibility,
-		Parameters:  p.parameters(member.ChildByFieldName("parameters")),
-		Source:      p.path,
-		Line:        line(member),
+		Name:               name,
+		Visibility:         visibility,
+		Parameters:         p.parameters(node.ChildByFieldName("parameters")),
+		Source:             p.path,
+		Line:               line(node),
+		TypeParameterNames: t.TypeParameterNames,
 	}
-	if m.Constructor {
-		m.Name = t.Name
-	} else {
-		m.ReturnType, m.ReturnReferenceText = p.annotation(member.ChildByFieldName("return_type"), false)
+	if parameter := node.ChildByFieldName("parameter"); parameter != nil && node.Kind() == "arrow_function" {
+		// An arrow's unparenthesized parameter cannot have a type annotation.
+		m.Parameters = []model.Parameter{{Name: p.text(parameter), Line: line(parameter)}}
 	}
-	m.TypeParameterNames = t.TypeParameterNames
-	if parameters := member.ChildByFieldName("type_parameters"); parameters != nil {
+	result := node.ChildByFieldName("return_type")
+	if node.Kind() == "construct_signature" && result == nil {
+		result = node.ChildByFieldName("type")
+	}
+	m.ReturnType, m.ReturnReferenceText = p.annotation(result, false)
+	if parameters := node.ChildByFieldName("type_parameters"); parameters != nil {
 		m.TypeParameters = compact(parameters.Utf8Text(p.written))
-		m.TypeParameterNames = append(append([]string(nil), t.TypeParameterNames...), p.typeParameterNames(parameters)...)
+		m.TypeParameterNames = append(slices.Clone(t.TypeParameterNames), p.typeParameterNames(parameters)...)
 	}
 	return m
 }
@@ -838,6 +940,7 @@ func (p *fileParser) parameterProperties(t *model.Type, constructor *sitter.Node
 			Type:              typ,
 			TypeReferenceText: refs,
 			Visibility:        visibility,
+			Readonly:          hasToken(parameter, "readonly"),
 			Source:            p.path,
 			Line:              line(parameter),
 		})
@@ -850,14 +953,19 @@ func (p *fileParser) annotation(node *sitter.Node, optional bool) (string, strin
 	if node == nil {
 		return "", ""
 	}
-	raw := p.text(node)
-	text := strings.TrimSpace(strings.TrimPrefix(compact(raw), ":"))
-	if optional && text != "" && !admitsUndefined(text) {
-		text += " | undefined"
+	text := strings.TrimSpace(strings.TrimPrefix(compact(p.withoutComments(node, p.source)), ":"))
+	if optional && text != "" {
+		typ := firstNonComment(node)
+		if !strings.Contains(text, "undefined") || !p.admitsUndefined(typ) {
+			if typ.Kind() == "function_type" || typ.Kind() == "constructor_type" {
+				text = "(" + text + ")"
+			}
+			text += " | undefined"
+		}
 	}
-	// Only literals, comments, object types, parameter lists, tuples and
-	// type predicates hold names that are not type references.
-	if !strings.ContainsAny(raw, "'\"`{/([") && node.Kind() == "type_annotation" {
+	// Literals, object types, parameter lists, tuples, indexed accesses and
+	// type predicates contain names that should not produce relationships.
+	if !strings.ContainsAny(text, "'\"`{([") && node.Kind() == "type_annotation" {
 		return text, ""
 	}
 	return text, p.annotationReferenceText(node)
@@ -867,7 +975,8 @@ func (p *fileParser) annotation(node *sitter.Node, optional bool) (string, strin
 // references using the parsed tree: object member names, parameter names of
 // function and constructor types, tuple member labels, type predicate
 // subjects and mapped type keys, including their uses in the mapped type.
-// Type expressions, including template substitutions, stay intact.
+// Indexed access operands are masked because they do not name the result type.
+// Other type expressions, including template substitutions, stay intact.
 func (p *fileParser) annotationReferenceText(node *sitter.Node) string {
 	var out strings.Builder
 	start := node.StartByte()
@@ -882,7 +991,7 @@ func (p *fileParser) annotationReferenceText(node *sitter.Node) string {
 	visit = func(current *sitter.Node) {
 		var key *sitter.Node
 		switch current.Kind() {
-		case "string", "string_fragment", "escape_sequence", "comment":
+		case "string", "string_fragment", "escape_sequence", "comment", "lookup_type":
 			mask(current)
 			return
 		case "type_identifier":
@@ -929,13 +1038,46 @@ func (p *fileParser) annotationReferenceText(node *sitter.Node) string {
 	return out.String()
 }
 
-func admitsUndefined(text string) bool {
-	for _, member := range strings.Split(text, "|") {
-		if strings.TrimSpace(member) == "undefined" {
-			return true
+func (p *fileParser) admitsUndefined(node *sitter.Node) bool {
+	switch node.Kind() {
+	case "union_type", "parenthesized_type":
+		for i := uint(0); i < node.NamedChildCount(); i++ {
+			if p.admitsUndefined(node.NamedChild(i)) {
+				return true
+			}
+		}
+		return false
+	default:
+		return p.text(node) == "undefined"
+	}
+}
+
+// withoutComments removes syntax comments, not comment-like text in literals.
+func (p *fileParser) withoutComments(node *sitter.Node, source []byte) string {
+	raw := source[node.StartByte():node.EndByte()]
+	if !slices.Contains(raw, '/') {
+		return string(raw)
+	}
+	var out strings.Builder
+	start := node.StartByte()
+	var visit func(*sitter.Node)
+	visit = func(child *sitter.Node) {
+		if child.Kind() == "comment" {
+			out.Write(source[start:child.StartByte()])
+			out.WriteByte(' ')
+			start = child.EndByte()
+			return
+		}
+		for i := uint(0); i < child.NamedChildCount(); i++ {
+			visit(child.NamedChild(i))
 		}
 	}
-	return false
+	visit(node)
+	if out.Len() == 0 {
+		return string(raw)
+	}
+	out.Write(source[start:node.EndByte()])
+	return out.String()
 }
 
 func (p *fileParser) typeParameterNames(parameters *sitter.Node) []string {
@@ -967,6 +1109,15 @@ func hasToken(node *sitter.Node, token string) bool {
 		}
 	}
 	return false
+}
+
+func firstNonComment(node *sitter.Node) *sitter.Node {
+	for i := uint(0); i < node.NamedChildCount(); i++ {
+		if child := node.NamedChild(i); child.Kind() != "comment" {
+			return child
+		}
+	}
+	return nil
 }
 
 func firstNamed(node *sitter.Node, kind string) *sitter.Node {

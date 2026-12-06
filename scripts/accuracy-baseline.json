@@ -31,8 +31,8 @@
     "crashed": false,
     "files_dropped": 0,
     "package_ambiguous": 0,
-    "project_name_misses": 39,
-    "relations": 328
+    "project_name_misses": 47,
+    "relations": 331
   },
   "fastapi": {
     "crashed": false,

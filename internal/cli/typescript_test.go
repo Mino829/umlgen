@@ -76,7 +76,6 @@ export interface Events {
 			class := packageCLISuccess(t, append(args, mode.flags...)...)
 			for _, want := range []string{
 				`app/service/events.Events -> app/models/types.Actual [field, label="meta"`,
-				`app/service/events.Events -> app/models/types.Actual [field, label="path"`,
 				`app/service/events.Events -> app/models/types.Actual [parameter, label="transform(value)"`,
 				`app/service/events.Events -> app/models/types.Actual [return, label="transform"`,
 			} {
@@ -90,6 +89,7 @@ export interface Events {
 			}
 			if strings.Contains(class.stdout, "Events -> app/models/types.Customer") ||
 				strings.Contains(class.stdout, "Events -> app/models/types.Address") ||
+				strings.Contains(class.stdout, `label="path"`) ||
 				strings.Contains(class.stdout, "Events [field, unresolved]") {
 				t.Errorf("literal text became a relationship or diagnostic:\n%s", class.stdout)
 			}
@@ -98,7 +98,88 @@ export interface Events {
 
 	out := filepath.Join(t.TempDir(), "package.puml")
 	packageCLISuccess(t, "package", root, "--language", "typescript", "--dependency-source", "declared-types", "-o", out)
-	packageCLIRequireEdge(t, packageCLIRead(t, out), "app/service", "app/models", 4, 0)
+	packageCLIRequireEdge(t, packageCLIRead(t, out), "app/service", "app/models", 3, 0)
+}
+
+func TestTypeScriptClassDiagramMemberSignatures(t *testing.T) {
+	root := t.TempDir()
+	packageCLIWrite(t, filepath.Join(root, "package.json"), `{"name":"app"}`)
+	packageCLIWrite(t, filepath.Join(root, "members.ts"), `
+export class Foo {}
+export class Bar {}
+export class Baz {}
+export interface Props { kind: string }
+export interface Dict {
+    [k: string]: Foo;
+    (x: Foo): Bar;
+    new(s: Bar): Baz;
+}
+export class Holder {
+    [i: number]: Baz;
+    static readonly [k: string]: Foo;
+    handleClick = (e: Foo, el): Bar => new Bar();
+    protected static readonly make = (function (s: Bar): Baz { return new Baz(); });
+    #passthrough = value => value;
+    private choose = (x: Foo) => new Baz();
+    typed: (x: Foo) => Baz = (x: Foo): Baz => new Baz();
+    cb?: (f: Foo) => string | undefined;
+    opts: { /** RemoveBlock */ user?: Foo; // RemoveLine
+        marker: "// literal" };
+    kind: Props["kind"];
+    mixed: Props["kind"] | Bar;
+    readonly fixed: Foo;
+    constructor(protected readonly id: Bar) {}
+}
+`)
+	out := filepath.Join(t.TempDir(), "class.puml")
+	result := packageCLISuccess(t, "class", root, "--language", "typescript", "--no-cache", "--explain", "-o", out)
+	diagram := packageCLIRead(t, out)
+	for _, want := range []string{
+		"+<U+005B>k<U+003A> string<U+005D>: Foo",
+		"+(x: Foo): Bar",
+		"+new(s: Bar): Baz",
+		"+<U+005B>i<U+003A> number<U+005D>: Baz",
+		"{static} +readonly <U+005B>k<U+003A> string<U+005D>: Foo",
+		"+handleClick(e: Foo, el): Bar",
+		"{static} #readonly make(s: Bar): Baz",
+		"+readonly fixed: Foo",
+		"#readonly id: Bar",
+		"-<U+0023>passthrough(value)\n",
+		"-choose(x: Foo)\n",
+		"+typed: <U+0028>x<U+003A> Foo<U+0029> <U+003D><U+003E> Baz",
+		"+cb: <U+0028><U+0028>f<U+003A> Foo<U+0029> <U+003D><U+003E> string <U+007C> undefined<U+0029> <U+007C> undefined",
+		"+opts: <U+007B> user<U+003F><U+003A> Foo<U+003B> marker<U+003A> <U+0022><U+002F><U+002F> literal<U+0022> <U+007D>",
+		"+kind: Props<U+005B><U+0022>kind<U+0022><U+005D>",
+	} {
+		if !strings.Contains(diagram, want) {
+			t.Errorf("diagram lacks %q:\n%s", want, diagram)
+		}
+	}
+	for _, want := range []string{
+		`Dict -> app/members.Foo [field, label="[k: string]", multiplicity=*]`,
+		`Dict -> app/members.Foo [parameter, label="(x)"`,
+		`Dict -> app/members.Bar [return, multiplicity=1]`,
+		`Dict -> app/members.Bar [parameter, label="new(s)"`,
+		`Dict -> app/members.Baz [return, label="new"`,
+		`Holder -> app/members.Baz [field, label="[i: number]", multiplicity=*]`,
+		`Holder -> app/members.Foo [field, label="[k: string]", multiplicity=*]`,
+		`Holder -> app/members.Foo [parameter, label="handleClick(e)"`,
+		`Holder -> app/members.Bar [return, label="handleClick"`,
+		`Holder -> app/members.Bar [parameter, label="make(s)"`,
+		`Holder -> app/members.Baz [return, label="make"`,
+		`Holder -> app/members.Foo [field, label="cb", multiplicity=0..1]`,
+		`Holder -> app/members.Foo [field, label="opts"`,
+		`Holder -> app/members.Bar [field, label="mixed"`,
+	} {
+		if !strings.Contains(result.stdout, want) {
+			t.Errorf("explanation lacks %q:\n%s", want, result.stdout)
+		}
+	}
+	for _, unwanted := range []string{`Holder -> app/members.Props`, `label="choose",`, `Holder [field, unresolved]`} {
+		if strings.Contains(result.stdout, unwanted) {
+			t.Errorf("unexpected relationship or diagnostic %q:\n%s", unwanted, result.stdout)
+		}
+	}
 }
 
 // Type-only star exports, enum member types, names that only label function
