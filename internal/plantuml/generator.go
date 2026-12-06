@@ -126,7 +126,7 @@ func Generate(analysis relations.Analysis, opts Options) string {
 	var embeddingIndex *relations.Index
 	if opts.ShowFields && visible(model.Public, opts) {
 		for _, t := range types {
-			if len(t.Extends) != 0 && t.Kind == model.Struct && langspec.ForExtension(t.Source) == langspec.Go {
+			if hasGoEmbeddings(t) {
 				embeddingIndex = relations.NewIndex(analysis.Project.Types)
 				break
 			}
@@ -196,19 +196,30 @@ func writeType(b *strings.Builder, t model.Type, alias, indent string, opts Opti
 		for _, value := range t.EnumValues {
 			fmt.Fprintf(b, "%s  %s\n", indent, packageText(value))
 		}
-		if embeddingIndex != nil && len(t.Extends) != 0 && t.Kind == model.Struct && langspec.ForExtension(t.Source) == langspec.Go {
-			for _, embedded := range t.Extends {
-				if _, ok := embeddingIndex.Resolve(t, embedded.Name, relations.Inheritance); !ok {
-					fmt.Fprintf(b, "%s  {field} %s %s\n", indent, packageText("{embedded}"), packageText(embedded.Name))
-				}
-			}
+		var embeddings []model.TypeReference
+		if embeddingIndex != nil && hasGoEmbeddings(t) {
+			embeddings = t.Extends
 		}
 		for _, f := range t.Fields {
+			for len(embeddings) != 0 {
+				ref := embeddings[0]
+				if ref.Line > f.Line || (ref.Line == f.Line && ref.Column > f.Column) {
+					break
+				}
+				writeEmbedding(b, t, ref, indent, embeddingIndex)
+				embeddings = embeddings[1:]
+			}
 			if visible(f.Visibility, opts) {
 				// PlantUML renders a member containing "(" as a method. Escaped
 				// text never does, so a Go function-typed field stays a field.
 				fmt.Fprintf(b, "%s  %s%s%s%s%s\n", indent, memberModifier(f.Static, f.Abstract), visibilitySymbol(f.Visibility), readonlyPrefix(f.Readonly), memberName(f.Receiver, f.Name), typeSuffix(f.Type))
 			}
+		}
+		for _, ref := range embeddings {
+			writeEmbedding(b, t, ref, indent, embeddingIndex)
+		}
+		for _, term := range t.TypeSet {
+			fmt.Fprintf(b, "%s  {field} %s %s\n", indent, packageText("{constraint}"), packageText(term.Name))
 		}
 	}
 	if opts.ShowMethods {
@@ -233,6 +244,16 @@ func writeType(b *strings.Builder, t model.Type, alias, indent string, opts Opti
 		}
 	}
 	fmt.Fprintf(b, "%s}\n", indent)
+}
+
+func hasGoEmbeddings(t model.Type) bool {
+	return len(t.Extends) != 0 && (t.Kind == model.Struct || t.Kind == model.Interface) && langspec.ForExtension(t.Source) == langspec.Go
+}
+
+func writeEmbedding(b *strings.Builder, t model.Type, ref model.TypeReference, indent string, index *relations.Index) {
+	if _, ok := index.Resolve(t, ref.Name, relations.Inheritance); !ok {
+		fmt.Fprintf(b, "%s  {field} %s %s\n", indent, packageText("{embedded}"), packageText(ref.Name))
+	}
 }
 
 func memberName(receiver, name string) string {

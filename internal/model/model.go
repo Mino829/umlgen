@@ -126,6 +126,8 @@ type Type struct {
 	Methods        []Method
 	Extends        []TypeReference
 	Implements     []TypeReference
+	// TypeSet contains explicit Go interface type restrictions, not supertypes.
+	TypeSet []TypeReference `json:",omitempty"`
 	// GenericBases lists the Python bases Generic[...] and Protocol[...]. They
 	// are neither inherited nor implemented, but their type arguments are
 	// referenced from the type like those of any other supertype.
@@ -212,6 +214,7 @@ type TypeReference struct {
 	Name     string
 	Source   string `json:"-"`
 	Line     int
+	Column   int `json:",omitempty"`
 	Inferred bool
 	// TypeArgumentReferenceText overrides Name for extracting type argument relationships.
 	TypeArgumentReferenceText string `json:",omitempty"`
@@ -240,6 +243,7 @@ type Field struct {
 	Abstract   bool   `json:",omitempty"`
 	Source     string `json:"-"`
 	Line       int
+	Column     int    `json:",omitempty"`
 	Receiver   string `json:",omitempty"` // Extension receiver, used only for display.
 	// ConstructorCall is an untyped Kotlin property's initializer candidate.
 	// Finalization sets Type and Inferred only if this names an analysed class.

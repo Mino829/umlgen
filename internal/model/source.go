@@ -111,6 +111,9 @@ func (u *SourceUnit) RebindPath(path string) {
 		for j := range t.Extends {
 			t.Extends[j].Source = path
 		}
+		for j := range t.TypeSet {
+			t.TypeSet[j].Source = path
+		}
 		for j := range t.Implements {
 			t.Implements[j].Source = path
 		}

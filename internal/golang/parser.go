@@ -145,16 +145,18 @@ func parseStruct(t *model.Type, declared *ast.StructType, fset *token.FileSet) {
 	for _, field := range declared.Fields.List {
 		fieldType := expressionText(fset, field.Type)
 		if len(field.Names) == 0 {
+			pos := fset.PositionFor(field.Type.Pos(), false)
 			t.Extends = append(t.Extends, model.TypeReference{
-				Name: fieldType, Source: t.Source, Line: fset.PositionFor(field.Type.Pos(), false).Line,
+				Name: fieldType, Source: t.Source, Line: pos.Line, Column: pos.Column,
 			})
 			continue
 		}
 		reference := referenceText(field.Type)
 		for _, name := range field.Names {
+			pos := fset.PositionFor(name.Pos(), false)
 			t.Fields = append(t.Fields, model.Field{
 				Name: name.Name, Type: fieldType, TypeReferenceText: reference, Visibility: visibility(name.Name),
-				Source: t.Source, Line: fset.PositionFor(name.Pos(), false).Line,
+				Source: t.Source, Line: pos.Line, Column: pos.Column,
 			})
 		}
 	}
@@ -163,10 +165,17 @@ func parseStruct(t *model.Type, declared *ast.StructType, fset *token.FileSet) {
 func parseInterface(t *model.Type, declared *ast.InterfaceType, fset *token.FileSet) {
 	for _, field := range declared.Methods.List {
 		if len(field.Names) == 0 {
-			t.Extends = append(t.Extends, model.TypeReference{
-				Name: expressionText(fset, field.Type), Source: t.Source,
-				Line: fset.PositionFor(field.Type.Pos(), false).Line,
-			})
+			pos := fset.PositionFor(field.Type.Pos(), false)
+			ref := model.TypeReference{
+				Name: expressionText(fset, field.Type), Source: t.Source, Line: pos.Line, Column: pos.Column,
+			}
+			switch ast.Unparen(field.Type).(type) {
+			case *ast.Ident, *ast.SelectorExpr, *ast.IndexExpr, *ast.IndexListExpr, *ast.InterfaceType:
+				t.Extends = append(t.Extends, ref)
+			default:
+				// Unions, approximation terms and non-interface type literals.
+				t.TypeSet = append(t.TypeSet, ref)
+			}
 			continue
 		}
 		function, ok := field.Type.(*ast.FuncType)
@@ -590,7 +599,11 @@ func finalize(types []model.Type, withEvidence bool) []model.Type {
 		}
 	}
 	merged = declarations
-	inferImplementations(merged, types, withEvidence)
+	if slices.ContainsFunc(merged, func(t model.Type) bool { return t.Kind == model.Interface }) {
+		index := relations.NewIndex(merged)
+		classifyInterfaceElements(merged, index)
+		inferImplementations(merged, types, index, withEvidence)
+	}
 	SortTypes(merged)
 	return merged
 }
@@ -611,6 +624,9 @@ func mergeType(target *model.Type, source model.Type) {
 	target.Fields = appendUniqueFields(target.Fields, source.Fields...)
 	target.Methods = appendUniqueMethods(target.Methods, source.Methods...)
 	target.Extends = appendUnique(target.Extends, source.Extends...)
+	if len(source.TypeSet) != 0 {
+		target.TypeSet = appendUnique(slices.Clip(target.TypeSet), source.TypeSet...)
+	}
 	target.Implements = appendUnique(target.Implements, source.Implements...)
 	// Parts of one type from files with different changes mean the type existed
 	// before and still exists, so it was modified regardless of merge order.
@@ -632,12 +648,61 @@ func mergeType(target *model.Type, source model.Type) {
 	}
 }
 
-func inferImplementations(types, declarations []model.Type, withEvidence bool) {
-	if !slices.ContainsFunc(types, func(t model.Type) bool { return t.Kind == model.Interface }) {
-		return
+// Named terms need package context. Keep unknown names as possible external
+// interface embeddings; the syntax parser does not load external packages.
+func classifyInterfaceElements(declarations []model.Type, index *relations.Index) {
+	for i := range declarations {
+		t := &declarations[i]
+		if t.Kind != model.Interface {
+			continue
+		}
+		var parents []model.TypeReference
+		for j, ref := range t.Extends {
+			if isNamedTypeRestriction(*t, ref.Name, index) {
+				if parents == nil {
+					parents = slices.Clone(t.Extends[:j:j])
+					t.TypeSet = slices.Clip(t.TypeSet)
+				}
+				t.TypeSet = append(t.TypeSet, ref)
+			} else if parents != nil {
+				parents = append(parents, ref)
+			}
+		}
+		if parents != nil {
+			t.Extends = parents
+			slices.SortStableFunc(t.TypeSet, func(a, b model.TypeReference) int {
+				if a.Line != b.Line {
+					return a.Line - b.Line
+				}
+				return a.Column - b.Column
+			})
+		}
 	}
+}
+
+func isNamedTypeRestriction(owner model.Type, text string, index *relations.Index) bool {
+	if resolved, ok := index.Resolve(owner, text, relations.Inheritance); ok {
+		declared, _ := index.Type(resolved)
+		return !declared.ReceiverOnly && declared.Kind != model.Interface
+	}
+	builtin, ok := types.Universe.Lookup(text).(*types.TypeName)
+	if !ok {
+		return false
+	}
+	name := text
+	if owner.Package != "" {
+		name = owner.Package + "." + name
+	}
+	if declared, ok := index.Type(name); ok && !declared.ReceiverOnly {
+		return declared.Kind != model.Interface
+	}
+	iface, ok := builtin.Type().Underlying().(*types.Interface)
+	return !ok || !iface.IsMethodSet() // comparable is a constraint, not a method set.
+}
+
+func inferImplementations(types, declarations []model.Type, index *relations.Index, withEvidence bool) {
 	inference := implementationInference{
-		index:      relations.NewIndex(types),
+		index:      index,
 		local:      make(map[string]bool, len(declarations)),
 		packages:   make(map[string][]string),
 		signatures: make(map[*model.Method]string),
@@ -727,7 +792,8 @@ func (inference *implementationInference) methodSet(current model.Type, seen map
 		return nil, true
 	}
 	seen[qualified] = true
-	complete := true
+	// Matching methods alone cannot establish satisfaction of a type set.
+	complete := len(current.TypeSet) == 0
 	var methods []matchedMethod
 	for i := range current.Methods {
 		method := &current.Methods[i]

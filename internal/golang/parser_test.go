@@ -436,13 +436,13 @@ type Unnamed interface {
 		t.Fatalf("Base.Find parameters = %#v", base.Methods[0].Parameters)
 	}
 	contract := byName["Contract"]
-	if len(contract.Extends) != 1 || contract.Extends[0] != (model.TypeReference{Name: "Base", Source: path, Line: 9}) {
+	if len(contract.Extends) != 1 || contract.Extends[0] != (model.TypeReference{Name: "Base", Source: path, Line: 9, Column: 2}) {
 		t.Fatalf("Contract parents = %#v", contract.Extends)
 	}
 	candidate := byName["Candidate"]
 	if len(candidate.Extends) != 2 ||
-		candidate.Extends[0] != (model.TypeReference{Name: "Embedded", Source: path, Line: 13}) ||
-		candidate.Extends[1] != (model.TypeReference{Name: "*Other", Source: path, Line: 14}) {
+		candidate.Extends[0] != (model.TypeReference{Name: "Embedded", Source: path, Line: 13, Column: 2}) ||
+		candidate.Extends[1] != (model.TypeReference{Name: "*Other", Source: path, Line: 14, Column: 2}) {
 		t.Fatalf("Candidate parents = %#v", candidate.Extends)
 	}
 	if len(candidate.Fields) != 1 || candidate.Fields[0].Source != path || candidate.Fields[0].Line != 15 {
