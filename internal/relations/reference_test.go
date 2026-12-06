@@ -113,6 +113,21 @@ func TestGoSelfReferencesAreDrawn(t *testing.T) {
 	}
 }
 
+func TestJavaIdentityAndWeakMapsHoldMany(t *testing.T) {
+	unit, err := java.ParseSource("Holder.java", []byte(`package p;
+class Item {}
+class Holder {
+    java.util.IdentityHashMap<Item, Integer> identity;
+    java.util.WeakHashMap<String, Item> weak;
+}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertRelations(t, byLabel(Analyze(Input{Types: unit.Types}, false), Field), map[string]string{
+		"identity->p.Item": "*", "weak->p.Item": "*",
+	})
+}
+
 func TestJavaSelfReturnIsDrawn(t *testing.T) {
 	unit, err := java.ParseSource("JsonObject.java", []byte(`package gson;
 public class JsonObject {

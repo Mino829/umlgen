@@ -37,6 +37,29 @@ public class Holder {
 	}
 }
 
+func TestValueTupleElementsAreJudgedOneByOne(t *testing.T) {
+	unit := parse(t, "Holder.cs", `namespace Shop;
+class Item { }
+class Holder {
+    (Item, List<Item>) pair;
+    (Item First, List<Item> Second)? maybe;
+    (Item, List<Item>)[] array;
+}`)
+	var got []string
+	for _, relation := range relations.Analyze(relations.Input{Types: Finalize(unit.Types)}, false).Relations {
+		if relation.Kind == relations.Field {
+			got = append(got, relation.Label+"->"+relation.To+" "+relation.Multiplicity)
+		}
+	}
+	want := []string{
+		"array->Shop.Item *", "maybe->Shop.Item *", "maybe->Shop.Item 0..1",
+		"pair->Shop.Item *", "pair->Shop.Item 1",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("field relations = %q, want %q", got, want)
+	}
+}
+
 func TestUsingAliasIsJudgedPerReference(t *testing.T) {
 	domain := parse(t, "Domain.cs", "namespace Shop.Domain { public class Order { } public class Customer { } }")
 	web := parse(t, "Web.cs", `namespace Shop.Web

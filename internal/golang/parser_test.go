@@ -1025,6 +1025,37 @@ func (s *Stack[T]) Push(item T) {}
 	}
 }
 
+func TestMultiplicityThroughPointersAndFunctionTypes(t *testing.T) {
+	unit, err := ParseSource("holder.go", []byte(`package sample
+	type Item struct{}
+	type Key struct{}
+	type Holder struct {
+		skippedNodes *[]Item
+		byFn func() []Item
+		named []func(x int) Item
+		unnamed []func(int) Item
+		mixed func(key Key) (items *[size]Item, err error)
+		directed func(<-chan Key) []Item
+	}
+	func (Holder) Get() (fn func(x int) Item, items []Item) { return nil, nil }
+	`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, relation := range relations.Analyze(relations.Input{Types: Finalize(unit.Types)}, false).Relations {
+		got = append(got, relation.Label+"->"+relation.To+" "+relation.Multiplicity)
+	}
+	want := []string{
+		"byFn->sample.Item *", "directed->sample.Item *", "mixed->sample.Item *",
+		"named->sample.Item *", "skippedNodes->sample.Item *", "unnamed->sample.Item *",
+		"Get->sample.Item *", "Get->sample.Item 1", "directed->sample.Key 1", "mixed->sample.Key 1",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("relations = %q, want %q", got, want)
+	}
+}
+
 func TestNamesInTypeLiteralsAreNoReferences(t *testing.T) {
 	unit, err := ParseSource("command.go", []byte(`package sample
 import "io"

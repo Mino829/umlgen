@@ -1148,6 +1148,11 @@ normalized:
 // language when nil).
 func Multiplicity(language *langspec.Spec, text string) string {
 	trimmed := strings.TrimSpace(text)
+	if language == langspec.Go {
+		for strings.HasPrefix(trimmed, "*") {
+			trimmed = strings.TrimSpace(trimmed[1:])
+		}
+	}
 	union := trimmed
 	if language == langspec.Python {
 		union = pythonUnion(trimmed)
@@ -1162,7 +1167,7 @@ func Multiplicity(language *langspec.Spec, text string) string {
 	// Go spells a variadic parameter ...T.
 	if strings.HasSuffix(trimmed, "[]") || strings.HasSuffix(trimmed, "...") || strings.HasPrefix(trimmed, "...") ||
 		strings.HasPrefix(trimmed, "[]") || strings.HasPrefix(trimmed, "map[") ||
-		strings.HasPrefix(trimmed, "[") || strings.HasSuffix(trimmed, ",]") {
+		strings.HasPrefix(trimmed, "[") || language != langspec.Python && strings.HasSuffix(trimmed, ",]") {
 		return "*"
 	}
 	if language != nil && language.NullableSuffix != "" && strings.HasSuffix(trimmed, language.NullableSuffix) {
@@ -1186,6 +1191,12 @@ func Multiplicity(language *langspec.Spec, text string) string {
 			if arguments := splitTopLevel(trimmed[open+1:len(trimmed)-1], ','); len(arguments) == 1 {
 				return Multiplicity(language, arguments[0])
 			}
+		}
+		return "1"
+	case language == langspec.Python && isPythonTuple(base) && strings.ContainsRune(trimmed, '['):
+		p := painter{text: []rune(trimmed)}
+		if open, close, ok := p.genericBrackets(0, len(p.text)); ok && p.variadicTuple(p.split(open+1, close, ',')) {
+			return "*"
 		}
 		return "1"
 	case language.IsCollectionType(base):
