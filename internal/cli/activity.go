@@ -130,7 +130,7 @@ Usage:
 
 Flags:
       --function string           unique name, qualified name/signature, or context::selector
-      --language string           `+semanticLanguageChoices()+`
+      --language string           `+semanticLanguageChoices("activity")+`
       --max-nodes int             hard CFG node cap including entry/exit (default 500)
       --java-release int          Java source release >=17 (default 17); Java only
       --analysis-timeout duration analysis deadline (default 30s; cooperative for Go)

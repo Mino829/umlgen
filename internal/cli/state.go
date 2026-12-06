@@ -163,7 +163,7 @@ Flags:
       --state-config string       strict version: 1 machine YAML; never executed
       --type string               override unique type name, qualified name or context::name
       --state-field string        override explicitly selected direct state field
-      --language string           `+semanticLanguageChoices()+`
+      --language string           `+semanticLanguageChoices("state")+`
       --max-nodes int             hard CFG cap per candidate-containing function (default 500)
       --java-release int          Java release >=17 (default 17); Java only
       --analysis-timeout duration analysis deadline (default 30s; cooperative for Go)

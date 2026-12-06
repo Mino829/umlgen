@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/Mino829/umlgen/internal/activity"
+	"github.com/Mino829/umlgen/internal/csharp"
 	"github.com/Mino829/umlgen/internal/language"
 	"github.com/Mino829/umlgen/internal/language/langspec"
 	"github.com/Mino829/umlgen/internal/sequence"
@@ -50,6 +51,12 @@ var semanticBackends = map[string]semanticBackend{
 			return sequencego.AnalyzeState(ctx, sources, typeName, field, maxNodes)
 		},
 	},
+	// C# has a sequence analysis only; activity and state stay unsupported.
+	langspec.CSharp.Name: {
+		sequence: func(ctx context.Context, sources []sequence.Source, _ int) (sequence.Program, error) {
+			return csharp.AnalyzeSequence(ctx, sources)
+		},
+	},
 }
 
 // languageChoices is the --language help value of commands that support every
@@ -73,28 +80,42 @@ func languageList(conjunction string) string {
 	return language.Enumerate(language.DisplayNames(), conjunction)
 }
 
-// semanticLanguages lists the registered languages that have a semantic
-// backend, in registration order.
-func semanticLanguages() []string {
+// supports reports whether the backend implements the analysis of a command
+// kind: sequence, activity or state.
+func (b semanticBackend) supports(kind string) bool {
+	switch kind {
+	case "sequence":
+		return b.sequence != nil
+	case "activity":
+		return b.activity != nil
+	case "state":
+		return b.state != nil
+	}
+	return false
+}
+
+// semanticLanguages lists the registered languages that implement the kind's
+// analysis, in registration order.
+func semanticLanguages(kind string) []string {
 	var names []string
 	for _, spec := range langspec.All() {
-		if _, ok := semanticBackends[spec.Name]; ok {
+		if backend, ok := semanticBackends[spec.Name]; ok && backend.supports(kind) {
 			names = append(names, spec.Name)
 		}
 	}
 	return names
 }
 
-// semanticLanguageChoices is the --language help value of sequence, activity
-// and state.
-func semanticLanguageChoices() string {
-	return language.Enumerate(append([]string{"auto"}, semanticLanguages()...), "or")
+// semanticLanguageChoices is the --language help value of a sequence, activity
+// or state command.
+func semanticLanguageChoices(kind string) string {
+	return language.Enumerate(append([]string{"auto"}, semanticLanguages(kind)...), "or")
 }
 
 func semanticBackendFor(kind string, parser language.Parser) (semanticBackend, error) {
 	backend, ok := semanticBackends[parser.Name()]
-	if !ok {
-		return semanticBackend{}, fmt.Errorf("%s diagrams do not support %s sources; supported languages: %s", kind, parser.DisplayName(), language.Enumerate(semanticLanguages(), "and"))
+	if !ok || !backend.supports(kind) {
+		return semanticBackend{}, fmt.Errorf("%s diagrams do not support %s sources; supported languages: %s", kind, parser.DisplayName(), language.Enumerate(semanticLanguages(kind), "and"))
 	}
 	return backend, nil
 }

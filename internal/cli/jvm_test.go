@@ -198,7 +198,7 @@ func TestJVMSemanticDiagramsAreUnsupported(t *testing.T) {
 		{"state", root, "--state-config", definition},
 	} {
 		result := packageCLIRun(append(args, "--language=jvm", "-o", filepath.Join(root, "out.puml"))...)
-		want := args[0] + " diagrams do not support Java and Kotlin sources; supported languages: java and go"
+		want := args[0] + " diagrams do not support Java and Kotlin sources; supported languages: " + supportedSemanticLanguages(args[0])
 		if result.code != exitArgs || result.err == nil || result.err.Error() != want {
 			t.Errorf("%s: code=%d err=%v, want exit %d and %q", args[0], result.code, result.err, exitArgs, want)
 		}

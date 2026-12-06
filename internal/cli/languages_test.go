@@ -37,6 +37,15 @@ func (fakeParser) Finalize(types []model.Type, _ bool) []model.Type {
 	return types
 }
 
+// supportedSemanticLanguages is the language list of a command's rejection:
+// C# implements sequence only.
+func supportedSemanticLanguages(command string) string {
+	if command == "sequence" {
+		return "java, go, and csharp"
+	}
+	return "java and go"
+}
+
 func TestSemanticDiagramsRejectLanguageWithoutBackend(t *testing.T) {
 	t.Cleanup(language.Register(fakeParser{}))
 	root := t.TempDir()
@@ -54,7 +63,7 @@ func TestSemanticDiagramsRejectLanguageWithoutBackend(t *testing.T) {
 		for _, selection := range []string{"--language=fake", "--language=auto"} {
 			t.Run(args[0]+selection, func(t *testing.T) {
 				result := packageCLIRun(append(args, selection, "-o", output)...)
-				want := args[0] + " diagrams do not support Fake sources; supported languages: java and go"
+				want := args[0] + " diagrams do not support Fake sources; supported languages: " + supportedSemanticLanguages(args[0])
 				if result.code != exitArgs || result.err == nil || result.err.Error() != want || packageCLIRead(t, output) != prior {
 					t.Fatalf("code=%d err=%v, want exit %d and %q with prior output kept", result.code, result.err, exitArgs, want)
 				}
@@ -68,7 +77,7 @@ func TestLanguageHelpFollowsRegistry(t *testing.T) {
 	for command, want := range map[string]string{
 		"class":    "source language: auto, java, go, csharp, typescript, kotlin, python, or fake",
 		"package":  "auto, java, go, csharp, typescript, kotlin, python, or fake",
-		"sequence": "auto, java, or go\n",
+		"sequence": "auto, java, go, or csharp\n",
 		"activity": "auto, java, or go\n",
 		"state":    "auto, java, or go\n",
 	} {

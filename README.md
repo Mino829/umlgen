@@ -493,6 +493,7 @@ umlgen diff HEAD~1..HEAD ./src --diagram package --language go \
 umlgen sequence testdata/sequence/go --language go --entry PlaceOrder --explain
 umlgen sequence testdata/sequence/java --language java --entry PlaceOrder \
   --format svg --renderer local -o sequence.svg
+umlgen sequence testdata/sequence/csharp --language csharp --entry Shop.Checkout.PlaceOrder --explain
 
 # entry直下だけ表示し、参加者数・メッセージ数にも上限を設ける
 umlgen sequence ./src --entry 'sample.Checkout.PlaceOrder(boolean,sample.Repository,java.lang.Runnable)' \
@@ -503,6 +504,7 @@ umlgen sequence ./src --entry 'sample.Checkout.PlaceOrder(boolean,sample.Reposit
 - 既定上限は展開深さ3・参加者30・メッセージ200。再帰・上限・非対応の位置と省略を残します。動的dispatchは代替候補で、全候補の本体を直列に展開しません。Goの`go`／`defer`も同期呼び出しとして展開しません。
 - Goは選択済みローカルpackageと`unsafe`だけを解決し、goコマンド・driver・download・cgo・外部ソース読み込みを行いません。標準ライブラリも`unsafe`以外はロードせず、不足する型情報を診断します。
 - Java sequence／activity／stateのみ**JDK 17以上**が必要です（既定`--java-release 17`）。組込みの信頼済みhelperでparse／analyzeのみを行い、対象コード・annotation processor・build・pluginを実行しません。project classpath／sourcepathは使わず、外部依存不足は診断します。既存Java class／packageにJDKは不要です。
+- C# sequenceは選択した`.cs`をTree-sitterで読むだけで、`dotnet`・MSBuild・restore・NuGet・analyzer・source generatorは使いません（.NET SDK不要）。entryは`Shop.Checkout.PlaceOrder`、オーバーロードは`'Shop.Checkout.PlaceOrder(int,ref Shop.Order)'`、ジェネリクスはクラス図と同じバッククォート表記（``Shop.Box`1.Get``）、コンストラクタは`Shop.Derived.ctor`、プロパティは`.get`／`.set`。型・オーバーロードを証明できない呼び出し、interface／virtual／delegate／event／LINQ／reflectionは展開せず候補または未展開で示します。`await`は中断し得る点の印で、完了順序を表しません。C#のactivity／stateは未対応です。
 - `--analysis-timeout`は既定30秒。Java helperを期限付きで終了し、Goは解析段階間の協調的な期限確認を行います。Goの型検査中を強制中断する制限ではありません。
 - 構文／型エラーがあってもentryが利用可能なら診断付きの図を出し終了コード3。entryが利用不能なら既存図を保持します。非対応構文は位置付きの警告・barrier・省略で示します。
 - 既定出力は`sequence-diagram.puml`。共有output／renderer／相対パス規約は従来どおり。`diagrams.sequence`にentry・上限・Java release・解析期限を設定できます。class／package専用flag・layout・`--no-cache`・sequence差分は対応していません。

@@ -41,8 +41,28 @@ Go `PlaceOrder`の`defer Cleanup()`は登録、`go Worker()`は非同期起動�
 
 定数を含むソース式も表示上の根拠であり、採用分岐・実行値・実際のループ回数を評価した結果ではない。複数branchは代替経路で、表示メッセージ数は実行回数ではない。
 
-## entryと上限
+## C#
 
+```bash
+/tmp/umlgen-sequence-demo sequence testdata/sequence/csharp \
+  --language csharp --entry Shop.Checkout.PlaceOrder --explain \
+  -o /tmp/umlgen-csharp-sequence.puml
+```
+
+入力は[`testdata/sequence/csharp`](../../testdata/sequence/csharp)。選択した`.cs`をTree-sitterで読むだけで、`dotnet`・MSBuild・restore・NuGet・analyzer・source generatorは実行せず、.NET SDKも不要。
+
+| entry | 読み取れること／断定しないこと |
+| --- | --- |
+| `Shop.Checkout.PlaceOrder` | 引数中の`Input()`→`Pricing.Total`→`Discount`、`&&`右辺の条件付き呼び出し、if/else・foreach、拡張メソッド`Summarize`、ローカル関数を展開。interfaceの`repository.Save`は候補、delegateの`callback()`は未展開、ラムダ本体は作成時に実行しない |
+| 同 `await SaveAsync(...)` | async呼び出しは同期callee展開とは別の「awaited, may suspend」メッセージ。完了順序・スレッドは推定しない |
+| `Shop.Checkout.Exceptional` | try/catch/finallyを未対応barrierの領域として表示。後続の`Cleanup()`を無条件呼び出しとして描かない |
+| `Shop.Checkout.ChooseOverload`／`UnprovenOverload` | リテラル型で証明できるoverloadだけ展開。未証明なら候補のみ（`--explain`に理由） |
+| `Shop.Derived.ctor`／`Run` | `base(...)`の連鎖を展開。virtual呼び出しは候補、`base.Hook()`は直接 |
+| `Shop.Checkout.Recur` | 再帰を省略として明示 |
+
+entry書式: `Namespace.Type.Method`、`'Shop.Checkout.Overloaded(int)'`のようなsignature、ジェネリクスはクラス図と同じバッククォート表記（``Shop.Box`1.Get``）、コンストラクタは`Shop.Derived.ctor`、プロパティaccessorは`.get`／`.set`。同名overloadは曖昧として候補を表示し終了コード2。`--analysis-timeout`は文ごとの協調的確認で、1ファイルのTree-sitter parse中は中断しない。
+
+## entryと上限
 entryは一意な単純名、完全名、引数型を含むsignature、または`context::signature`。同名別root・overloadを最初の一致で選ばず、候補を表示して終了コード2にする。
 
 ```bash

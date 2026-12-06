@@ -9,6 +9,8 @@ type Source struct {
 	Path    string
 	Root    string
 	Content []byte
+	// Compilation optionally partitions binding within Root without changing selectors.
+	Compilation string
 }
 
 type File struct {
@@ -85,6 +87,11 @@ type Event struct {
 	// Exhaustive marks an explicit else/default or a covering select region;
 	// it permits propagating termination only when every arm terminates.
 	Exhaustive bool `json:"exhaustive"`
+	// Await marks a possible suspension point on an awaited call or a
+	// standalone note, not a guaranteed yield, new thread or completion order.
+	Await bool `json:"await,omitempty"`
+	// Evidence is a short reason a backend bound, or declined to bind, the call.
+	Evidence string `json:"evidence,omitempty"`
 }
 
 type Limits struct {
