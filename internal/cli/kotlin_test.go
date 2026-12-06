@@ -171,6 +171,35 @@ sealed class Host {
 	}
 }
 
+func TestKotlinEnumConstructorsAndWhereClauses(t *testing.T) {
+	root := t.TempDir()
+	packageCLIWrite(t, filepath.Join(root, "Model.kt"), `package sample
+
+enum class Level(val weight: Int) {
+    LOW(1), HIGH("2");
+
+    constructor(text: String) : this(text.toInt())
+}
+
+abstract class Repo<T> where T : Comparable<T>, T : CharSequence {
+    fun <N> pick(xs: List<N>): N where N : Number = xs.first()
+}
+`)
+	output := filepath.Join(root, "class.puml")
+	packageCLISuccess(t, "class", root, "--language", "kotlin", "--no-cache", "-o", output)
+	diagram := packageCLIRead(t, output)
+	for _, want := range []string{
+		"-Level(weight: Int)\n",
+		"-Level(text: String)\n",
+		`"Repo<U+003C>T<U+003E> where T <U+003A> Comparable<U+003C>T<U+003E><U+002C> T <U+003A> CharSequence" as T_sample_Repo`,
+		"+pick<U+003C>N<U+003E>(xs: List<U+003C>N<U+003E>): N where N <U+003A> Number\n",
+	} {
+		if !strings.Contains(diagram, want) {
+			t.Errorf("diagram lacks %q:\n%s", want, diagram)
+		}
+	}
+}
+
 func TestKotlinComponentDiagram(t *testing.T) {
 	definition, err := filepath.Abs(filepath.Join("..", "..", "testdata", "component", "kotlin", "architecture.yaml"))
 	if err != nil {

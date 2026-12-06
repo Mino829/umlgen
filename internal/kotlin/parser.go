@@ -20,7 +20,7 @@ import (
 )
 
 // SchemaVersion identifies the persisted Kotlin source-unit syntax model.
-const SchemaVersion = "kotlin-tree-sitter-v4"
+const SchemaVersion = "kotlin-tree-sitter-v5"
 
 // ParseFile parses one Kotlin source file.
 func ParseFile(path string) (*model.SourceUnit, error) {
@@ -187,6 +187,7 @@ func (p parser) parseType(node *sitter.Node, enclosing, enclosingParameters []st
 	}
 	if parameters := firstChild(node, "type_parameters"); parameters != nil {
 		t.TypeParameters = typeText(parameters, p.source)
+		t.TypeConstraints = p.typeConstraints(node)
 		t.TypeParameterNames = append(t.TypeParameterNames, p.typeParameterNames(parameters)...)
 	}
 
@@ -275,7 +276,7 @@ func (p parser) reference(node *sitter.Node) model.TypeReference {
 // constructed.
 func (p parser) parsePrimaryConstructor(t *model.Type, node *sitter.Node) {
 	constructor := model.Method{
-		Name: t.Name, Constructor: true, Visibility: visibility(p.modifierWords(node)),
+		Name: t.Name, Constructor: true, Visibility: p.constructorVisibility(t, node),
 		Source: p.path, Line: p.line(node), TypeParameterNames: t.TypeParameterNames,
 	}
 	for i := uint(0); i < node.NamedChildCount(); i++ {
@@ -304,6 +305,13 @@ func (p parser) parsePrimaryConstructor(t *model.Type, node *sitter.Node) {
 	}
 }
 
+func (p parser) constructorVisibility(t *model.Type, node *sitter.Node) model.Visibility {
+	if t.Kind == model.Enum {
+		return model.Private
+	}
+	return visibility(p.modifierWords(node))
+}
+
 func (p parser) parseBody(t *model.Type, body *sitter.Node) {
 	for i := uint(0); i < body.NamedChildCount(); i++ {
 		child := body.NamedChild(i)
@@ -318,7 +326,7 @@ func (p parser) parseBody(t *model.Type, body *sitter.Node) {
 			t.Methods = append(t.Methods, p.parseFunction(t, child))
 		case "secondary_constructor":
 			t.Methods = append(t.Methods, model.Method{
-				Name: t.Name, Constructor: true, Visibility: visibility(p.modifierWords(child)),
+				Name: t.Name, Constructor: true, Visibility: p.constructorVisibility(t, child),
 				Parameters: p.parseParameters(firstChild(child, "function_value_parameters")),
 				Source:     p.path, Line: p.line(child), TypeParameterNames: t.TypeParameterNames,
 			})
@@ -465,6 +473,7 @@ func (p parser) parseFunction(t *model.Type, node *sitter.Node) model.Method {
 	m.TypeParameterNames = t.TypeParameterNames
 	if parameters := firstChild(node, "type_parameters"); parameters != nil {
 		m.TypeParameters = typeText(parameters, p.source)
+		m.TypeConstraints = p.typeConstraints(node)
 		m.TypeParameterNames = append(slices.Clone(t.TypeParameterNames), p.typeParameterNames(parameters)...)
 	}
 	return m
@@ -496,6 +505,13 @@ func (p parser) parseParameters(parameters *sitter.Node) []model.Parameter {
 		vararg = false
 	}
 	return result
+}
+
+func (p parser) typeConstraints(node *sitter.Node) string {
+	if constraints := firstChild(node, "type_constraints"); constraints != nil {
+		return typeText(constraints, p.source)
+	}
+	return ""
 }
 
 func (p parser) typeParameterNames(parameters *sitter.Node) []string {
@@ -823,6 +839,9 @@ func mergePart(target *model.Type, part model.Type) {
 	if target.TypeParameters == "" {
 		target.TypeParameters = part.TypeParameters
 		target.TypeParameterNames = part.TypeParameterNames
+	}
+	if target.TypeConstraints == "" {
+		target.TypeConstraints = part.TypeConstraints
 	}
 	target.Stereotypes = appendMissing(target.Stereotypes, part.Stereotypes, func(a, b string) bool { return a == b })
 	target.EnumValues = appendMissing(target.EnumValues, part.EnumValues, func(a, b string) bool { return a == b })

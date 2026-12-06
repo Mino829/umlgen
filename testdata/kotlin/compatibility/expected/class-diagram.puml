@@ -55,7 +55,7 @@ package "com<U+002E>acme<U+002E>sales" as P_2 {
     OPEN
     CLOSED
     +code: String
-    +Status(code: String)
+    -Status(code: String)
     +isOpen(): Boolean
   }
   class "User" as T_com_acme_sales_User {
