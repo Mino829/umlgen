@@ -273,7 +273,7 @@ Flags:
       --max-participants int      participant cap including entry (default 30)
       --max-messages int          call/async/defer/channel message cap (default 200)
       --java-release int          Java source release >=17 (default 17); Java only
-      --analysis-timeout duration  analysis deadline (default 30s; cooperative for Go)
+      --analysis-timeout duration  analysis deadline (default 30s; cooperative for Go and C#)
       --exclude string            replace configured path excludes (repeatable)
       --explain                   source positions/snippets, candidates, diagnostics and omissions
   -o, --output string             output file (default sequence-diagram.puml)

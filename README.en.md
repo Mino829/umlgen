@@ -4,7 +4,7 @@ English | [日本語](README.md)
 
 **Generate editable PlantUML diagrams from Java, Go, C#, TypeScript, Kotlin, and Python source code, and deployment diagrams from Compose/Kubernetes manifests.**
 
-umlgen is a command-line tool that analyzes Java, Go, C#, TypeScript, Kotlin, and Python projects locally and writes PlantUML class, package, sequence, activity, state, component, and deployment diagrams, optionally rendered to SVG or PNG (C#, TypeScript, Kotlin, and Python: class, package, and component diagrams). Analysis never executes, imports, builds, or downloads your code. Generated PlantUML leaves your machine only if you explicitly select the `server` renderer, and deployment diagrams never read environment, Secret, or ConfigMap values. It can also diff diagrams between Git commits and publish them from a reusable GitHub Actions workflow.
+umlgen is a command-line tool that analyzes source code and deployment manifests locally and writes PlantUML diagrams, optionally rendered to SVG or PNG. Class, package, and component diagrams support all six languages and `--language jvm` (mixed Java and Kotlin). Sequence diagrams support Java, Go, and C#; activity and state diagrams support Java and Go. Analysis never executes, imports, builds, or downloads your code. Generated PlantUML leaves your machine only if you explicitly select the `server` renderer, and deployment diagrams never read environment, Secret, or ConfigMap values. It can also diff diagrams between Git commits and publish them from a reusable GitHub Actions workflow.
 
 The latest stable release is [v0.9.0](https://github.com/Mino829/umlgen/releases/tag/v0.9.0). It measures class and package analysis of all six languages on real open-source projects and fixes the resolution and multiplicity errors found ([results](docs/accuracy.md)). Upgrade before rendering class diagrams from unreviewed sources, and regenerate any `.puml` files created from them by v0.7.2 or earlier. This English README is a concise overview; the [Japanese README](README.md) is the complete reference.
 
@@ -38,15 +38,15 @@ The demo (recorded with v0.6.0 on a Go sample) shows class diagram generation, n
 
 ## Supported languages and diagrams
 
-| Diagram | Command | Java | Go | C# | TypeScript | Kotlin | Python | Extra input |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Class | `class` | Tree-sitter syntax analysis, no JDK | Standard `go/ast` | Tree-sitter, no .NET SDK | Tree-sitter TypeScript/TSX, no Node.js | Tree-sitter, no compiler | Tree-sitter, from type annotations | — |
-| Package dependencies | `package` | Tree-sitter, no JDK | Standard `go/ast` | Tree-sitter (namespaces) | Tree-sitter; directories are packages | Tree-sitter | Tree-sitter, one node per module | — |
-| Static sequence | `sequence` | javac semantic analysis, **JDK 17+** | `go/types` over selected local sources | — | — | — | — | `--entry` |
-| Single-function activity | `activity` | javac, **JDK 17+** | `go/types` | — | — | — | — | `--function` |
-| Explicit state machine | `state` | javac, **JDK 17+** | `go/types` | — | — | — | — | `version: 1` machine YAML |
-| Explicit components | `component` | Tree-sitter, no JDK | Standard `go/ast` | Tree-sitter | Tree-sitter | Tree-sitter | Tree-sitter | `version: 1` boundary YAML |
-| Declared deployment | `deployment` | — | — | — | — | — | — | Compose or Kubernetes manifest (no source scan) |
+| Diagram | Command | Java | Go | C# | TypeScript | Kotlin | Python | `jvm` | Extra input |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Class | `class` | Tree-sitter syntax analysis, no JDK | Standard `go/ast` | Tree-sitter, no .NET SDK | Tree-sitter TypeScript/TSX, no Node.js | Tree-sitter, no compiler | Tree-sitter, from type annotations | Java and Kotlin together | — |
+| Package dependencies | `package` | Tree-sitter, no JDK | Standard `go/ast` | Tree-sitter (namespaces) | Tree-sitter; directories are packages | Tree-sitter | Tree-sitter, one node per module | Java and Kotlin together | — |
+| Static sequence | `sequence` | javac semantic analysis, **JDK 17+** | `go/types` over selected local sources | Tree-sitter, no .NET SDK | — | — | — | — | `--entry` |
+| Single-function activity | `activity` | javac, **JDK 17+** | `go/types` | — | — | — | — | — | `--function` |
+| Explicit state machine | `state` | javac, **JDK 17+** | `go/types` | — | — | — | — | — | `version: 1` machine YAML |
+| Explicit components | `component` | Tree-sitter, no JDK | Standard `go/ast` | Tree-sitter | Tree-sitter | Tree-sitter | Tree-sitter | Java and Kotlin together | `version: 1` boundary YAML |
+| Declared deployment | `deployment` | — | — | — | — | — | — | — | Compose or Kubernetes manifest (no source scan) |
 
 Requirements beyond the umlgen binary:
 
@@ -71,7 +71,7 @@ C# support (`--language csharp`, files `*.cs`) reads source syntax and selected 
 - `ImplicitUsings` set to `enable` or `true` supplies the default namespaces for `Microsoft.NET.Sdk`, `.Web`, `.Worker`, `.Razor`, or `.BlazorWebAssembly`; an unknown SDK uses the base defaults. `<Using Include="X">` (with optional `Alias` or `Static`) adds a global using, and `<Using Remove="X">` removes it from the project-supplied set. The literal reader is not MSBuild: it does not resolve imports or evaluate conditions or properties. It warns when a `Condition` or `$(...)` makes it skip a supported setting in a project the analyzed file belongs to, including that project's props and targets.
 - Declarations in every `#if` branch are kept with an `unevaluated-preprocessor-conditional` diagnostic; an `#if` where the grammar accepts none, such as in a base list or an expression, is read with its first branch only, with a `first-branch-preprocessor-conditional` diagnostic.
 - Generated `*.g.cs`, `*.g.i.cs`, `*.Designer.cs`, `*.AssemblyInfo.cs`, and `*.AssemblyAttributes.cs` files are skipped. Exclude build output such as `bin` and `obj` with `--exclude bin --exclude obj` when it lies inside the target.
-- `sequence`, `activity`, and `state` do not support C# yet and exit with 2.
+- C# supports [static sequence diagrams](#sequence-activity-and-state-diagrams). `activity` and `state` reject C# with an argument error (exit 2).
 
 ### TypeScript notes
 
@@ -113,7 +113,7 @@ umlgen package . --language jvm --dependency-source both
 - **Same name in both languages**: if both declare one qualified name, it is handled like a duplicate within one language (an `ambiguous` package diagnostic across contexts, an `ambiguous type` error in the relationship report).
 - **Output**: class diagrams carry no language marker. `--explain` shows the language of each evidence (`Kotlin class inheritance: ...`, `Java class inheritance: ...`) and `Language: Java and Kotlin`. Package and component nodes are labelled `jvm / <context>`, so package output of a `java` run and a `jvm` run of one repository is not comparable.
 - **Cache**: each file uses the `java` or `kotlin` cache entry, shared with single-language runs.
-- **Not supported**: sequence, activity, and state diagrams (`--language jvm` exits 2: `... diagrams do not support Java and Kotlin sources; supported languages: java and go`). Kotlin file facades (`FooKt`), `@JvmName`, `@JvmStatic`, Kotlin typealiases used from Java, and `java.util.List` versus `kotlin.collections.List` equivalence are not modelled; Java imports of file facades stay unresolved.
+- **Not supported**: sequence, activity, and state diagrams (`--language jvm` exits 2). The sequence error is `sequence diagrams do not support Java and Kotlin sources; supported languages: java, go, and csharp`. The activity and state errors list `java and go` as the supported languages. Kotlin file facades (`FooKt`), `@JvmName`, `@JvmStatic`, Kotlin typealiases used from Java, and `java.util.List` versus `kotlin.collections.List` equivalence are not modelled; Java imports of file facades stay unresolved.
 
 ## Installation
 
@@ -305,7 +305,7 @@ umlgen state testdata/state/go --language go \
 ```
 
 - `sequence` defaults to call depth 3, 30 participants, and 200 messages. Dynamic dispatch is drawn as alternatives; Go `go`/`defer` are not synchronous calls.
-- C# `sequence` reads the selected `.cs` files with Tree-sitter only (no `dotnet`, MSBuild, restore, NuGet, analyzers, or source generators; no .NET SDK needed). Entries look like `Shop.Checkout.PlaceOrder`, `'Shop.Checkout.Overloaded(int)'`, ``Shop.Box`1.Get`` (class-diagram arity notation), `Shop.Derived.ctor`, and `.get`/`.set` for property accessors. Calls whose type or overload is not proven, and interface/virtual/delegate/event/LINQ/reflection calls, stay unexpanded or are shown as candidates. `await` marks a possible suspension, not a completion order. C# `activity` and `state` are not supported.
+- C# `sequence` reads the selected `.cs` files with Tree-sitter only (no `dotnet`, MSBuild, restore, NuGet, analyzers, or source generators; no .NET SDK needed). Entry selectors include `Shop.Checkout.PlaceOrder`, `'Shop.Checkout.Overloaded(int)'`, ``'Shop.Box`1.Get'`` (class-diagram arity notation), `Shop.Derived.ctor`, and property accessors such as `Shop.Order.Total.get` and `Shop.Order.Total.set`. The nearest `.csproj` within the source root is a project marker only: project contents and references are not evaluated. Types from another project are treated as external for call resolution, even when their sources are selected. Calls whose type or overload is not proven, and interface/virtual/delegate/event/LINQ/reflection calls, stay unexpanded or are shown as candidates. `await` marks a possible suspension, not a completion order. C# `activity` and `state` are not supported.
 - `activity` caps the graph at `--max-nodes 500`; unsupported constructs become located analysis barriers, not normal exits.
 - `state` never infers a machine from enums: solid edges come from the YAML, and source assignments appear only as dashed "unknown previous state" candidates.
 - An ambiguous `--entry`/`--function` lists candidates and exits with 2. Both accept a simple name, qualified name, signature, or `context::selector`. A Go `package main` (e.g. a `//go:build ignore` generator beside a library) uses the context `<context>#main`, so same-named declarations stay distinct.
@@ -423,7 +423,7 @@ A fenced `umlgen` block in the PR description can narrow the diff with `--includ
 `umlgen init` writes a commented `.umlgen.yaml` with every setting. A minimal file:
 
 ```yaml
-language: auto          # auto, java, go, or typescript
+language: auto          # auto, java, go, csharp, typescript, kotlin, python, or jvm
 source:
   - src/main/java
 exclude:

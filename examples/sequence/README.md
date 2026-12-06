@@ -1,6 +1,6 @@
 # 静的シーケンス図
 
-Java／Goの指定entryから、ソース上の呼び出しと構造化制御領域を描く。実行trace・完全なCall Graph・実ビルドの検証ではない。公開版v0.6.0のCLIを使用でき、ソースからのビルドは必須ではない。
+Java・Go・C#の指定entryから、ソース上の呼び出しと構造化制御領域を描く。実行trace・完全なCall Graph・実ビルドの検証ではない。Java／Goはv0.6.0以降、C#はv0.10.0予定の開発版で利用できる。
 
 ## 代表ソースを実行する
 
@@ -60,7 +60,9 @@ Go `PlaceOrder`の`defer Cleanup()`は登録、`go Worker()`は非同期起動�
 | `Shop.Derived.ctor`／`Run` | `base(...)`の連鎖を展開。virtual呼び出しは候補、`base.Hook()`は直接 |
 | `Shop.Checkout.Recur` | 再帰を省略として明示 |
 
-entry書式: `Namespace.Type.Method`、`'Shop.Checkout.Overloaded(int)'`のようなsignature、ジェネリクスはクラス図と同じバッククォート表記（``Shop.Box`1.Get``）、コンストラクタは`Shop.Derived.ctor`、プロパティaccessorは`.get`／`.set`。同名overloadは曖昧として候補を表示し終了コード2。`--analysis-timeout`は文ごとの協調的確認で、1ファイルのTree-sitter parse中は中断しない。
+entryは`Namespace.Type.Method`、オーバーロードは`--entry 'Shop.Checkout.Overloaded(int)'`のように引数型まで指定する。ジェネリック型名は型パラメーター数を付ける（例: ``--entry 'Shop.Box`1.Get'``）。コンストラクターは`Shop.Derived.ctor`、プロパティのアクセサーは`Shop.Order.Total.get`／`Shop.Order.Total.set`のように指定する。曖昧なら候補を表示して終了コード2。
+
+ソースルートまでの最も近い`.csproj`を目印にして、別プロジェクトの型は選択ソースに含まれていても呼び出し解決では外部として扱う。`.csproj`の内容やプロジェクト参照は評価しない。`--analysis-timeout`は協調的に確認し、1ファイルのTree-sitter解析中は強制中断しない。
 
 ## entryと上限
 entryは一意な単純名、完全名、引数型を含むsignature、または`context::signature`。同名別root・overloadを最初の一致で選ばず、候補を表示して終了コード2にする。
