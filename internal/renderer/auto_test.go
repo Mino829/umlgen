@@ -154,7 +154,7 @@ func TestRenderAutoAvailableCommandFailure(t *testing.T) {
 			if err := os.WriteFile(path, []byte(source), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			cfg := Config{Type: TypeAuto, Timeout: 5 * time.Second}
+			cfg := Config{Type: TypeAuto, Timeout: generousTimeout}
 			if tc.mode == "timeout" {
 				cfg.Timeout = time.Second
 			}
@@ -210,7 +210,7 @@ func TestRenderAcceptsSuccessWhileOutputDrains(t *testing.T) {
 	// The descendant outlives Render; let it finish before the test binary
 	// and its directories are removed.
 	t.Cleanup(func() { time.Sleep(time.Until(start.Add(holdDuration + time.Second))) })
-	out, err := Render("svg", "diagram.puml", Config{Type: TypeLocal, Timeout: 10 * time.Second})
+	out, err := Render("svg", "diagram.puml", Config{Type: TypeLocal, Timeout: generousTimeout})
 	if err != nil || out != "diagram.svg" {
 		t.Fatalf("Render = %q, %v", out, err)
 	}
@@ -220,8 +220,13 @@ func TestRenderAcceptsSuccessWhileOutputDrains(t *testing.T) {
 }
 
 // holdDuration is how long the lingering helper's descendant holds the
-// renderer's output pipes.
-const holdDuration = 2 * time.Second
+// renderer's output pipes; long enough that a loaded machine still renders
+// well within it.
+const holdDuration = 8 * time.Second
+
+// generousTimeout bounds renders that must succeed or fail on their own: the
+// helpers re-run the test binary, which a loaded machine can start slowly.
+const generousTimeout = 60 * time.Second
 
 func TestRenderAutoJarFallback(t *testing.T) {
 	available := installRendererHelpers(t, "plantuml", "java")
@@ -242,7 +247,7 @@ func TestRenderAutoJarFallback(t *testing.T) {
 				t.Setenv("PATH", commandDir)
 				t.Setenv("PLANTUML_JAR", filepath.Join(filepath.Dir(path), "plantuml.jar"))
 				t.Setenv("UMLGEN_RENDERER_HELPER_JAVA", jar)
-				out, err := Render("png", path, Config{Type: TypeAuto, Timeout: 5 * time.Second})
+				out, err := Render("png", path, Config{Type: TypeAuto, Timeout: generousTimeout})
 				if jar == "success" {
 					if err != nil {
 						t.Fatal(err)
@@ -295,7 +300,7 @@ func TestRenderAutoLocalFailureSkipsJar(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Setenv("PLANTUML_JAR", filepath.Join(work, "plantuml.jar"))
-			cfg := Config{Type: TypeAuto, Timeout: 5 * time.Second}
+			cfg := Config{Type: TypeAuto, Timeout: generousTimeout}
 			if tc.mode == "timeout" {
 				cfg.Timeout = time.Second
 			}
