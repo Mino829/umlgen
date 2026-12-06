@@ -99,6 +99,33 @@ func TestMutableListIsACollectionOnlyInKotlin(t *testing.T) {
 	}
 }
 
+func TestJavaAbstractCollectionSubtypesHoldManyElements(t *testing.T) {
+	for _, base := range []string{
+		"AbstractMap", "AbstractList", "AbstractSet", "AbstractCollection", "AbstractQueue", "AbstractSequentialList",
+	} {
+		t.Run(base, func(t *testing.T) {
+			params, args := "<V>", "<Item>"
+			if base == "AbstractMap" {
+				params, args = "<K, V>", "<String, Item>"
+			}
+			unit, err := java.ParseSource("Holder.java", []byte(`package app;
+class Item {}
+abstract class Store`+params+` extends java.util.`+base+params+` {}
+class Holder { Store`+args+` items; }`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			analysis := relations.Analyze(relations.Input{Types: unit.Types}, false)
+			if got := findRelation(t, analysis, "app.Holder", "app.Item", relations.Field).Multiplicity; got != "*" {
+				t.Errorf("element multiplicity = %q, want *", got)
+			}
+			if got := findRelation(t, analysis, "app.Holder", "app.Store", relations.Field).Multiplicity; got != "1" {
+				t.Errorf("container multiplicity = %q, want 1", got)
+			}
+		})
+	}
+}
+
 func TestMixedCollectionSubtypeUsesDeclarationLanguage(t *testing.T) {
 	types := mixedTypes(t, map[string]string{
 		"p/KBag.kt":   "package p\nabstract class KBag<T> : MutableList<T>",

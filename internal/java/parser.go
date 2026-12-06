@@ -13,7 +13,7 @@ import (
 )
 
 // SchemaVersion identifies the persisted Java source-unit syntax model.
-const SchemaVersion = "java-tree-sitter-v4"
+const SchemaVersion = "java-tree-sitter-v5"
 
 // ParseFile parses Java source with the official Tree-sitter Java grammar and
 // converts declaration nodes into umlgen's language-neutral model.
@@ -255,7 +255,7 @@ func parseFields(t *model.Type, node *sitter.Node, source []byte) {
 	fieldType := typeText(typeNode, source)
 	visibility := declarationVisibility(node, source, model.Package)
 	isStatic := hasModifier(node, source, "static")
-	if t.Kind == model.Interface {
+	if t.Kind == model.Interface || t.Kind == model.Annotation {
 		visibility = model.Public
 		isStatic = true
 	}
@@ -290,7 +290,9 @@ func parseMethod(t *model.Type, node *sitter.Node, source []byte, constructor bo
 		name = nameNode.Utf8Text(source)
 	}
 	visibility := declarationVisibility(node, source, model.Package)
-	if t.Kind == model.Interface && visibility == model.Package {
+	if constructor && t.Kind == model.Enum {
+		visibility = model.Private
+	} else if t.Kind == model.Interface && visibility == model.Package {
 		visibility = model.Public
 	}
 	m := model.Method{
