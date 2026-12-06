@@ -8,7 +8,10 @@ import (
 	"go/parser"
 	"go/scanner"
 	"go/token"
+	"go/types"
+	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -19,7 +22,7 @@ import (
 	sourcefiles "github.com/Mino829/umlgen/internal/scanner"
 )
 
-const SchemaVersion = "go-ast-v9"
+const SchemaVersion = "go-ast-v10"
 
 func ParseFile(path string) (*model.SourceUnit, error) {
 	source, err := sourcefiles.ReadSource(path)
@@ -90,7 +93,7 @@ func ParseSource(path string, source []byte) (*model.SourceUnit, error) {
 			continue
 		}
 		method := parseMethod(function.Name.Name, function.Type, fset, path, function.Pos())
-		method.Visibility = visibility(function.Name.Name)
+		method.GoImports = unit.Imports
 		method.PointerReceiver = isPointerReceiver(function.Recv.List[0].Type)
 		method.TypeParameterNames = receiverParameters(function.Recv.List[0].Type)
 		if declared {
@@ -172,7 +175,7 @@ func parseInterface(t *model.Type, declared *ast.InterfaceType, fset *token.File
 		}
 		for _, name := range field.Names {
 			method := parseMethod(name.Name, function, fset, t.Source, name.Pos())
-			method.Visibility = visibility(name.Name)
+			method.GoImports = t.Imports
 			method.TypeParameterNames = t.TypeParameterNames
 			t.Methods = append(t.Methods, method)
 		}
@@ -194,14 +197,12 @@ func parseParameters(fields *ast.FieldList, fset *token.FileSet) []model.Paramet
 		return nil
 	}
 	var result []model.Parameter
-	unnamed := 0
 	for _, field := range fields.List {
 		parameterType := expressionText(fset, field.Type)
 		reference := referenceText(field.Type)
 		if len(field.Names) == 0 {
-			unnamed++
 			result = append(result, model.Parameter{
-				Name: fmt.Sprintf("arg%d", unnamed), Type: parameterType, TypeReferenceText: reference,
+				Type: parameterType, TypeReferenceText: reference,
 				Line: fset.PositionFor(field.Type.Pos(), false).Line,
 			})
 			continue
@@ -522,7 +523,7 @@ func finalize(types []model.Type, withEvidence bool) []model.Type {
 		}
 	}
 	merged = declarations
-	inferImplementations(merged, withEvidence)
+	inferImplementations(merged, types, withEvidence)
 	SortTypes(merged)
 	return merged
 }
@@ -564,10 +565,44 @@ func mergeType(target *model.Type, source model.Type) {
 	}
 }
 
-func inferImplementations(types []model.Type, withEvidence bool) {
-	index := relations.NewIndex(types)
-	for typeIndex := range types {
-		candidate := &types[typeIndex]
+func inferImplementations(types, declarations []model.Type, withEvidence bool) {
+	if !slices.ContainsFunc(types, func(t model.Type) bool { return t.Kind == model.Interface }) {
+		return
+	}
+	inference := implementationInference{
+		index:      relations.NewIndex(types),
+		local:      make(map[string]bool, len(declarations)),
+		packages:   make(map[string][]string),
+		signatures: make(map[*model.Method]string),
+	}
+	for _, t := range declarations {
+		if !t.ReceiverOnly {
+			inference.local[t.QualifiedName()] = true
+		}
+		if t.PackageName != "" && !slices.Contains(inference.packages[t.Package], t.PackageName) {
+			inference.packages[t.Package] = append(inference.packages[t.Package], t.PackageName)
+		}
+	}
+	type contractSet struct {
+		name    string
+		methods []matchedMethod
+	}
+	var required []contractSet
+	for _, contract := range types {
+		if contract.Kind != model.Interface {
+			continue
+		}
+		// Unresolved embeddings or signatures make the contract incomplete.
+		methods, complete := inference.methodSet(contract, map[string]bool{}, false)
+		if complete && len(methods) != 0 {
+			required = append(required, contractSet{contract.QualifiedName(), methods})
+		}
+	}
+	if len(required) == 0 {
+		return
+	}
+	for i := range types {
+		candidate := &types[i]
 		if candidate.Kind == model.Interface {
 			continue
 		}
@@ -580,98 +615,280 @@ func inferImplementations(types []model.Type, withEvidence bool) {
 				}
 			}
 		}
-		for _, contract := range types {
-			if contract.Kind != model.Interface {
-				continue
-			}
-			// An interface embedding an unresolved type (e.g. io.Reader) has an
-			// unknown method set; skip it rather than match a partial contract.
-			required, complete := methodSetForType(contract, index, map[string]bool{}, false)
-			if !complete || len(required) == 0 {
-				continue
-			}
-			// Check if either the value type or pointer type implements the interface
-			// In UML, a struct represents both T and *T
-			valueMethods, _ := methodSetForType(*candidate, index, map[string]bool{}, false)
-			pointerMethods, _ := methodSetForType(*candidate, index, map[string]bool{}, true)
-			matchedMethods := valueMethods
-			if !implements(valueMethods, required) {
-				if !implements(pointerMethods, required) {
+		// UML represents both T and *T. Prefer value method evidence when possible.
+		valueMethods, _ := inference.methodSet(*candidate, map[string]bool{}, false)
+		pointerMethods, _ := inference.methodSet(*candidate, map[string]bool{}, true)
+		value, pointer := indexMethods(valueMethods), indexMethods(pointerMethods)
+		for _, contract := range required {
+			matched := value
+			if !implements(matched, contract.methods) {
+				matched = pointer
+				if !implements(matched, contract.methods) {
 					continue
 				}
-				matchedMethods = pointerMethods
 			}
 			candidate.Implements = appendUnique(candidate.Implements, model.TypeReference{
-				Name: contract.QualifiedName(), Source: source, Line: line, Inferred: true,
+				Name: contract.name, Source: source, Line: line, Inferred: true,
 			})
 			if withEvidence {
-				candidate.ImplementationMethods = appendImplementationMethods(candidate.ImplementationMethods,
-					contract.QualifiedName(), matchedMethods, required)
+				for _, requirement := range contract.methods {
+					method := matched[requirement.key]
+					candidate.ImplementationMethods = append(candidate.ImplementationMethods, model.ImplementationMethod{
+						Interface: contract.name, Signature: methodSignature(*requirement.method), Source: method.Source, Line: method.Line,
+					})
+				}
 			}
 		}
 	}
 }
 
-// methodSetForType returns the method set of current including embedded types.
-// complete is false when any embedded type cannot be resolved locally.
-func methodSetForType(current model.Type, index *relations.Index, seen map[string]bool, includePointer bool) (methods []model.Method, complete bool) {
+type matchedMethod struct {
+	key    string
+	method *model.Method
+}
+
+type implementationInference struct {
+	index      *relations.Index
+	local      map[string]bool
+	packages   map[string][]string
+	signatures map[*model.Method]string
+}
+
+func (inference *implementationInference) methodSet(current model.Type, seen map[string]bool, includePointer bool) ([]matchedMethod, bool) {
 	qualified := current.QualifiedName()
 	if seen[qualified] {
 		return nil, true
 	}
 	seen[qualified] = true
-	complete = true
-	// Filter methods based on whether we're checking value or pointer type
-	methods = make([]model.Method, 0, len(current.Methods))
-	for _, method := range current.Methods {
-		if includePointer || !method.PointerReceiver {
-			methods = append(methods, method)
+	complete := true
+	var methods []matchedMethod
+	for i := range current.Methods {
+		method := &current.Methods[i]
+		if !includePointer && method.PointerReceiver {
+			continue
 		}
+		key, ok := inference.signatures[method]
+		if !ok {
+			key = inference.signature(current.Package, method)
+			inference.signatures[method] = key
+		}
+		if key == "" {
+			complete = false
+			continue
+		}
+		methods = append(methods, matchedMethod{key, method})
 	}
 	for _, embedded := range current.Extends {
-		resolved, ok := index.Resolve(current, embedded.Name, relations.Inheritance)
+		resolved, ok := inference.index.Resolve(current, embedded.Name, relations.Inheritance)
 		if !ok {
 			complete = false
 			continue
 		}
-		parent, ok := index.Type(resolved)
+		parent, ok := inference.index.Type(resolved)
 		if !ok {
 			complete = false
 			continue
 		}
-		parentMethods, parentComplete := methodSetForType(parent, index, seen, includePointer)
+		parentMethods, parentComplete := inference.methodSet(parent, seen, includePointer)
 		complete = complete && parentComplete
-		methods = appendUniqueMethods(methods, parentMethods...)
+		for _, method := range parentMethods {
+			if !slices.ContainsFunc(methods, func(existing matchedMethod) bool { return existing.key == method.key }) {
+				methods = append(methods, method)
+			}
+		}
 	}
 	return methods, complete
 }
 
-func implements(methods, required []model.Method) bool {
-	available := map[string]bool{}
-	for _, method := range methods {
-		available[methodSignature(method)] = true
+func indexMethods(methods []matchedMethod) map[string]*model.Method {
+	if len(methods) == 0 {
+		return nil
 	}
+	available := make(map[string]*model.Method, len(methods))
+	for _, method := range methods {
+		available[method.key] = method.method
+	}
+	return available
+}
+
+func implements(methods map[string]*model.Method, required []matchedMethod) bool {
 	for _, method := range required {
-		if !available[methodSignature(method)] {
+		if methods[method.key] == nil {
 			return false
 		}
 	}
 	return true
 }
 
-func appendImplementationMethods(evidence []model.ImplementationMethod, contract string, methods, required []model.Method) []model.ImplementationMethod {
-	available := make(map[string]int, len(methods))
-	for index, method := range methods {
-		available[methodSignature(method)] = index
+// signature canonicalizes type names, without changing the displayed spelling
+// or asking the Go toolchain to load packages. An empty key is not comparable.
+func (inference *implementationInference) signature(pkg string, method *model.Method) string {
+	raw := methodSignature(*method)
+	// Parse the whole function type so variadics and multiple results keep
+	// their structure. Names of top-level parameters and results are omitted.
+	expr, err := parser.ParseExpr("func" + raw[len(method.Name):])
+	if err != nil {
+		return ""
 	}
-	for _, requirement := range required {
-		signature := methodSignature(requirement)
-		method := &methods[available[signature]]
-		evidence = append(evidence, model.ImplementationMethod{
-			Interface: contract, Signature: signature, Source: method.Source, Line: method.Line,
-		})
+	dotImport := slices.ContainsFunc(method.GoImports, func(imp model.Import) bool { return imp.Alias == "." })
+	fset := token.NewFileSet()
+	emptyInterface := ast.InterfaceType{Methods: &ast.FieldList{}}
+	var emptyInterfaceText string
+	comparable := true
+	var visit func(ast.Node) bool
+	visit = func(node ast.Node) bool {
+		if !comparable {
+			return false
+		}
+		switch node := node.(type) {
+		case *ast.FuncType:
+			for _, fields := range []*ast.FieldList{node.Params, node.Results} {
+				if fields == nil {
+					continue
+				}
+				for i := 0; i < len(fields.List); i++ {
+					field := fields.List[i]
+					ast.Inspect(field.Type, visit)
+					count := len(field.Names)
+					field.Names = nil
+					for j := 1; j < count; j++ {
+						i++
+						fields.List = slices.Insert(fields.List, i, field)
+					}
+				}
+			}
+			return false
+		case *ast.Field:
+			for _, name := range node.Names {
+				if name.Name != "_" && !ast.IsExported(name.Name) {
+					name.Name = qualifiedIdentifier(pkg, name.Name)
+				}
+			}
+			ast.Inspect(node.Type, visit)
+			return false
+		case *ast.SelectorExpr:
+			qualifier, ok := node.X.(*ast.Ident)
+			if !ok {
+				comparable = false
+				return false
+			}
+			importPath := inference.importPath(method.GoImports, qualifier.Name)
+			if importPath == "" {
+				comparable = false
+				return false
+			}
+			qualifier.Name = strconv.Quote(importPath)
+			return false
+		case *ast.Ident:
+			if index := slices.Index(method.TypeParameterNames, node.Name); index >= 0 {
+				node.Name = "$" + strconv.Itoa(index)
+				return false
+			}
+			if inference.local[pkg+"."+node.Name] {
+				node.Name = qualifiedIdentifier(pkg, node.Name)
+			} else if dotImport && ast.IsExported(node.Name) {
+				importPath := inference.dotImportPath(method.GoImports, node.Name)
+				if importPath == "" {
+					comparable = false
+					return false
+				}
+				node.Name = qualifiedIdentifier(importPath, node.Name)
+			} else if node.Name == "any" {
+				// Use the printer's spelling, including its brace whitespace.
+				if emptyInterfaceText == "" {
+					emptyInterfaceText = expressionText(fset, &emptyInterface)
+				}
+				node.Name = emptyInterfaceText
+			} else if _, builtin := types.Universe.Lookup(node.Name).(*types.TypeName); !builtin {
+				node.Name = qualifiedIdentifier(pkg, node.Name)
+			}
+		case *ast.InterfaceType:
+			if len(node.Methods.List) == 0 {
+				*node = emptyInterface
+			}
+		}
+		return true
 	}
-	return evidence
+	ast.Inspect(expr, visit)
+	if !comparable {
+		return ""
+	}
+	name := method.Name
+	if !ast.IsExported(name) {
+		name = qualifiedIdentifier(pkg, name)
+	}
+	return name + expressionText(fset, expr)
+}
+
+func qualifiedIdentifier(pkg, name string) string {
+	return strconv.Quote(pkg) + "." + name
+}
+
+func (inference *implementationInference) importPath(imports []model.Import, qualifier string) string {
+	var match string
+	for _, imp := range imports {
+		switch {
+		case imp.Alias != "":
+			if imp.Alias != qualifier {
+				continue
+			}
+		case len(inference.packages[imp.Name]) != 0:
+			names := inference.packages[imp.Name]
+			if !slices.Contains(names, qualifier) {
+				continue
+			}
+			if len(names) != 1 {
+				return ""
+			}
+		default:
+			if path.Base(imp.Name) != qualifier && inferredImportName(imp.Name) != qualifier {
+				continue
+			}
+		}
+		if match != "" && match != imp.Name {
+			return ""
+		}
+		match = imp.Name
+	}
+	return match
+}
+
+// Without a parsed package clause, use conventional import-path spellings.
+func inferredImportName(importPath string) string {
+	name := path.Base(importPath)
+	stem, version := "", ""
+	if strings.HasPrefix(importPath, "gopkg.in/") {
+		if i := strings.LastIndex(name, ".v"); i > 0 {
+			stem, version = name[:i], name[i+2:]
+		}
+	} else if strings.HasPrefix(name, "v") && strings.Contains(importPath, "/") {
+		stem, version = path.Base(path.Dir(importPath)), name[1:]
+	}
+	if version != "" && strings.Trim(version, "0123456789") == "" {
+		name = stem
+	}
+	return strings.TrimSuffix(strings.TrimPrefix(name, "go-"), "-go")
+}
+
+// A dot import can only bind an exported name. An unanalysed dot import
+// leaves that binding uncertain, even if another import has a matching type.
+func (inference *implementationInference) dotImportPath(imports []model.Import, name string) string {
+	var match string
+	for _, imp := range imports {
+		if imp.Alias != "." {
+			continue
+		}
+		if len(inference.packages[imp.Name]) != 1 {
+			return ""
+		}
+		if inference.local[imp.Name+"."+name] {
+			if match != "" && match != imp.Name {
+				return ""
+			}
+			match = imp.Name
+		}
+	}
+	return match
 }
 
 func methodSignature(method model.Method) string {

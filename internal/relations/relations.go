@@ -812,7 +812,10 @@ func build(types, known []model.Type, explain bool, resolve func(model.Type, str
 			for _, parameter := range method.Parameters {
 				parameterMember := ""
 				if explain {
-					parameterMember = parameter.Name + " of " + member
+					parameterMember = member
+					if parameter.Name != "" {
+						parameterMember = parameter.Name + " of " + member
+					}
 				}
 				forced := ""
 				if base := Base(parameter.Type); language == langspec.Python && strings.HasPrefix(parameter.Name, "*") && base[strings.LastIndexByte(base, '.')+1:] != "Unpack" {
@@ -821,7 +824,11 @@ func build(types, known []model.Type, explain bool, resolve func(model.Type, str
 					// Unpack[T] (PEP 692) is one T.
 					forced = "*"
 				}
-				add(methodOwner, language, parameter.TypeReferenceText, Parameter, method.Name+"("+parameter.Name+")", forced, false, Evidence{
+				label := method.Name
+				if parameter.Name != "" || language != langspec.Go {
+					label += "(" + parameter.Name + ")"
+				}
+				add(methodOwner, language, parameter.TypeReferenceText, Parameter, label, forced, false, Evidence{
 					Member: parameterMember, Type: parameter.Type, Source: method.Source, Line: parameter.Line,
 				})
 			}

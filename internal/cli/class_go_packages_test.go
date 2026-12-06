@@ -67,3 +67,121 @@ type Service struct {
 		t.Fatalf("class stdout=%s\npackage stdout=%s", classStdout, packageStdout)
 	}
 }
+
+func TestGoClassDiagramShowsExternalEmbeddingsAndUnnamedParameters(t *testing.T) {
+	root := t.TempDir()
+	packageCLIWrite(t, filepath.Join(root, "types.go"), `package sample
+import ("net/http"; "sync")
+type Base struct{}
+type Wrapper struct { http.FileSystem; sync.Mutex; *Base }
+type Binder interface { BindBody([]byte, any) error; Ignore(_ string); BindBase(Base) }
+`)
+	output := filepath.Join(t.TempDir(), "diagram.puml")
+	result := packageCLISuccess(t, "class", root, "--language", "go", "--no-cache", "--explain", "--relations", "inheritance,parameter", "--show-relation-labels", "-o", output)
+	diagram := packageCLIRead(t, output)
+	for _, want := range []string{
+		"{field} <U+007B>embedded<U+007D> http<U+002E>FileSystem",
+		"{field} <U+007B>embedded<U+007D> sync<U+002E>Mutex",
+		"T_sample_Base <|-- T_sample_Wrapper",
+		"+BindBody(<U+005B><U+005D>byte, any): error",
+		"+Ignore(<U+005F>: string)",
+		"T_sample_Binder ..> \"1\" T_sample_Base : parameter BindBase\n",
+	} {
+		if !strings.Contains(diagram, want) {
+			t.Errorf("class diagram lacks %q:\n%s", want, diagram)
+		}
+	}
+	if strings.Contains(diagram, "embedded<U+007D> <U+002A>Base") {
+		t.Errorf("local embedding was duplicated as a field:\n%s", diagram)
+	}
+	for _, want := range []string{
+		`sample.Wrapper [inheritance, unresolved]: reference="http.FileSystem"`,
+		`sample.Wrapper [inheritance, unresolved]: reference="sync.Mutex"`,
+	} {
+		if !strings.Contains(result.stdout, want) {
+			t.Errorf("explanation lacks %q:\n%s", want, result.stdout)
+		}
+	}
+}
+
+func TestGoClassDiagramNormalizesImplementationSignatures(t *testing.T) {
+	root := t.TempDir()
+	for file, source := range map[string]string{
+		"go.mod": "module example.com/signatures\n",
+		"a/v2/store.go": `package a
+ type Item struct{}
+ type Store interface { Put(func(item Item), map[string][]*Item) (Item, error) }
+ type Sink interface { Write(any) error }
+ type Writer struct{}
+ func (Writer) Write(interface{}) error { return nil }
+`,
+		"other/item.go": "package other\ntype Item struct{}\n",
+		"b/decl.go": `package b
+ import a "example.com/signatures/other"
+ type Mem struct { Item a.Item }
+ type Wrong struct{}
+ func (Wrong) Put(func(input a.Item), map[string][]*a.Item) (a.Item, error) { panic("") }
+`,
+		"b/method.go": `package b
+ import "example.com/signatures/a/v2"
+ func (*Mem) Put(func(input a.Item), map[string][]*a.Item) (a.Item, error) { panic("") }
+`,
+		"b/dot.go": `package b
+ import . "example.com/signatures/a/v2"
+ type Dot struct{}
+ func (Dot) Put(func(Item), map[string][]*Item) (Item, error) { panic("") }
+`,
+		"b/ambiguous.go": `package b
+ import (. "example.com/signatures/a/v2"; . "example.com/unanalysed")
+ type Ambiguous struct{}
+ func (Ambiguous) Put(func(Item), map[string][]*Item) (Item, error) { panic("") }
+`,
+		"extra/types.go": `package extra
+ import ("example.com/x/v5"; "gopkg.in/yaml.v3"; "example.com/go-client")
+ type External interface { Put(x.T, yaml.Node, client.Item) }
+ type Client struct{}
+ func (Client) Put(x.T, yaml.Node, client.Item) {}
+ type Repo[T any] interface { Get(string) (T, error) }
+ type Memory[T any] struct{}
+ func (*Memory[U]) Get(string) (U, error) { panic("") }
+`,
+		"shadow/writer.go": `package shadow
+ type any struct{}
+ type Shadow struct{}
+ func (Shadow) Write(any) error { return nil }
+`,
+	} {
+		packageCLIWrite(t, filepath.Join(root, filepath.FromSlash(file)), source)
+	}
+	t.Setenv("UMLGEN_CACHE_DIR", t.TempDir())
+	output := filepath.Join(t.TempDir(), "diagram.puml")
+	args := []string{"class", root, "--language", "go", "--verbose", "--explain", "-o", output}
+	packageCLISuccess(t, args...)
+	cold := packageCLIRead(t, output)
+	warm := packageCLISuccess(t, args...)
+	requireContains(t, warm.stdout, "Cache hits: 8, misses: 0")
+	diagram := packageCLIRead(t, output)
+	if diagram != cold {
+		t.Fatalf("cached diagram differs from uncached diagram:\ncached:\n%s\nuncached:\n%s", diagram, cold)
+	}
+	for _, want := range []string{
+		"T_example_com_signatures_a_v2_Store <|.. T_example_com_signatures_b_Mem",
+		"T_example_com_signatures_a_v2_Store <|.. T_example_com_signatures_b_Dot",
+		"T_example_com_signatures_a_v2_Sink <|.. T_example_com_signatures_a_v2_Writer",
+		"T_example_com_signatures_extra_External <|.. T_example_com_signatures_extra_Client",
+		"T_example_com_signatures_extra_Repo <|.. T_example_com_signatures_extra_Memory",
+	} {
+		if !strings.Contains(diagram, want) {
+			t.Errorf("class diagram lacks %q:\n%s", want, diagram)
+		}
+	}
+	for _, unwanted := range []string{
+		"T_example_com_signatures_a_v2_Store <|.. T_example_com_signatures_b_Wrong",
+		"T_example_com_signatures_a_v2_Store <|.. T_example_com_signatures_b_Ambiguous",
+		"T_example_com_signatures_a_v2_Sink <|.. T_example_com_signatures_shadow_Shadow",
+	} {
+		if strings.Contains(diagram, unwanted) {
+			t.Errorf("class diagram has an unsupported implementation %q:\n%s", unwanted, diagram)
+		}
+	}
+}
