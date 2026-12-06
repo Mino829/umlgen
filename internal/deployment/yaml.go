@@ -6,13 +6,14 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/Mino829/umlgen/internal/scanner"
 )
 
 // decode never returns a YAML parser message: those can quote secret values.
@@ -21,7 +22,7 @@ func decode(path, format string) ([]*yaml.Node, Origin, error) {
 	if err != nil {
 		return nil, Origin{}, fmt.Errorf("%w: invalid input path", ErrInput)
 	}
-	content, err := os.ReadFile(absolute)
+	content, err := scanner.ReadManifest(absolute)
 	if err != nil {
 		return nil, Origin{}, fmt.Errorf("read deployment input %q: %w", absolute, err)
 	}
@@ -29,6 +30,7 @@ func decode(path, format string) ([]*yaml.Node, Origin, error) {
 	source := Origin{File: absolute, Hash: hex.EncodeToString(hash[:]), Format: format}
 	decoder := yaml.NewDecoder(bytes.NewReader(content))
 	var docs []*yaml.Node
+	budget := yamlBudget{nodes: maxYAMLNodes}
 	for {
 		var doc yaml.Node
 		err := decoder.Decode(&doc)
@@ -38,11 +40,14 @@ func decode(path, format string) ([]*yaml.Node, Origin, error) {
 		if err != nil {
 			return nil, source, fmt.Errorf("%w: malformed YAML; input values suppressed", ErrInput)
 		}
+		if len(docs) == maxYAMLDocuments {
+			return nil, source, fmt.Errorf("%w: more than %d YAML documents", ErrInput, maxYAMLDocuments)
+		}
 		if len(doc.Content) == 0 || doc.Content[0].Tag == "!!null" {
 			docs = append(docs, nil)
 			continue
 		}
-		if err = validateYAML(&doc); err != nil {
+		if err = budget.validate(&doc, 0); err != nil {
 			return nil, source, err
 		}
 		docs = append(docs, doc.Content[0])
@@ -53,11 +58,32 @@ func decode(path, format string) ([]*yaml.Node, Origin, error) {
 	return docs, source, nil
 }
 
+// One input file's YAML is bounded in documents, nodes (across all its
+// documents) and nesting depth, beyond the byte limit of its read.
+const (
+	maxYAMLDocuments = 10_000
+	maxYAMLNodes     = 1_000_000
+	maxYAMLDepth     = 128
+)
+
+type yamlBudget struct{ nodes int }
+
 // validateYAML rejects constructs whose meaning the parsers would silently
 // change (aliases, merges, custom tags, duplicate keys) anywhere in a document.
 // String keys are enforced by mapping only for mappings the parsers read, so
 // payloads that are never interpreted may use other scalar key types.
 func validateYAML(n *yaml.Node) error {
+	budget := yamlBudget{nodes: maxYAMLNodes}
+	return budget.validate(n, 0)
+}
+
+func (b *yamlBudget) validate(n *yaml.Node, depth int) error {
+	if b.nodes--; b.nodes < 0 {
+		return invalid(n, fmt.Sprintf("YAML has more than %d nodes", maxYAMLNodes))
+	}
+	if depth > maxYAMLDepth {
+		return invalid(n, fmt.Sprintf("YAML nesting exceeds %d levels", maxYAMLDepth))
+	}
 	if n.Kind == yaml.AliasNode {
 		return invalid(n, "YAML aliases are unsupported")
 	}
@@ -87,7 +113,7 @@ func validateYAML(n *yaml.Node) error {
 		}
 	}
 	for _, child := range n.Content {
-		if err := validateYAML(child); err != nil {
+		if err := b.validate(child, depth+1); err != nil {
 			return err
 		}
 	}

@@ -91,13 +91,17 @@ func (r *sequenceRenderer) steps(steps []sequence.Step) error {
 				r.candidates = sequenceCandidateLabels(r.callables)
 			}
 			label.WriteString("\\npossible targets, not a trace; open-world dispatch:")
-			for _, id := range event.Candidates {
+			shown, omitted := sequence.ShownCandidates(event.Candidates)
+			for _, id := range shown {
 				name := r.candidates[id]
 				if name == "" {
 					name = id
 				}
 				label.WriteString("\\n")
 				label.WriteString(packageText(name))
+			}
+			if omitted > 0 {
+				fmt.Fprintf(&label, "\\n(%d more possible targets omitted)", omitted)
 			}
 		}
 		location := sequenceLocation(event.File, event.Span.Start.Line, event.Span.Start.Column, r.paths)

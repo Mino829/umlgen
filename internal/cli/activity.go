@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -81,14 +80,14 @@ func runActivity(args []string, inherited commonOptions, stdout, stderr io.Write
 	if err != nil {
 		return exitArgs, err
 	}
-	selected, code, err := readSelectedSources("activity", cfg, fs.Args(), set["java-release"], o.verbose, o.explain, stdout)
+	ctx, cancel := analysisContext(o.ctx, settings.AnalysisTimeout)
+	defer cancel()
+	selected, code, err := readSelectedSources(ctx, "activity", cfg, fs.Args(), set["java-release"], o.verbose, o.explain, stdout)
 	if err != nil {
 		return code, err
 	}
 	graph := activity.Graph{Language: selected.backend.Name()}
 	if len(selected.sources) > 0 {
-		ctx, cancel := context.WithTimeout(context.Background(), settings.AnalysisTimeout)
-		defer cancel()
 		graph, err = selected.semantic.activity(ctx, selected.sources, settings.Function, settings.MaxNodes, settings.JavaRelease)
 	} else {
 		err = fmt.Errorf("%w: no readable selected sources", activity.ErrSelection)

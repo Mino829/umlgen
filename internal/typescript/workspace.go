@@ -285,12 +285,12 @@ func exportTargets(exports json.RawMessage, subpath string, conditions map[strin
 		if key != "." {
 			return nil
 		}
-		return exportTarget(exports, "", conditions)
+		return expandTargets(exports, "", conditions, newTargetBudget(), 0)
 	}
 	best, captured := -1, ""
 	for i, entry := range entries {
 		if entry.key == key && !strings.Contains(key, "*") {
-			return exportTarget(entry.value, "", conditions)
+			return expandTargets(entry.value, "", conditions, newTargetBudget(), 0)
 		}
 		prefix, suffix, pattern := strings.Cut(entry.key, "*")
 		if !pattern || strings.Contains(suffix, "*") || len(key) < len(entry.key) ||
@@ -304,7 +304,55 @@ func exportTargets(exports json.RawMessage, subpath string, conditions map[strin
 	if best < 0 {
 		return nil
 	}
-	return exportTarget(entries[best].value, captured, conditions)
+	return expandTargets(entries[best].value, captured, conditions, newTargetBudget(), 0)
+}
+
+// Targets of package.json exports and tsconfig paths are paths. A pattern
+// target repeats the captured import text at its "*", so the candidates one
+// import expands to are bounded before any string is built: in length
+// (maxTargetBytes each, maxTargetCandidateBytes together) and in number
+// (maxTargetCandidates). An exports value is followed at most maxExportDepth
+// levels deep.
+const (
+	maxTargetBytes          = 4096
+	maxTargetCandidateBytes = 64 << 10
+	maxTargetCandidates     = 256
+	maxExportDepth          = 32
+)
+
+type targetBudget struct{ bytes, candidates int }
+
+func newTargetBudget() *targetBudget {
+	return &targetBudget{bytes: maxTargetCandidateBytes, candidates: maxTargetCandidates}
+}
+
+func (b *targetBudget) exhausted() bool { return b.candidates <= 0 }
+
+// substitute replaces every "*" in target (only the first unless every) with
+// captured, unless the result would exceed maxTargetBytes or the remaining
+// budget, which it spends.
+func (b *targetBudget) substitute(target, captured string, every bool) (string, bool) {
+	if b.exhausted() {
+		return "", false
+	}
+	stars := strings.Count(target, "*")
+	if !every {
+		stars = min(stars, 1)
+	}
+	fixed := len(target) - stars
+	if fixed > maxTargetBytes || stars > 0 && len(captured) > (maxTargetBytes-fixed)/stars {
+		return "", false
+	}
+	size := fixed + stars*len(captured)
+	if size > b.bytes {
+		return "", false
+	}
+	b.bytes -= size
+	b.candidates--
+	if every {
+		return strings.ReplaceAll(target, "*", captured), true
+	}
+	return strings.Replace(target, "*", captured, 1), true
 }
 
 // patternFirst orders pattern keys like Node.js: the longer prefix before
@@ -316,23 +364,34 @@ func patternFirst(a, b string) bool {
 	return len(a) > len(b)
 }
 
-func exportTarget(value json.RawMessage, captured string, conditions map[string]bool) []string {
+// expandTargets lists the targets of an exports value at depth: a string is a
+// target, an array lists alternatives, and an object lists conditions, of
+// which only those in conditions are followed, in key order. Each level
+// decodes the values below it, so the depth limit also bounds the passes over
+// the file.
+func expandTargets(value json.RawMessage, captured string, conditions map[string]bool, budget *targetBudget, depth int) []string {
+	if depth > maxExportDepth || budget.exhausted() {
+		return nil
+	}
 	var target string
 	if json.Unmarshal(value, &target) == nil {
-		return []string{strings.ReplaceAll(target, "*", captured)}
+		if expanded, ok := budget.substitute(target, captured, true); ok {
+			return []string{expanded}
+		}
+		return nil
 	}
 	var result []string
 	var alternatives []json.RawMessage
 	if json.Unmarshal(value, &alternatives) == nil {
 		for _, alternative := range alternatives {
-			result = append(result, exportTarget(alternative, captured, conditions)...)
+			result = append(result, expandTargets(alternative, captured, conditions, budget, depth+1)...)
 		}
 		return result
 	}
 	entries, _ := members(value)
 	for _, entry := range entries {
 		if conditions[entry.key] {
-			result = append(result, exportTarget(entry.value, captured, conditions)...)
+			result = append(result, expandTargets(entry.value, captured, conditions, budget, depth+1)...)
 		}
 	}
 	return result

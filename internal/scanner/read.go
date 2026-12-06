@@ -13,6 +13,9 @@ const (
 	// MaxConfigBytes is the largest project marker or configuration file
 	// (tsconfig.json, package.json, go.mod) that is read.
 	MaxConfigBytes = 1 << 20
+	// MaxManifestBytes is the largest deployment manifest, component mapping
+	// or boundary definition that is read.
+	MaxManifestBytes = 8 << 20
 )
 
 var (
@@ -36,6 +39,13 @@ func ReadConfig(path string) ([]byte, error) {
 	return readRegular(path, MaxConfigBytes)
 }
 
+// ReadManifest reads a manifest or definition file the user named. A symbolic
+// link the user chose is followed, but the file it reaches must be regular
+// (never a device or pipe) and of at most MaxManifestBytes.
+func ReadManifest(path string) ([]byte, error) {
+	return readFile(path, MaxManifestBytes, os.Stat)
+}
+
 // IsRegularFile reports whether path itself, not a link target, is a regular
 // file.
 func IsRegularFile(path string) bool {
@@ -44,7 +54,11 @@ func IsRegularFile(path string) bool {
 }
 
 func readRegular(path string, limit int64) ([]byte, error) {
-	info, err := os.Lstat(path)
+	return readFile(path, limit, os.Lstat)
+}
+
+func readFile(path string, limit int64, stat func(string) (os.FileInfo, error)) ([]byte, error) {
+	info, err := stat(path)
 	if err != nil {
 		return nil, err
 	}

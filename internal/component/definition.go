@@ -12,6 +12,7 @@ import (
 
 	"github.com/Mino829/umlgen/internal/fsidentity"
 	"github.com/Mino829/umlgen/internal/language/langspec"
+	"github.com/Mino829/umlgen/internal/scanner"
 
 	"gopkg.in/yaml.v3"
 )
@@ -20,7 +21,7 @@ import (
 // source packages; context ownership is decided by Project from captured metadata.
 func LoadDefinition(path string) (Definition, error) {
 	var zero Definition
-	content, err := os.ReadFile(path)
+	content, err := scanner.ReadManifest(path)
 	if err != nil {
 		return zero, fmt.Errorf("read component boundary: %w", err)
 	}

@@ -98,7 +98,11 @@ func (r *sequenceExplainer) steps(steps []sequence.Step, indent string) {
 			textsafe.Fprintf(r.out, "%s  Selected declaration: %s; declared return types: %s\n", indent, target.Selector, specified(target.Returns, "none declared"))
 		}
 		if len(event.Candidates) > 0 {
-			textsafe.Fprintf(r.out, "%s  Possible dispatch targets (open-world alternatives, never sequential calls): %s\n", indent, strings.Join(event.Candidates, ", "))
+			shown, omitted := sequence.ShownCandidates(event.Candidates)
+			textsafe.Fprintf(r.out, "%s  Possible dispatch targets (open-world alternatives, never sequential calls): %s\n", indent, strings.Join(shown, ", "))
+			if omitted > 0 {
+				textsafe.Fprintf(r.out, "%s  %d more possible targets omitted\n", indent, omitted)
+			}
 		}
 		fmt.Fprint(r.out, indent+"  ")
 		r.location(event.File, event.Span)

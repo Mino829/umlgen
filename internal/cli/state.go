@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -105,14 +104,14 @@ func runState(args []string, inherited commonOptions, stdout, stderr io.Writer) 
 	if err != nil {
 		return exitArgs, err
 	}
-	selected, code, err := readSelectedSources("state", cfg, fs.Args(), set["java-release"], o.verbose, o.explain, stdout)
+	ctx, cancel := analysisContext(o.ctx, settings.AnalysisTimeout)
+	defer cancel()
+	selected, code, err := readSelectedSources(ctx, "state", cfg, fs.Args(), set["java-release"], o.verbose, o.explain, stdout)
 	if err != nil {
 		return code, err
 	}
 	analysis := state.Analysis{Language: selected.backend.Name()}
 	if len(selected.sources) > 0 {
-		ctx, cancel := context.WithTimeout(context.Background(), settings.AnalysisTimeout)
-		defer cancel()
 		analysis, err = selected.semantic.state(ctx, selected.sources, definition.Type, definition.Field, settings.MaxNodes, settings.JavaRelease)
 	} else {
 		err = fmt.Errorf("%w: no readable selected sources", state.ErrSelection)

@@ -1,6 +1,8 @@
 package scanner
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -25,38 +27,75 @@ func JavaFiles(targets, excludes []string) ([]string, error) {
 }
 
 func SourceFiles(targets, excludes []string, extensions ...string) ([]string, error) {
+	return SourceFilesContext(context.Background(), 0, targets, excludes, extensions...)
+}
+
+// ErrTooManyFiles reports a selection above the limit of SourceFilesContext.
+var ErrTooManyFiles = errors.New("too many source files")
+
+// SourceFilesContext is SourceFiles with a walk that stops when ctx ends and,
+// for a positive limit, as soon as more than limit files are selected; no
+// further path is kept then.
+func SourceFilesContext(ctx context.Context, limit int, targets, excludes []string, extensions ...string) ([]string, error) {
+	var files []string
+	seen := map[string]bool{}
+	err := WalkSourceFiles(ctx, targets, excludes, func(abs string) error {
+		if seen[abs] {
+			return nil
+		}
+		if limit > 0 && len(files) == limit {
+			return fmt.Errorf("%w: more than %d", ErrTooManyFiles, limit)
+		}
+		files, seen[abs] = append(files, abs), true
+		return nil
+	}, extensions...)
+	if err != nil {
+		return nil, err
+	}
+	sort.Strings(files)
+	return files, nil
+}
+
+// WalkSourceFiles calls visit with the absolute path of each source file that
+// SourceFiles selects, in walk order and once per target that selects it. The
+// walk stops with ctx's error when ctx ends, or with visit's error.
+func WalkSourceFiles(ctx context.Context, targets, excludes []string, visit func(string) error, extensions ...string) error {
 	supported := make(map[string]bool, len(extensions))
 	for _, extension := range extensions {
 		supported[strings.ToLower(extension)] = true
 	}
 	languageTools := sharedToolDirectories(extensions)
-	var files []string
-	seen := map[string]bool{}
 	for _, target := range targets {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		info, err := os.Stat(target)
 		if err != nil {
 			if os.IsNotExist(err) {
-				return nil, fmt.Errorf("target does not exist: %s", target)
+				return fmt.Errorf("target does not exist: %s", target)
 			}
-			return nil, err
+			return err
 		}
 		if !info.IsDir() {
 			if supported[strings.ToLower(filepath.Ext(target))] {
 				abs, err := filepath.Abs(target)
 				if err != nil {
-					return nil, fmt.Errorf("resolve source path %q: %w", target, err)
+					return fmt.Errorf("resolve source path %q: %w", target, err)
 				}
-				if !seen[abs] {
-					files, seen[abs] = append(files, abs), true
+				if err := visit(abs); err != nil {
+					return err
 				}
 				continue
 			}
-			return nil, fmt.Errorf("target is not a supported source file or directory: %s", target)
+			return fmt.Errorf("target is not a supported source file or directory: %s", target)
 		}
 		scope := NewScope(target, excludes)
 		err = WalkDir(target, func(path string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
 				return walkErr
+			}
+			if err := ctx.Err(); err != nil {
+				return err
 			}
 			if path == target {
 				return nil
@@ -79,18 +118,15 @@ func SourceFiles(targets, excludes []string, extensions ...string) ([]string, er
 				if err != nil {
 					return fmt.Errorf("resolve source path %q: %w", path, err)
 				}
-				if !seen[abs] {
-					files, seen[abs] = append(files, abs), true
-				}
+				return visit(abs)
 			}
 			return nil
 		})
 		if err != nil {
-			return nil, err
+			return err
 		}
 	}
-	sort.Strings(files)
-	return files, nil
+	return nil
 }
 
 // sharedToolDirectories returns the language tool directories that hold no

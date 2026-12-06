@@ -2,6 +2,7 @@ package language
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"go/parser"
@@ -185,18 +186,24 @@ func ForRun(p Parser) Parser {
 }
 
 func Select(configured string, targets, excludes, changedPaths []string) (Parser, error) {
+	return SelectContext(context.Background(), configured, targets, excludes, changedPaths)
+}
+
+// SelectContext is Select with automatic detection stopping when ctx ends.
+// Detection keeps the languages it found, never the paths it walked.
+func SelectContext(ctx context.Context, configured string, targets, excludes, changedPaths []string) (Parser, error) {
 	configured = strings.ToLower(strings.TrimSpace(configured))
 	if configured != "" && configured != "auto" {
 		return ForName(configured)
 	}
-	name, err := detect(targets, excludes, changedPaths)
+	name, err := detect(ctx, targets, excludes, changedPaths)
 	if err != nil {
 		return nil, err
 	}
 	return ForName(name)
 }
 
-func detect(targets, excludes, changedPaths []string) (string, error) {
+func detect(ctx context.Context, targets, excludes, changedPaths []string) (string, error) {
 	if len(changedPaths) > 0 {
 		if detected, ok, err := detectPaths(changedPaths); ok || err != nil {
 			return detected, err
@@ -206,11 +213,15 @@ func detect(targets, excludes, changedPaths []string) (string, error) {
 	for _, spec := range langspec.All() {
 		extensions = append(extensions, spec.Extensions...)
 	}
-	files, err := scanner.SourceFiles(targets, excludes, extensions...)
+	var found []*langspec.Spec
+	err := scanner.WalkSourceFiles(ctx, targets, excludes, func(path string) error {
+		found = addLanguage(found, path)
+		return nil
+	}, extensions...)
 	if err != nil {
 		return "", err
 	}
-	if detected, ok, detectErr := detectPaths(files); ok && detectErr == nil {
+	if detected, ok, detectErr := reportLanguages(found); ok && detectErr == nil {
 		return detected, detectErr
 	} else if detectErr != nil {
 		if marker := detectProjectMarker(targets); marker != "" {
@@ -227,10 +238,19 @@ func detect(targets, excludes, changedPaths []string) (string, error) {
 func detectPaths(paths []string) (string, bool, error) {
 	var found []*langspec.Spec
 	for _, path := range paths {
-		if spec := langspec.ForSource(path); spec != nil && !slices.Contains(found, spec) {
-			found = append(found, spec)
-		}
+		found = addLanguage(found, path)
 	}
+	return reportLanguages(found)
+}
+
+func addLanguage(found []*langspec.Spec, path string) []*langspec.Spec {
+	if spec := langspec.ForSource(path); spec != nil && !slices.Contains(found, spec) {
+		found = append(found, spec)
+	}
+	return found
+}
+
+func reportLanguages(found []*langspec.Spec) (string, bool, error) {
 	switch len(found) {
 	case 0:
 		return "", false, nil
