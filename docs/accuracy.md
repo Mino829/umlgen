@@ -85,7 +85,29 @@ python3 scripts/measure-accuracy.py --binary /tmp/umlgen --work-dir /tmp/umlgen-
   - TypeScript でメソッドとして描くようになった、アロー関数プロパティの引数・戻り値の関係。
 - excalidraw の関係線は、`Props["kind"]` のようなインデックスアクセス型から関連を作らなくなった分だけ減り、アロー関数の分だけ増えています。
 - excalidraw の Naming project declarations が増えた 8 件は、新しく描くようになったアロー関数の引数の型です。どれも `Window`・`Blob`・`React.ReactNode` など外部の同名の型で、umlgen の解決漏れではありません。
-- 修正後の型ごとの再監査はしていません。監査で見つかった誤りそれぞれに回帰テストを付けて確認しています。
+- この節の修正の後に、別の型を選んで再監査しました（次節）。
+
+### 2回目の監査（`ca72bdb`、シード 2027）
+
+1回目の修正をマージした後、言語ごとに別の 30 型を選び、同じ項目で照合しました。1回目に見つかった誤りが再発していないことも確かめています。
+
+| 言語 | 1回目 | 2回目 | 2回目で見つかった誤り（抽出外の試験を含む） | 修正 |
+| --- | ---: | ---: | --- | --- |
+| Java | 24/30 | 30/30 | record の compact constructor の引数 | [#339](https://github.com/Mino829/umlgen/issues/339) |
+| Go | 27/30 | 29/30 | `*[]T`・関数型越しのコレクションの多重度、インターフェースに埋め込んだ外部インターフェース、型制約の型集合 | [#338](https://github.com/Mino829/umlgen/issues/338)、[#340](https://github.com/Mino829/umlgen/issues/340) |
+| C# | 26/30 | 30/30 | 値タプルの多重度、引数の修飾子（`out`・`ref` など） | [#338](https://github.com/Mino829/umlgen/issues/338)、[#341](https://github.com/Mino829/umlgen/issues/341) |
+| TypeScript | 22/30 | 29/30 | 上位型の型引数のマスク漏れ（誤った依存）、複数行の型の区切り、`typeof` の被演算子 | [#342](https://github.com/Mino829/umlgen/issues/342) |
+| Kotlin | 27/30 | 30/30 | enum コンストラクタの可視性、`where` 句の境界、`IdentityHashMap` の多重度 | [#343](https://github.com/Mino829/umlgen/issues/343)、[#338](https://github.com/Mino829/umlgen/issues/338) |
+| Python | 30/30 | 30/30 | 固定長タプル・`KeysView` などの多重度、PEP 695 のクラスの型パラメーターの表記 | [#338](https://github.com/Mino829/umlgen/issues/338)、[#344](https://github.com/Mino829/umlgen/issues/344) |
+
+- Python は、requests・fastapi の全 177 クラスのメンバー名も機械的に照合し、差分はありませんでした。
+- 2回目の修正後の値を、基準値として記録しました（[#354](https://github.com/Mino829/umlgen/pull/354)）。
+- 修正後の再監査はしていません。誤りそれぞれに回帰テストを付けて確認しています。
+- 仕様として残している主な制限は次の4つです。いずれも見直すかどうかを [#359](https://github.com/Mino829/umlgen/issues/359) で扱います。
+  - Kotlin のファクトリ関数・委譲プロパティの型が付かない（[#358](https://github.com/Mino829/umlgen/issues/358)）。
+  - 型エイリアスを展開しない。
+  - `ILogger<Self>` のような、外部のジェネリック型の型引数としての自己参照が自己関連になる。
+  - Go のビルドタグを区別しない。
 
 ## 修正後の計測（2026-12-06、`98b42e0`。C# は `3c15fc0`）
 
