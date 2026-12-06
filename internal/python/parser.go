@@ -20,7 +20,7 @@ import (
 )
 
 // SchemaVersion identifies the persisted Python source-unit syntax model.
-const SchemaVersion = "python-tree-sitter-v5"
+const SchemaVersion = "python-tree-sitter-v6"
 
 // ParseFile parses one Python file.
 func ParseFile(path string) (*model.SourceUnit, error) {
@@ -48,13 +48,13 @@ func ParseSource(path string, source []byte) (*model.SourceUnit, error) {
 		return unit, err
 	}
 	p := &fileParser{source: source, path: path}
-	moduleStatements(root, p.moduleStatement)
-	unit.Imports = p.imports
+	blockStatements(root, p.moduleStatement)
+	unit.Imports, unit.PythonAll = p.imports, p.exports
 	// Classes defined in module-level blocks, such as "if TYPE_CHECKING:" or
 	// a try/except fallback, are module attributes too. The first definition
 	// of a name stands for it: alternatives cannot be told apart statically.
 	classes := map[string]bool{}
-	moduleStatements(root, func(node *sitter.Node) {
+	blockStatements(root, func(node *sitter.Node) {
 		class, decorators := definition(node)
 		if class == nil || class.Kind() != "class_definition" {
 			return
@@ -103,6 +103,9 @@ func Finalize(types []model.Type) []model.Type {
 		if t.Kind == model.Interface || len(t.Extends) == 0 {
 			continue
 		}
+		if t.Kind == model.Class && !t.Abstract && declaresAbstractMember(*t) {
+			t.Abstract = hasABCBase(index, *t, map[string]bool{})
+		}
 		var extends, implemented []model.TypeReference
 		for _, base := range t.Extends {
 			if name, ok := index.Resolve(*t, base.Name, relations.Inheritance); ok {
@@ -123,26 +126,51 @@ func Finalize(types []model.Type) []model.Type {
 	return types
 }
 
+func declaresAbstractMember(t model.Type) bool {
+	return slices.ContainsFunc(t.Methods, func(m model.Method) bool { return m.Abstract }) ||
+		slices.ContainsFunc(t.Fields, func(f model.Field) bool { return f.Abstract })
+}
+
+func hasABCBase(index *relations.Index, t model.Type, seen map[string]bool) bool {
+	name := t.QualifiedName()
+	if seen[name] {
+		return false
+	}
+	seen[name] = true
+	for _, base := range t.Extends {
+		if name, ok := index.Resolve(t, base.Name, relations.Inheritance); ok {
+			if parent, ok := index.Type(name); ok && (parent.Abstract || hasABCBase(index, parent, seen)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 type fileParser struct {
 	source        []byte
 	path          string
 	imports       []model.Import
+	exports       []string
 	typeVariables []string
+	typeVars      []string // TypeVar declarations, excluding ParamSpec and TypeVarTuple.
 	// aliases holds the module-level declarations of names that denote a
 	// type but no class: type aliases, type variables and NewType types.
 	aliases []model.Type
 }
 
-// moduleStatements visits module-level statements, including those inside
-// module-level if/try/with blocks such as "if TYPE_CHECKING:", but never the
-// bodies of functions or classes.
-func moduleStatements(node *sitter.Node, visit func(*sitter.Node)) {
+// blockStatements visits statements through if/try/with blocks without
+// entering a nested function or class scope.
+func blockStatements(node *sitter.Node, visit func(*sitter.Node)) {
+	if node == nil {
+		return
+	}
 	for i := uint(0); i < node.NamedChildCount(); i++ {
 		child := node.NamedChild(i)
 		switch child.Kind() {
 		case "if_statement", "try_statement", "with_statement", "block", "elif_clause",
 			"else_clause", "except_clause", "except_group_clause", "finally_clause":
-			moduleStatements(child, visit)
+			blockStatements(child, visit)
 		default:
 			visit(child)
 		}
@@ -178,7 +206,28 @@ func (p *fileParser) moduleStatement(node *sitter.Node) {
 		}
 	case "expression_statement":
 		assignment := node.NamedChild(0)
-		if assignment == nil || assignment.Kind() != "assignment" {
+		if assignment == nil {
+			return
+		}
+		switch assignment.Kind() {
+		case "augmented_assignment":
+			if compactText(assignment.ChildByFieldName("left"), p.source) == "__all__" {
+				additions := p.exportList(assignment.ChildByFieldName("right"))
+				if p.exports != nil && additions != nil && compactText(assignment.ChildByFieldName("operator"), p.source) == "+=" {
+					p.exports = append(p.exports, additions...)
+				} else {
+					p.exports = nil
+				}
+			}
+			return
+		case "call":
+			switch compactText(assignment.ChildByFieldName("function"), p.source) {
+			case "__all__.append", "__all__.extend":
+				p.exports = nil
+			}
+			return
+		case "assignment":
+		default:
 			return
 		}
 		left, right := assignment.ChildByFieldName("left"), assignment.ChildByFieldName("right")
@@ -186,6 +235,10 @@ func (p *fileParser) moduleStatement(node *sitter.Node) {
 			return
 		}
 		name := left.Utf8Text(p.source)
+		if name == "__all__" {
+			p.exports = p.exportList(right)
+			return
+		}
 		if annotation := assignment.ChildByFieldName("type"); annotation != nil {
 			if lastSegment(compactText(annotation, p.source)) == "TypeAlias" {
 				p.alias(name, right, node)
@@ -198,8 +251,12 @@ func (p *fileParser) moduleStatement(node *sitter.Node) {
 			}
 			return
 		}
-		switch lastSegment(compactText(right.ChildByFieldName("function"), p.source)) {
+		callee := lastSegment(model.AliasedImportName(compactText(right.ChildByFieldName("function"), p.source), p.imports))
+		switch callee {
 		case "TypeVar", "ParamSpec", "TypeVarTuple":
+			if callee == "TypeVar" {
+				p.typeVars = append(p.typeVars, name)
+			}
 			p.typeVariables = append(p.typeVariables, name)
 			p.alias(name, nil, node)
 		case "NewType", "TypeAliasType":
@@ -210,6 +267,33 @@ func (p *fileParser) moduleStatement(node *sitter.Node) {
 			p.alias(name.Utf8Text(p.source), node.ChildByFieldName("right"), node)
 		}
 	}
+}
+
+func (p *fileParser) exportList(node *sitter.Node) []string {
+	if node == nil {
+		return nil
+	}
+	switch node.Kind() {
+	case "list", "tuple", "expression_list":
+	default:
+		return nil
+	}
+	names := make([]string, 0, node.NamedChildCount())
+	for i := uint(0); i < node.NamedChildCount(); i++ {
+		child := node.NamedChild(i)
+		if child.Kind() == "comment" {
+			continue
+		}
+		if child.Kind() != "string" {
+			return nil
+		}
+		name, ok := p.stringContent(child)
+		if !ok {
+			return nil
+		}
+		names = append(names, name)
+	}
+	return names
 }
 
 // alias records a module-level alias declaration of name. A value that
@@ -369,7 +453,7 @@ func (p *fileParser) parseClass(node *sitter.Node, decorators []*sitter.Node, en
 	if parameters := node.ChildByFieldName("type_parameters"); parameters != nil {
 		declared = p.typeParameterNames(parameters)
 	}
-	var generic []string
+	var generic, inferredGeneric []string
 	if superclasses := node.ChildByFieldName("superclasses"); superclasses != nil {
 		for i := uint(0); i < superclasses.NamedChildCount(); i++ {
 			base := superclasses.NamedChild(i)
@@ -384,18 +468,17 @@ func (p *fileParser) parseClass(node *sitter.Node, decorators []*sitter.Node, en
 				continue
 			}
 			text := p.typeText(base)
-			baseName, arguments := text, []string(nil)
+			baseName := text
 			if base.Kind() == "subscript" || base.Kind() == "generic_type" {
 				baseName = compactText(subscriptValue(base), p.source)
-				arguments = p.identifierArguments(base)
 			}
-			switch lastSegment(baseName) {
+			switch lastSegment(model.AliasedImportName(baseName, p.imports)) {
 			case "Protocol":
 				t.Kind = model.Interface
-				generic = append(generic, arguments...)
+				generic = append(generic, p.identifierArguments(base)...)
 				t.GenericBases = append(t.GenericBases, model.TypeReference{Name: text, Source: p.path, Line: row(base)})
 			case "Generic":
-				generic = append(generic, arguments...)
+				generic = append(generic, p.identifierArguments(base)...)
 				t.GenericBases = append(t.GenericBases, model.TypeReference{Name: text, Source: p.path, Line: row(base)})
 			case "ABC":
 				t.Abstract = true
@@ -406,43 +489,56 @@ func (p *fileParser) parseClass(node *sitter.Node, decorators []*sitter.Node, en
 					continue
 				}
 				t.Extends = append(t.Extends, model.TypeReference{Name: text, Source: p.path, Line: row(base)})
+				if len(declared) == 0 && len(p.typeVars) != 0 {
+					for _, argument := range p.identifierArguments(base) {
+						if slices.Contains(p.typeVars, argument) && !slices.Contains(inferredGeneric, argument) {
+							inferredGeneric = append(inferredGeneric, argument)
+						}
+					}
+				}
 			}
 		}
 	}
 	if len(declared) == 0 {
 		declared = generic
+		if len(declared) == 0 {
+			declared = inferredGeneric
+		}
 	}
 	if len(declared) != 0 {
 		t.TypeParameters = "[" + strings.Join(declared, ", ") + "]"
 	}
 	t.TypeParameterNames = append(append([]string(nil), scope...), declared...)
 
-	body := node.ChildByFieldName("body")
 	attributes := instanceAttributes{}
 	var nested []model.Type
+	var overloads []model.Method
 	nextEnclosing := append(append([]string(nil), enclosing...), name)
-	for i := uint(0); body != nil && i < body.NamedChildCount(); i++ {
-		statement := body.NamedChild(i)
+	blockStatements(node.ChildByFieldName("body"), func(statement *sitter.Node) {
 		if statement.Kind() == "expression_statement" {
 			if assignment := statement.NamedChild(0); assignment != nil && assignment.Kind() == "assignment" {
 				p.classAssignment(&t, assignment)
 			}
-			continue
+			return
 		}
 		member, memberDecorators := definition(statement)
 		if member == nil {
-			continue
+			return
 		}
 		if member.Kind() == "class_definition" {
+			memberName := member.ChildByFieldName("name").Utf8Text(p.source)
+			for _, child := range nested {
+				if len(child.Enclosing) == len(nextEnclosing) && child.Name == memberName {
+					return
+				}
+			}
 			nested = append(nested, p.parseClass(member, memberDecorators, nextEnclosing, t.TypeParameterNames)...)
-			continue
+			return
 		}
-		p.parseFunction(&t, member, memberDecorators, &attributes)
-	}
+		p.parseFunction(&t, member, memberDecorators, &attributes, &overloads)
+	})
+	addOverloads(&t, overloads)
 	for _, attribute := range attributes.order {
-		if hasField(t, attribute.name) {
-			continue
-		}
 		field := model.Field{Name: attribute.name, Visibility: visibility(attribute.name), Source: p.path, Line: attribute.line}
 		switch {
 		case attribute.annotated != "":
@@ -450,9 +546,34 @@ func (p *fileParser) parseClass(node *sitter.Node, decorators []*sitter.Node, en
 		case len(attribute.inferred) == 1:
 			field.Type, field.Line, field.Inferred = attribute.inferred[0], attribute.inferredLine, true
 		}
-		t.Fields = append(t.Fields, field)
+		if existing := fieldIndex(t, field.Name); existing < 0 {
+			t.Fields = append(t.Fields, field)
+		} else if declared := &t.Fields[existing]; declared.Static && declared.Type == "" && field.Type != "" {
+			declared.Type, declared.Line, declared.Inferred = field.Type, field.Line, field.Inferred
+		}
 	}
 	return append([]model.Type{t}, nested...)
+}
+
+func addOverloads(t *model.Type, overloads []model.Method) {
+	if len(overloads) == 0 {
+		return
+	}
+	methods := make(map[string]int, len(t.Methods))
+	for i, method := range t.Methods {
+		if _, exists := methods[method.Name]; !exists {
+			methods[method.Name] = i
+		}
+	}
+	for _, overload := range overloads {
+		if i, ok := methods[overload.Name]; ok {
+			t.Methods[i].Overloads = append(t.Methods[i].Overloads, overload)
+		} else {
+			// A Protocol can declare overloads without an implementation.
+			methods[overload.Name] = len(t.Methods)
+			t.Methods = append(t.Methods, overload)
+		}
+	}
 }
 
 func (p *fileParser) typeParameterNames(parameters *sitter.Node) []string {
@@ -499,13 +620,13 @@ func (p *fileParser) classAssignment(t *model.Type, assignment *sitter.Node) {
 	}
 	name := left.Utf8Text(p.source)
 	annotation, value := assignment.ChildByFieldName("type"), assignment.ChildByFieldName("right")
-	if t.Kind == model.Enum {
+	if t.Kind == model.Enum && !isDunder(name) {
 		if value != nil && !strings.HasPrefix(name, "_") && !contains(t.EnumValues, name) {
 			t.EnumValues = append(t.EnumValues, name)
 		}
 		return
 	}
-	if isDunder(name) || hasField(*t, name) {
+	if annotation == nil && isDunder(name) || fieldIndex(*t, name) >= 0 {
 		return
 	}
 	field := model.Field{Name: name, Visibility: visibility(name), Source: p.path, Line: row(assignment)}
@@ -589,11 +710,11 @@ func (a *instanceAttributes) get(name string, line int) *instanceAttribute {
 	return attribute
 }
 
-func (p *fileParser) parseFunction(t *model.Type, node *sitter.Node, decorators []*sitter.Node, attributes *instanceAttributes) {
+func (p *fileParser) parseFunction(t *model.Type, node *sitter.Node, decorators []*sitter.Node, attributes *instanceAttributes, overloads *[]model.Method) {
 	name := node.ChildByFieldName("name").Utf8Text(p.source)
-	var static, classMethod, property, abstract bool
+	var static, classMethod, property, abstract, overload bool
 	for _, decorator := range p.decoratorNames(decorators) {
-		switch lastSegment(decorator) {
+		switch lastSegment(model.AliasedImportName(decorator, p.imports)) {
 		case "staticmethod":
 			static = true
 		case "classmethod":
@@ -603,7 +724,7 @@ func (p *fileParser) parseFunction(t *model.Type, node *sitter.Node, decorators 
 		case "abstractmethod":
 			abstract = true
 		case "overload":
-			return
+			overload = true
 		case "setter", "getter", "deleter":
 			// @name.setter and friends complete an already declared property.
 			if strings.Contains(decorator, ".") {
@@ -611,19 +732,22 @@ func (p *fileParser) parseFunction(t *model.Type, node *sitter.Node, decorators 
 			}
 		}
 	}
+	// A redefinition, such as a version-guarded second __init__, adds no
+	// method but its body still assigns instance attributes.
+	duplicate := !property && !overload && slices.ContainsFunc(t.Methods, func(method model.Method) bool { return method.Name == name })
 	returnType := ""
 	if returns := node.ChildByFieldName("return_type"); returns != nil {
 		returnType = p.typeText(returns)
 	}
 	if property {
-		if !hasField(*t, name) {
+		if fieldIndex(*t, name) < 0 {
 			t.Fields = append(t.Fields, model.Field{
-				Name: name, Type: returnType, Visibility: visibility(name), Source: p.path, Line: row(node),
+				Name: name, Type: returnType, Visibility: visibility(name), Abstract: abstract, Source: p.path, Line: row(node),
 			})
 		}
 	}
 	parameters, receiver := p.parameters(node.ChildByFieldName("parameters"), !static || classMethod)
-	if !property {
+	if !property && !duplicate {
 		method := model.Method{
 			Name:        name,
 			ReturnType:  returnType,
@@ -640,9 +764,13 @@ func (p *fileParser) parseFunction(t *model.Type, node *sitter.Node, decorators 
 			method.TypeParameters = strings.Join(strings.Fields(typeParameters.Utf8Text(p.source)), " ")
 			method.TypeParameterNames = append(append([]string(nil), t.TypeParameterNames...), p.typeParameterNames(typeParameters)...)
 		}
-		t.Methods = append(t.Methods, method)
+		if overload {
+			*overloads = append(*overloads, method)
+		} else {
+			t.Methods = append(t.Methods, method)
+		}
 	}
-	if static || receiver == "" {
+	if overload || static || receiver == "" {
 		return
 	}
 	parameterTypes := make(map[string]string, len(parameters))
@@ -851,6 +979,20 @@ func (p *fileParser) typeText(node *sitter.Node) string {
 			parts[i] = p.typeText(argument)
 		}
 		return name + "[" + strings.Join(parts, ", ") + "]"
+	case "union_type":
+		var parts []string
+		for i := uint(0); i < node.NamedChildCount(); i++ {
+			if child := node.NamedChild(i); child.Kind() != "comment" {
+				parts = append(parts, p.typeText(child))
+			}
+		}
+		return strings.Join(parts, " | ")
+	case "parenthesized_expression":
+		for i := uint(0); i < node.NamedChildCount(); i++ {
+			if child := node.NamedChild(i); child.Kind() != "comment" {
+				return p.typeText(child)
+			}
+		}
 	case "binary_operator":
 		operator := node.ChildByFieldName("operator")
 		left, right := node.ChildByFieldName("left"), node.ChildByFieldName("right")
@@ -937,13 +1079,13 @@ func fieldChildren(node *sitter.Node, field string) []*sitter.Node {
 	return result
 }
 
-func hasField(t model.Type, name string) bool {
-	for _, field := range t.Fields {
+func fieldIndex(t model.Type, name string) int {
+	for i, field := range t.Fields {
 		if field.Name == name {
-			return true
+			return i
 		}
 	}
-	return false
+	return -1
 }
 
 func contains(values []string, value string) bool {

@@ -151,6 +151,261 @@ class Events:
 	packageCLIRequireEdge(t, packageCLIRead(t, out), "app.events", "app.models", 2, 0)
 }
 
+func TestPythonClassDiagramMemberPrecision(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("UMLGEN_CACHE_DIR", filepath.Join(root, "cache"))
+	packageCLIWrite(t, filepath.Join(root, "app", "__init__.py"), "")
+	packageCLIWrite(t, filepath.Join(root, "app", "base.py"), `from abc import ABC as ABCBase
+class Base(ABCBase): pass
+class Intermediate(Base): pass
+`)
+	packageCLIWrite(t, filepath.Join(root, "app", "members.py"), `import sys
+from abc import abstractmethod
+from typing import Generic, Protocol, TypeVar, overload, TYPE_CHECKING
+from .base import Intermediate
+
+class Foo: pass
+class Bar: pass
+
+class Holder:
+    items: list["Foo"] | None = None
+    callbacks: dict[str, dict[str, "Foo"] | Bar] | None
+    def fetch(self, values: dict[str, "Foo"] | None) -> list["Foo"] | None: ...
+
+class Conditional:
+    if TYPE_CHECKING:
+        annotation: Foo
+    if TYPE_CHECKING:
+        def get(self) -> Bar: ...
+    else:
+        def get(self) -> Foo: ...
+    try:
+        def load(self) -> Bar: ...
+    except ImportError:
+        alternate: Bar
+    with context():
+        field: Foo
+
+class Defaults:
+    cache = None
+    fixed: Bar = None
+    mixed = None
+    __attrs__: list[str] = []
+    __slots__ = ()
+    def __init__(self):
+        self.cache = Foo()
+        self.fixed = Foo()
+        self.mixed = Foo()
+        self.mixed = Bar()
+
+class VersionedInit:
+    if sys.version_info >= (3, 11):
+        def __init__(self):
+            self.a = Foo()
+    else:
+        def __init__(self):
+            self.a = Foo()
+            self.b = Bar()
+
+class Service:
+    @overload
+    def convert(self, value: Foo) -> Bar: ...
+    @overload
+    def convert(self, value: Bar) -> Foo: ...
+    def convert(self, value): ...
+
+class Port(Protocol):
+    @overload
+    def read(self, value: Foo) -> Bar: ...
+    @overload
+    def read(self, value: Bar) -> Foo: ...
+
+class Contract(Intermediate):
+    @abstractmethod
+    def get(self) -> Bar: ...
+    @property
+    @abstractmethod
+    def value(self) -> Foo: ...
+
+class Concrete(Contract):
+    def get(self) -> Bar: ...
+    @property
+    def value(self) -> Foo: ...
+
+class PropertyOnly(Intermediate):
+    @property
+    @abstractmethod
+    def data(self) -> Foo: ...
+
+T = TypeVar("T")
+_VT = TypeVar("_VT")
+class Box(Generic[T]): pass
+class LookupDict(dict[str, _VT]): pass
+class SubBox(Box[T]): pass
+class SpecialBox(Box[Foo]): pass
+class Item: pass
+class ItemBox(Box[Item]): pass
+`)
+	out := filepath.Join(t.TempDir(), "class.puml")
+	for _, run := range []string{"cold", "cached"} {
+		t.Run(run, func(t *testing.T) {
+			result := packageCLISuccess(t, "class", root, "--language", "python", "--explain", "-o", out)
+			diagram := packageCLIRead(t, out)
+			for _, want := range []string{
+				`+items: list<U+005B>Foo<U+005D> <U+007C> None`,
+				`+annotation: Foo`, `+get(): Bar`, `+load(): Bar`, `+alternate: Bar`, `+field: Foo`,
+				`{static} +cache: Foo`, `+fixed: Bar`, "{static} +mixed\n",
+				`+<U+005F><U+005F>attrs<U+005F><U+005F>: list<U+005B>str<U+005D>`,
+				`+convert(value)`, `+read(value: Foo): Bar`,
+				`abstract class "Contract"`, `{abstract} +get(): Bar`, `{abstract} +value: Foo`,
+				`abstract class "PropertyOnly"`, `{abstract} +data: Foo`,
+				// A class name may end in "]" only as the escaped &#93;.
+				`class "LookupDict<U+005B><U+005F>VT&#93;"`, `class "SubBox<U+005B>T&#93;"`, `class "SpecialBox"`, `class "ItemBox"`,
+				"+a: Foo\n    +b: Bar\n    +<U+005F><U+005F>init<U+005F><U+005F>()\n",
+			} {
+				if !strings.Contains(diagram, want) {
+					t.Errorf("diagram lacks %q:\n%s", want, diagram)
+				}
+			}
+			if strings.Count(diagram, "+get(") != 3 || strings.Contains(diagram, "+get(): Foo") ||
+				strings.Contains(result.stdout, `Conditional -> app.members.Foo [return, label="get"`) {
+				t.Errorf("conditional method did not keep only its first definition:\n%s\n%s", diagram, result.stdout)
+			}
+			if strings.Count(diagram, "init<U+005F><U+005F>(") != 2 {
+				t.Errorf("want one __init__ each in Defaults and VersionedInit:\n%s", diagram)
+			}
+			// SubBox[T] passes its own type parameter to Box, so its only
+			// relation is the inheritance; a TypeVar is never a target.
+			if strings.Count(result.stdout, "\napp.members.SubBox -> ") != 1 ||
+				!strings.Contains(result.stdout, "\napp.members.SubBox -> app.members.Box [inheritance]") {
+				t.Errorf("SubBox relations are not exactly its inheritance:\n%s", result.stdout)
+			}
+			if strings.Count(diagram, "+convert(") != 1 || strings.Count(diagram, "+read(") != 1 ||
+				strings.Contains(diagram, "slots") || strings.Contains(diagram, `abstract class "Concrete"`) {
+				t.Errorf("diagram shows duplicate overloads, unannotated slots, or a concrete class as abstract:\n%s", diagram)
+			}
+			for _, want := range []string{
+				`Holder -> app.members.Foo [field, label="items"`,
+				`Holder -> app.members.Foo [field, label="callbacks"`,
+				`Holder -> app.members.Bar [field, label="callbacks"`,
+				`Holder -> app.members.Foo [parameter, label="fetch(values)"`,
+				`Holder -> app.members.Foo [return, label="fetch"`,
+				`Conditional -> app.members.Foo [field, label="annotation"`,
+				`Conditional -> app.members.Bar [return, label="get"`,
+				`Conditional -> app.members.Bar [return, label="load"`,
+				`Conditional -> app.members.Bar [field, label="alternate"`,
+				`Conditional -> app.members.Foo [field, label="field"`,
+				`Defaults -> app.members.Foo [field, label="cache"`,
+				`PropertyOnly -> app.members.Foo [field, label="data"`,
+				`Service -> app.members.Foo [parameter, label="convert(value)"`,
+				`Service -> app.members.Bar [parameter, label="convert(value)"`,
+				`Service -> app.members.Foo [return, label="convert"`,
+				`Service -> app.members.Bar [return, label="convert"`,
+				`Port -> app.members.Bar [parameter, label="read(value)"`,
+				`Port -> app.members.Foo [return, label="read"`,
+				`VersionedInit -> app.members.Foo [field, label="a"`,
+				`VersionedInit -> app.members.Bar [field, label="b"`,
+				`ItemBox -> app.members.Item [supertype-argument, label="Box"`,
+				`SpecialBox -> app.members.Foo [supertype-argument, label="Box"`,
+			} {
+				if !strings.Contains(result.stdout, want) {
+					t.Errorf("explanation lacks %q:\n%s", want, result.stdout)
+				}
+			}
+		})
+	}
+}
+
+func TestPythonStarImportRespectsAll(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("UMLGEN_CACHE_DIR", filepath.Join(root, "cache"))
+	for name, source := range map[string]string{
+		"__init__.py": "from . import models\nfrom .models import *\n",
+
+		"qualified.py": `from app import *
+class Qualified:
+    chosen: models._Chosen
+`,
+		"models.py": `__all__ = ["_Chosen"]
+__all__ += ["PublicAlias"]
+from .plain import Public as PublicAlias
+class _Chosen: pass
+class Hidden: pass
+`,
+
+		"plain.py": "class Public: pass\nclass _Private: pass\n",
+		"empty.py": "__all__ = []\nclass Unlisted: pass\n",
+
+		"direct.py": `from .models import *
+from .plain import *
+from .empty import *
+class Direct:
+    chosen: _Chosen
+    alias: PublicAlias
+    public: Public
+    hidden: Hidden
+    private: _Private
+    unlisted: Unlisted
+`,
+		"indirect.py": `from . import _Chosen, PublicAlias, Hidden
+class Indirect:
+    chosen: _Chosen
+    alias: PublicAlias
+    hidden: Hidden
+`,
+	} {
+		packageCLIWrite(t, filepath.Join(root, "app", name), source)
+	}
+	out := filepath.Join(t.TempDir(), "class.puml")
+	result := packageCLISuccess(t, "class", root, "--language", "python", "--explain", "-o", out)
+	for _, want := range []string{
+		`Direct -> app.models._Chosen [field, label="chosen"`,
+		`Direct -> app.plain.Public [field, label="alias"`,
+		`Direct -> app.plain.Public [field, label="public"`,
+		`Indirect -> app.models._Chosen [field, label="chosen"`,
+		`Indirect -> app.plain.Public [field, label="alias"`,
+		`Qualified -> app.models._Chosen [field, label="chosen"`,
+	} {
+		if !strings.Contains(result.stdout, want) {
+			t.Errorf("explanation lacks %q:\n%s", want, result.stdout)
+		}
+	}
+	for _, forbidden := range []string{" -> app.models.Hidden [", " -> app.plain._Private [", " -> app.empty.Unlisted ["} {
+		if strings.Contains(result.stdout, forbidden) {
+			t.Errorf("unexported name bound by star import: %q\n%s", forbidden, result.stdout)
+		}
+	}
+	out = filepath.Join(t.TempDir(), "package.puml")
+	packageCLISuccess(t, "package", root, "--language", "python", "--dependency-source", "declared-types", "-o", out)
+	diagram := packageCLIRead(t, out)
+	packageCLIRequireEdge(t, diagram, "app.direct", "app.models", 1, 0)
+	packageCLIRequireEdge(t, diagram, "app.direct", "app.plain", 2, 0)
+	packageCLIRequireEdge(t, diagram, "app.indirect", "app.models", 1, 0)
+	packageCLIRequireEdge(t, diagram, "app.indirect", "app.plain", 1, 0)
+	packageCLIRequireEdge(t, diagram, "app.qualified", "app.models", 1, 0)
+}
+
+func TestPythonStarImportFallsBackAfterDynamicAll(t *testing.T) {
+	for name, mutation := range map[string]string{
+		"augment": "__all__ += names",
+		"extend":  "__all__.extend(names)",
+		"append":  "__all__.append(names[0])",
+		"replace": "__all__ = names",
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			t.Setenv("UMLGEN_CACHE_DIR", filepath.Join(root, "cache"))
+			packageCLIWrite(t, filepath.Join(root, "models.py"), "class Added: pass\nnames = ['Added']\n__all__ = []\n"+mutation+"\n")
+			packageCLIWrite(t, filepath.Join(root, "consumer.py"), "from models import *\nclass Consumer:\n    added: Added\n")
+			out := filepath.Join(root, "class.puml")
+			result := packageCLISuccess(t, "class", root, "--language", "python", "--explain", "-o", out)
+			if !strings.Contains(result.stdout, `Consumer -> models.Added [field, label="added"`) {
+				t.Errorf("dynamic __all__ hid a public wildcard binding:\n%s", result.stdout)
+			}
+		})
+	}
+}
+
 func TestPythonComponentDiagram(t *testing.T) {
 	root := t.TempDir()
 	packageCLIWrite(t, filepath.Join(root, "pyproject.toml"), "")
