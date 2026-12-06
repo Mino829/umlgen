@@ -289,6 +289,10 @@ func TestCSharpActivityAndStateAreUnsupported(t *testing.T) {
 
 func TestCSharpProjectMarkerSelectsLanguage(t *testing.T) {
 	root := t.TempDir()
+	// The work tree bounds the marker search above the target.
+	if err := os.Mkdir(filepath.Join(root, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	packageCLIWrite(t, filepath.Join(root, "src", "App.cs"), "namespace App; public class App { }\n")
 	packageCLIWrite(t, filepath.Join(root, "src", "Tool.java"), "class Tool { }\n")
 	output := filepath.Join(t.TempDir(), "class.puml")

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"slices"
@@ -44,7 +45,13 @@ type compilationWarning struct {
 }
 
 func scanSourceFiles(targets, excludes []string, parser language.Parser) ([]string, error) {
-	files, err := scanner.SourceFiles(targets, excludes, parser.Extensions()...)
+	return scanSourceFilesContext(context.Background(), 0, targets, excludes, parser)
+}
+
+// scanSourceFilesContext stops scanning when ctx ends or, for a positive
+// limit, once more than limit candidate files are found.
+func scanSourceFilesContext(ctx context.Context, limit int, targets, excludes []string, parser language.Parser) ([]string, error) {
+	files, err := scanner.SourceFilesContext(ctx, limit, targets, excludes, parser.Extensions()...)
 	if err != nil {
 		return nil, err
 	}

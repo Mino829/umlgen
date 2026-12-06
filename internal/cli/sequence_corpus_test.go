@@ -59,7 +59,7 @@ func TestSequenceSweepsBundledTypeScript(t *testing.T) {
 }
 
 func sweepSequenceCorpus(t *testing.T, name, dir string, limit int) {
-	selected, _, err := readSelectedSources("sequence", config.Config{Language: name}, []string{dir}, false, false, true, io.Discard)
+	selected, _, err := readSelectedSources(context.Background(), "sequence", config.Config{Language: name}, []string{dir}, false, false, true, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}

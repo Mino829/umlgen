@@ -1,6 +1,7 @@
 package deployment
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 
@@ -18,6 +19,13 @@ type kubernetesService struct {
 	selector map[string]string
 	origin   Origin
 }
+
+// Service selectors are matched against every workload, so their comparisons
+// and the edges they derive are bounded beyond the size of the YAML.
+const (
+	maxSelectorComparisons = 10_000_000
+	maxSelectorEdges       = 100_000
+)
 
 type kubernetesParser struct {
 	graph     Graph
@@ -47,12 +55,19 @@ func parseKubernetes(docs []*yaml.Node, source Origin) (Graph, error) {
 			return Graph{}, err
 		}
 	}
+	comparisons := 0
 	for _, service := range p.services {
 		matched := false
 		if len(service.selector) != 0 {
 			for _, workload := range p.workloads {
+				if comparisons++; comparisons > maxSelectorComparisons {
+					return Graph{}, invalid(nil, fmt.Sprintf("Kubernetes Service selectors need more than %d workload comparisons", maxSelectorComparisons))
+				}
 				if workload.id.Namespace != service.id.Namespace || !kubernetesMatches(service.selector, workload.labels) {
 					continue
+				}
+				if len(p.graph.Edges) == maxSelectorEdges {
+					return Graph{}, invalid(nil, fmt.Sprintf("Kubernetes manifest derives more than %d edges", maxSelectorEdges))
 				}
 				matched = true
 				p.graph.Edges = append(p.graph.Edges, Edge{From: service.id, To: workload.id, Kind: "selector-candidate", Origin: service.origin})

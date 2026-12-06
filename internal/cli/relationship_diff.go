@@ -49,7 +49,8 @@ func runRelationshipDiff(rev string, args []string, inherited commonOptions, std
 		return exitArgs, err
 	}
 	if cfg.Implicit && cfg.Output.FileSet {
-		if err := confineOutputPath(&cfg, cfg.Output.File); err != nil {
+		// The report goes to standard output; output.file is never written.
+		if err := confineOutputPath(&cfg, cfg.Output.File, false); err != nil {
 			return exitArgs, err
 		}
 	}

@@ -513,19 +513,27 @@ func visibility(name string) model.Visibility {
 
 // BindContext binds one file's syntax declarations to its current module and
 // directory. It must run after cache storage so module paths are never persisted.
-func BindContext(unit *model.SourceUnit) {
-	unit.PackagePath, unit.PackageContext = packagePath(unit.Path, unit.Package.Name)
+// root is the analysed source root: go.mod is searched no higher than
+// scanner.Boundary, the file's Git work tree or else root.
+func BindContext(unit *model.SourceUnit, root string) {
+	unit.PackagePath, unit.PackageContext = packagePath(unit.Path, unit.Package.Name, root)
 	for i := range unit.Types {
 		unit.Types[i].Package = unit.PackagePath
 	}
 }
 
-func packagePath(sourcePath, packageName string) (string, string) {
+func packagePath(sourcePath, packageName, root string) (string, string) {
 	directory := filepath.Dir(sourcePath)
 	absolute, err := filepath.Abs(directory)
 	if err == nil {
 		directory = absolute
 	}
+	if root != "" {
+		if absolute, err := filepath.Abs(root); err == nil {
+			root = absolute
+		}
+	}
+	boundary := sourcefiles.Boundary(directory, root)
 	for current := directory; ; current = filepath.Dir(current) {
 		moduleFile := filepath.Join(current, "go.mod")
 		if data, readErr := sourcefiles.ReadConfig(moduleFile); readErr == nil {
@@ -538,6 +546,9 @@ func packagePath(sourcePath, packageName string) (string, string) {
 				return module, current
 			}
 			return strings.TrimSuffix(module, "/") + "/" + filepath.ToSlash(relative), current
+		}
+		if current == boundary {
+			break
 		}
 		parent := filepath.Dir(current)
 		if parent == current {

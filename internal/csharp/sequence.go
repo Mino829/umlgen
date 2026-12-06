@@ -144,14 +144,39 @@ type seqScope struct {
 	ns     string
 	outer  *seqScope
 	usings []seqUsing
+	// depth counts the namespace levels of ns.
+	depth int
 }
 
+// Namespace nesting is bounded before any scope is built: a crafted name of
+// many segments or deeply nested declarations stays a diagnostic.
+const (
+	maxNamespaceDepth = 256
+	maxNamespaceBytes = 4096
+)
+
 // enterNamespace includes implicit enclosing levels of a dotted declaration.
-func (s *seqScope) enterNamespace(name string) *seqScope {
-	for _, part := range strings.Split(name, ".") {
-		s = &seqScope{file: s.file, comp: s.comp, ns: qualify(s.ns, part), outer: s}
+// Every level shares the one qualified name; ok is false beyond the limits.
+func (s *seqScope) enterNamespace(name string) (inner *seqScope, ok bool) {
+	depth := s.depth + strings.Count(name, ".") + 1
+	if depth > maxNamespaceDepth || len(s.ns)+1+len(name) > maxNamespaceBytes {
+		return nil, false
 	}
-	return s
+	full := qualify(s.ns, name)
+	start := len(full) - len(name)
+	for {
+		dot := strings.IndexByte(full[start:], '.')
+		if dot < 0 {
+			break
+		}
+		s = &seqScope{file: s.file, comp: s.comp, ns: full[:start+dot], outer: s, depth: s.depth + 1}
+		start += dot + 1
+	}
+	return &seqScope{file: s.file, comp: s.comp, ns: full, outer: s, depth: depth}, true
+}
+
+func (a *seqAnalysis) namespaceLimit(f *seqFile, node *sitter.Node) {
+	a.diagnose("namespace-limit", fmt.Sprintf("namespace nesting exceeds %d levels or %d bytes; its declarations are not analyzed", maxNamespaceDepth, maxNamespaceBytes), f.path, nodeSpan(node), true)
 }
 
 type seqFile struct {
@@ -321,12 +346,20 @@ func (a *seqAnalysis) declarations(f *seqFile, container *sitter.Node, start uin
 		child := container.NamedChild(i)
 		switch kind := child.Kind(); kind {
 		case "file_scoped_namespace_declaration":
-			inner := scope.enterNamespace(renderType(child.ChildByFieldName("name"), f.source))
+			inner, ok := scope.enterNamespace(renderType(child.ChildByFieldName("name"), f.source))
+			if !ok {
+				a.namespaceLimit(f, child)
+				return
+			}
 			a.declarations(f, container, i+1, inner)
 			return
 		case "namespace_declaration":
 			if body := child.ChildByFieldName("body"); body != nil {
-				inner := scope.enterNamespace(renderType(child.ChildByFieldName("name"), f.source))
+				inner, ok := scope.enterNamespace(renderType(child.ChildByFieldName("name"), f.source))
+				if !ok {
+					a.namespaceLimit(f, child)
+					continue
+				}
 				a.declarations(f, body, 0, inner)
 			}
 		case "preproc_if", "preproc_elif", "preproc_else":

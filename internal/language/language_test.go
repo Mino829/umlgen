@@ -102,6 +102,10 @@ func TestCSharpProjectMarkersAndGeneratedFiles(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(root, marker), []byte("<Project />\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
+		// The work tree bounds the marker search above the target.
+		if err := os.Mkdir(filepath.Join(root, ".git"), 0o755); err != nil {
+			t.Fatal(err)
+		}
 		nested := filepath.Join(root, "src", "[literal]")
 		if err := os.MkdirAll(nested, 0o755); err != nil {
 			t.Fatal(err)

@@ -494,6 +494,10 @@ func TestTypeScriptActivityAndStateAreUnsupported(t *testing.T) {
 func TestWatchTypeScriptScopeAndProjectFiles(t *testing.T) {
 	root := watchTestRoot(t)
 	t.Chdir(root)
+	// The work tree bounds the project file search above the target.
+	if err := os.Mkdir(".git", 0o755); err != nil {
+		t.Fatal(err)
+	}
 	packageCLIWrite(t, "src/a.ts", "export class A {}")
 	packageCLIWrite(t, "src/b.tsx", "export class B {}")
 	packageCLIWrite(t, "src/types.d.ts", "declare class Ambient {}")

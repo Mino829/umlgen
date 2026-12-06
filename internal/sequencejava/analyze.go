@@ -163,19 +163,25 @@ func analyze(ctx context.Context, sources []sequence.Source, opts Options, reque
 	return program, nil
 }
 
+// boundedBuffer keeps at most limit bytes. The buffer is a named field, not
+// embedded, so Write is its only way in: an embedded bytes.Buffer would also
+// promote ReadFrom, which io.Copy (and os/exec's pipe copy) prefer.
 type boundedBuffer struct {
-	bytes.Buffer
+	buf      bytes.Buffer
 	limit    int
 	overflow bool
 }
 
 func (b *boundedBuffer) Write(p []byte) (int, error) {
 	n := len(p)
-	remaining := b.limit - b.Len()
+	remaining := b.limit - b.buf.Len()
 	if len(p) > remaining {
 		b.overflow = true
 		p = p[:remaining]
 	}
-	_, _ = b.Buffer.Write(p)
+	_, _ = b.buf.Write(p)
 	return n, nil
 }
+
+func (b *boundedBuffer) Bytes() []byte  { return b.buf.Bytes() }
+func (b *boundedBuffer) String() string { return b.buf.String() }

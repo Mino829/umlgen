@@ -225,6 +225,10 @@ func TestWatchDefaultOutputMatchesNormalDiagramCommands(t *testing.T) {
 func TestWatchModuleChangesRebindCachedSyntax(t *testing.T) {
 	root := watchTestRoot(t)
 	t.Chdir(root)
+	// The work tree bounds the module search above the target.
+	if err := os.Mkdir(".git", 0o755); err != nil {
+		t.Fatal(err)
+	}
 	source := filepath.Join(root, "src/nested/example.go")
 	packageCLIWrite(t, source, "package nested\ntype Example struct{}\n")
 	req := watchTestRequest(t, "src", "--language", "go")

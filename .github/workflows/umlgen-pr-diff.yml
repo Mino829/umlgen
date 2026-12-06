@@ -249,6 +249,33 @@ jobs:
           HEAD_SHA: ${{ steps.revisions.outputs.head-sha }}
         run: git checkout --detach "$HEAD_SHA"
 
+      - name: Validate source path at PR head
+        id: source-path
+        shell: bash
+        env:
+          SOURCE: ${{ inputs.source }}
+        run: |
+          set -euo pipefail
+          # PR head controls every existing component of source. Before any
+          # step reads or creates it, no component may be "..", an absolute
+          # root or a symbolic link, which could lead outside the checkout.
+          if [[ "$SOURCE" == /* || "$SOURCE" == *$'\n'* ]]; then
+            echo '::error::source must be a relative path inside the repository.'
+            exit 1
+          fi
+          IFS=/ read -r -a parts <<< "$SOURCE"
+          current=.
+          for part in ${parts[@]+"${parts[@]}"}; do
+            if [[ -z "$part" || "$part" == . ]]; then
+              continue
+            fi
+            current="$current/$part"
+            if [[ "$part" == .. || -L "$current" ]]; then
+              echo '::error::source must not leave the repository through ".." or a symbolic link.'
+              exit 1
+            fi
+          done
+
       - name: Select merge-base repository configuration
         id: config
         shell: bash
@@ -480,7 +507,8 @@ jobs:
           }
           if [[ "$NO_SOURCE_CHANGES" == false ]]; then
             # The released CLI scans the working-tree target before loading
-            # deleted types from Git. Give it an empty target if PR head removed it.
+            # deleted types from Git. Give it an empty target if PR head removed it;
+            # the source-path step has already checked every component.
             if [[ ! -e "$SOURCE" ]]; then
               mkdir -p -- "$SOURCE"
             fi

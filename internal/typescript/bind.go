@@ -456,10 +456,17 @@ func (c *config) match(specifier string) ([]string, bool) {
 		default:
 			continue
 		}
-		substitutions := make([]string, 0, len(m.targets))
+		// Like exports targets, the substitutions are bounded before they
+		// are built (see targetBudget).
+		var substitutions []string
+		budget := newTargetBudget()
 		for _, target := range m.targets {
-			target = strings.Replace(target, "*", captured, 1)
-			substitutions = append(substitutions, filepath.Join(base, filepath.FromSlash(target)))
+			if budget.exhausted() {
+				break
+			}
+			if target, ok := budget.substitute(target, captured, false); ok {
+				substitutions = append(substitutions, filepath.Join(base, filepath.FromSlash(target)))
+			}
 		}
 		return substitutions, len(substitutions) != 0
 	}

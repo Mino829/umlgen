@@ -32,17 +32,7 @@ func IsProjectMetadata(name string) bool {
 
 // ProjectBoundary bounds both project discovery and Directory.Build lookup.
 func ProjectBoundary(path, root string) string {
-	return directoryBoundary(filepath.Dir(path), root)
-}
-
-func directoryBoundary(directory, root string) string {
-	if boundary, ok := scanner.GitRoot(directory); ok {
-		return boundary
-	}
-	if root != "" && within(root, directory) {
-		return root
-	}
-	return directory
+	return scanner.Boundary(filepath.Dir(path), root)
 }
 
 // ProjectMetadataPaths also finds sibling projects that may include a source.
@@ -103,7 +93,7 @@ func (w *WorkingProjects) Link(unit *model.SourceUnit) {
 // Index reads the metadata of a selected source root even when none of its
 // sources is bound, so that references resolve across selected roots.
 func (w *WorkingProjects) Index(root string) {
-	w.load(directoryBoundary(root, root))
+	w.load(scanner.Boundary(root, root))
 }
 
 func (w *WorkingProjects) load(boundary string) *Projects {
@@ -259,14 +249,10 @@ func NewProjects(root string, paths []string, read func(string) ([]byte, error))
 		if implicit {
 			compilation.Imports = implicitImports(project.sdks)
 		}
+		compilation.Imports = applyUsings(compilation.Imports, inputs)
+		// referenced indexes p.references[path], keeping its dedup linear.
+		referenced := make(map[string]bool)
 		for _, file := range inputs {
-			for _, item := range file.usings {
-				if item.remove {
-					compilation.Imports = slices.DeleteFunc(compilation.Imports, func(imported model.Import) bool { return imported.Name == item.Name })
-				} else if !slices.Contains(compilation.Imports, item.Import) {
-					compilation.Imports = append(compilation.Imports, item.Import)
-				}
-			}
 			for _, include := range file.includes {
 				// MSBuild relative item paths are relative to the project,
 				// including items written in imported props/targets files.
@@ -292,7 +278,8 @@ func NewProjects(root string, paths []string, read func(string) ([]byte, error))
 				if !filepath.IsAbs(reference) {
 					reference = filepath.Join(directory, reference)
 				}
-				if strings.HasSuffix(reference, projectExtension) && !slices.Contains(p.references[path], reference) {
+				if strings.HasSuffix(reference, projectExtension) && !referenced[reference] {
+					referenced[reference] = true
 					p.references[path] = append(p.references[path], reference)
 				}
 			}
@@ -301,6 +288,45 @@ func NewProjects(root string, paths []string, read func(string) ([]byte, error))
 		p.compilations[path] = compilation
 	}
 	return p
+}
+
+// applyUsings applies the Using items of inputs to imports in order: an
+// include appends an import not yet present, a remove drops every import of
+// its name. Indexes keep this linear in the number of items, which only the
+// size of each file bounds.
+func applyUsings(imports []model.Import, inputs []projectFile) []model.Import {
+	present := make(map[model.Import]bool, len(imports))
+	positions := make(map[string][]int)
+	for i, imported := range imports {
+		present[imported] = true
+		positions[imported.Name] = append(positions[imported.Name], i)
+	}
+	removed := make(map[int]bool)
+	for _, file := range inputs {
+		for _, item := range file.usings {
+			if item.remove {
+				for _, i := range positions[item.Name] {
+					removed[i] = true
+					delete(present, imports[i])
+				}
+				delete(positions, item.Name)
+			} else if !present[item.Import] {
+				present[item.Import] = true
+				positions[item.Name] = append(positions[item.Name], len(imports))
+				imports = append(imports, item.Import)
+			}
+		}
+	}
+	if len(removed) == 0 {
+		return imports
+	}
+	kept := imports[:0]
+	for i, imported := range imports {
+		if !removed[i] {
+			kept = append(kept, imported)
+		}
+	}
+	return kept
 }
 
 func (p *Projects) Bind(unit *model.SourceUnit) {

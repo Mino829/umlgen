@@ -325,6 +325,10 @@ func stereotypeText(text string) string {
 	return text
 }
 
+// maxPackageNesting bounds the package boxes nested in the hierarchical
+// grouping.
+const maxPackageNesting = 32
+
 type packageNode struct {
 	types    []int
 	children map[string]*packageNode
@@ -342,7 +346,9 @@ func writeHierarchy(b *strings.Builder, types []model.Type, aliases map[string]s
 			} else if language := langspec.ForExtension(t.Source); language != nil {
 				separator = language.PackageSeparator
 			}
-			for _, name := range strings.Split(t.Package, separator) {
+			// Nesting is bounded: deeper segments stay one package name, so
+			// the indented output grows linearly with the package name.
+			for _, name := range strings.SplitN(t.Package, separator, maxPackageNesting) {
 				if node.children == nil {
 					node.children = make(map[string]*packageNode)
 				}

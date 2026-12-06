@@ -540,6 +540,12 @@ func TestParseCacheHitsAndInvalidates(t *testing.T) {
 func TestGoCacheRebindsModuleContext(t *testing.T) {
 	sharedCache := filepath.Join(t.TempDir(), "cache")
 	firstRoot, secondRoot, standalone := t.TempDir(), t.TempDir(), t.TempDir()
+	// Each root is a work tree, which bounds the go.mod search above a target.
+	for _, root := range []string{firstRoot, secondRoot, standalone} {
+		if err := os.Mkdir(filepath.Join(root, ".git"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
 	const declarations = `package domain
 type Target struct{}
 type Contract interface { Find() *Target }

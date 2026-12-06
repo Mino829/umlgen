@@ -96,15 +96,15 @@ func runSequence(args []string, inherited commonOptions, stdout, stderr io.Write
 	if err != nil {
 		return exitArgs, err
 	}
-	selected, code, err := readSelectedSources("sequence", cfg, fs.Args(), set["java-release"], o.verbose, o.explain, stdout)
+	ctx, cancel := analysisContext(o.ctx, settings.AnalysisTimeout)
+	defer cancel()
+	selected, code, err := readSelectedSources(ctx, "sequence", cfg, fs.Args(), set["java-release"], o.verbose, o.explain, stdout)
 	if err != nil {
 		return code, err
 	}
 	limits := sequence.Limits{MaxCallDepth: settings.MaxCallDepth, MaxParticipants: settings.MaxParticipants, MaxMessages: settings.MaxMessages}
 	program := sequence.Program{Language: selected.backend.Name()}
 	if len(selected.sources) > 0 {
-		ctx, cancel := context.WithTimeout(context.Background(), settings.AnalysisTimeout)
-		defer cancel()
 		program, err = selected.semantic.sequence(ctx, selected.sources, settings.JavaRelease)
 		if err != nil {
 			return exitError, err
@@ -151,13 +151,36 @@ type selectedSources struct {
 	captured        map[string]explain.Source
 }
 
+// analysisContext starts the --analysis-timeout deadline from the command's
+// context before sources are collected, so collection counts against it too.
+func analysisContext(parent context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+	if parent == nil {
+		parent = context.Background()
+	}
+	return context.WithTimeout(parent, timeout)
+}
+
+// One semantic analysis holds every selected source in memory, so the
+// selection is bounded in files and total bytes, beyond the per-file limit.
+var (
+	maxSelectedSources     = 50_000
+	maxSelectedSourceBytes = int64(128 << 20)
+)
+
 // readSelectedSources selects the parser and semantic backend and reads every
 // selected source of a sequence, activity or state analysis. A language without
 // a semantic backend is an argument error. Unreadable or non-regular files
 // become source-read-error diagnostics instead of aborting the analysis.
-func readSelectedSources(kind string, cfg config.Config, positional []string, javaRelease, verbose, capture bool, stdout io.Writer) (selectedSources, int, error) {
+// Collection stops when ctx ends or the selection exceeds its limits.
+func readSelectedSources(ctx context.Context, kind string, cfg config.Config, positional []string, javaRelease, verbose, capture bool, stdout io.Writer) (selectedSources, int, error) {
+	if err := ctx.Err(); err != nil {
+		return selectedSources{}, exitError, fmt.Errorf("%s source collection: %w", kind, err)
+	}
 	targets := diagramTargets(cfg.Source, positional)
-	backend, err := language.Select(cfg.Language, targets, cfg.Exclude, nil)
+	backend, err := language.SelectContext(ctx, cfg.Language, targets, cfg.Exclude, nil)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return selectedSources{}, exitError, fmt.Errorf("%s source collection: %w", kind, ctxErr)
+	}
 	if err != nil {
 		return selectedSources{}, exitArgs, err
 	}
@@ -168,7 +191,14 @@ func readSelectedSources(kind string, cfg config.Config, positional []string, ja
 	if !semantic.javaRelease && javaRelease {
 		return selectedSources{}, exitArgs, fmt.Errorf("--java-release is only supported for Java %s analysis", kind)
 	}
-	files, err := scanSourceFiles(targets, cfg.Exclude, backend)
+	// The walk itself stops at the deadline or the file limit.
+	files, err := scanSourceFilesContext(ctx, maxSelectedSources, targets, cfg.Exclude, backend)
+	if errors.Is(err, scanner.ErrTooManyFiles) {
+		return selectedSources{}, exitError, fmt.Errorf("%s files exceed the %s analysis limit of %d; narrow the target or use --exclude", backend.DisplayName(), kind, maxSelectedSources)
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return selectedSources{}, exitError, fmt.Errorf("%s source collection: %w", kind, ctxErr)
+	}
 	if err != nil {
 		return selectedSources{}, exitError, err
 	}
@@ -204,7 +234,11 @@ func readSelectedSources(kind string, cfg config.Config, positional []string, ja
 		}
 		warned = make(map[model.CompilationWarning]bool)
 	}
+	var total int64
 	for _, path := range files {
+		if err := ctx.Err(); err != nil {
+			return selectedSources{}, exitError, fmt.Errorf("%s source collection: %w", kind, err)
+		}
 		if verbose {
 			textsafe.Fprintf(stdout, "Reading %s source: %s\n", kind, path)
 		}
@@ -212,9 +246,15 @@ func readSelectedSources(kind string, cfg config.Config, positional []string, ja
 		if readErr == nil && !info.Mode().IsRegular() {
 			readErr = fmt.Errorf("%s sources must be regular files; source symlinks and special files are not supported", kind)
 		}
+		if readErr == nil && total+info.Size() > maxSelectedSourceBytes {
+			return selectedSources{}, exitError, selectionTooLarge(kind)
+		}
 		var content []byte
 		if readErr == nil {
 			content, readErr = scanner.ReadSource(path)
+		}
+		if total += int64(len(content)); total > maxSelectedSourceBytes {
+			return selectedSources{}, exitError, selectionTooLarge(kind)
 		}
 		if readErr != nil {
 			s.failures = append(s.failures, sequence.Diagnostic{Code: "source-read-error", File: path, Message: readErr.Error(), Error: true})
@@ -266,6 +306,10 @@ func readSelectedSources(kind string, cfg config.Config, positional []string, ja
 		s.sources[i].References = references
 	}
 	return s, exitOK, nil
+}
+
+func selectionTooLarge(kind string) error {
+	return fmt.Errorf("selected sources exceed the %s analysis limit of %d MiB in total; narrow the target or use --exclude", kind, maxSelectedSourceBytes>>20)
 }
 
 // csharpCompilation uses marker names only, not MSBuild project membership.

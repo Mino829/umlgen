@@ -306,7 +306,7 @@ umlgen class ./src --exclude test --exclude generated
 
 `-o`／`output.file`には生成するファイルを指定します。空文字列、末尾が区切り文字のパス、既存ディレクトリは全コマンドで終了コード2として解析前に拒否します。`.puml`は書き込み先と同じディレクトリ内の一時ファイルへ書いてから置き換えるため、書き込みに失敗しても以前の図を保持し、失敗理由（権限不足など）を表示します。出力パスがシンボリックリンクならリンクを残してリンク先へ書き込み（リンク先が無ければ作成）、`link/../out.puml`のようなパスもOSと同じく物理的な場所へ書きます。書き込み権限の無い既存の図（読み取り専用など）は置き換えず、終了コード4にします。
 
-コマンドラインの`-o`／`--output`、または`--config`で指定した設定ファイルの`output.file`で出力先を明示した場合は、上記のとおりリンク先がどこであっても書き込みます。出力先を明示していない場合（`class-diagram.puml`などコマンド既定の出力名、および自動で読み込まれた`.umlgen.yaml`の`output.file`）は、`.puml`と、その隣に生成するSVG／PNGの書き込み先が、シンボリックリンクをたどった結果としてGitリポジトリ（Git管理外では設定ファイルまたは作業ディレクトリ）の外へ出る場合、解析前に終了コード2で拒否し、何も書き込みません。リポジトリ内を指すリンクは従来どおりたどります。リポジトリ外へ書き込むには`--output`で出力先を明示してください。
+コマンドラインの`-o`／`--output`、または`--config`で指定した設定ファイルの`output.file`で出力先を明示した場合は、上記のとおりリンク先がどこであっても書き込みます。出力先を明示していない場合（`class-diagram.puml`などコマンド既定の出力名、および自動で読み込まれた`.umlgen.yaml`の`output.file`）は、`.puml`と、その隣に生成するSVG／PNGの書き込み先が、シンボリックリンクをたどった結果としてGitリポジトリ（Git管理外では設定ファイルまたは作業ディレクトリ）の外へ出る場合、解析前に終了コード2で拒否し、何も書き込みません。リポジトリ内を指すリンクは従来どおりたどりますが、書き込み先（リンク先）が`.puml`・`.svg`・`.png`以外のファイル、または`.git`ディレクトリ内になる場合も同様に拒否するため、ソースや設定ファイルを図で上書きすることはありません。リポジトリ外や他の種類のファイルへ書き込むには`--output`で出力先を明示してください。
 
 登録済みの短縮フラグは`-voout.puml`（`-v -o out.puml`）や`-fsvg`のように結合できます。値を取る短縮フラグは残り全体を値として消費し、`-output`など登録済みの単一dash長名は優先します。`-vq`はverbose／quietの競合としてエラーです。`--`以降と、`--title --interval`など値として渡された文字列はフラグへ分解しません。
 
@@ -503,12 +503,12 @@ umlgen sequence ./src --entry 'sample.Checkout.PlaceOrder(boolean,sample.Reposit
 ```
 
 - entryは一意な単純名・完全名・引数型を含むsignature・`context::signature`。曖昧なら候補を表示して終了コード2にします。Goの`package main`（同じディレクトリのライブラリと並ぶ`//go:build ignore`の生成スクリプト等）はcontextに`#main`が付き、同名の関数・型もsequence／activity／stateで区別されます。
-- 既定上限は展開深さ3・参加者30・メッセージ200。再帰・上限・非対応の位置と省略を残します。動的dispatchは代替候補で、全候補の本体を直列に展開しません。Goの`go`／`defer`も同期呼び出しとして展開しません。
+- 既定上限は展開深さ3・参加者30・メッセージ200。再帰・上限・非対応の位置と省略を残します。設定によらず、1回の解析で読むソースは50,000ファイル・合計128 MiBまで、図に投影するイベント・分岐は合計20,000個・制御構造の入れ子は64段まで、1メッセージに表示するdispatch候補は20個までです。動的dispatchは代替候補で、全候補の本体を直列に展開しません。Goの`go`／`defer`も同期呼び出しとして展開しません。
 - Goは選択済みローカルpackageと`unsafe`だけを解決し、goコマンド・driver・download・cgo・外部ソース読み込みを行いません。標準ライブラリも`unsafe`以外はロードせず、不足する型情報を診断します。
 - Java sequence／activity／stateのみ**JDK 17以上**が必要です（既定`--java-release 17`）。組込みの信頼済みhelperでparse／analyzeのみを行い、対象コード・annotation processor・build・pluginを実行しません。project classpath／sourcepathは使わず、外部依存不足は診断します。既存Java class／packageにJDKは不要です。
 - C# sequenceは選択した`.cs`をTree-sitterで読み、`dotnet`・MSBuild・restore・NuGet・analyzer・source generatorは使いません（.NET SDK不要）。entryの書式とプロジェクト境界は[C#の解析範囲](#c)を参照してください。型・オーバーロードを証明できない呼び出し、interface／virtual／delegate／event／LINQ／reflectionは本体を展開しません。`await`は中断し得る点の印で、完了順序を表しません。
 - TypeScript sequenceは選択した`.ts`／`.tsx`をTree-sitterで読むだけで、`tsc`・Node・npmは使わず、依存もdownloadしません。import・barrel・`tsconfig.json`の`paths`・workspace packageはクラス図と同じ規則で解決し、`node_modules`は読みません。entryは単純名（`placeOrder`）、モジュール内パス（`Checkout.placeOrder`・`NS.f`・`Derived.constructor`・`Base.total.get`／`.set`・入れ子関数は`Checkout.placeOrder/local`）、完全名（`seqshop/checkout.Checkout.placeOrder`）、引数型付きsignature、`context::signature`、default exportは`seqshop/defaults.default`（名前付きなら宣言名）。呼び出し先が1つに決まるときだけ展開します（module／namespaceの関数、`const`の関数値、入れ子関数、クラス名経由の`static`、`this`上の`private`／`#private`、`super`、`new`で作った値への呼び出し）。overrideされ得るメソッド・interface・abstract・関数値・`obj[key]()`・`import()`・Promiseの`then`／`catch`・JSXコンポーネントは展開せず、候補または未展開で示します。`await`は中断し得る点の印で、完了順序を表しません。
-- `--analysis-timeout`は既定30秒。Java helperを期限付きで終了し、Go・C#・TypeScriptは協調的に期限を確認します。Goの型検査中やC#・TypeScriptの1ファイルのTree-sitter解析中は強制中断しません。
+- `--analysis-timeout`は既定30秒で、対象ファイルの探索と読み込みも含みます。Java helperを期限付きで終了し、Go・C#・TypeScriptは協調的に期限を確認します。Goの型検査中やC#・TypeScriptの1ファイルのTree-sitter解析中は強制中断しません。
 - 構文／型エラーがあってもentryが利用可能なら診断付きの図を出し終了コード3。entryが利用不能なら既存図を保持します。非対応構文は位置付きの警告・barrier・省略で示します。
 - 既定出力は`sequence-diagram.puml`。共有output／renderer／相対パス規約は従来どおり。`diagrams.sequence`にentry・上限・Java release・解析期限を設定できます。class／package専用flag・layout・`--no-cache`・sequence差分は対応していません。
 
@@ -736,7 +736,7 @@ umlgen watch class ./src --interval 1s --debounce 300ms --verbose
 
 class／package／componentのJava／Go／C#／TypeScript／Kotlin／Python構文解析結果はOSのユーザーキャッシュ領域へ保存され、変更のない2回目以降の実行で再利用されます。キャッシュキーはファイル内容、umlgenバージョン、言語別解析スキーマだけで決まります。解析対象・exclude・出力先・表示設定は構文解析の結果に影響しないためキーに含めず、それらを変えた場合や`watch`でも同じエントリーを再利用します。componentの境界・module情報は実行ごとに現在の入力へ適用します。sequence／activity／stateはこのキャッシュを使用せず、取得した現在の入力から毎回意味解析します。
 
-Goではpackage節などの構文情報だけを再利用し、packageパスは各実行で現在の`go.mod`とソースの配置から決定します。同じソースを別moduleへ置いた場合や、`go.mod`のmodule名・配置ディレクトリを変更した場合も、以前のpackageパスを引き継ぎません。祖先に`go.mod`がなければpackage節の名前を使います。TypeScriptも同様に、packageとimport先のファイルは各実行で現在の`package.json`・`tsconfig.json`とファイル配置から決定します。解析スキーマが変わった場合、旧エントリーは自動的にmissになります。キャッシュのキーには拡張子も含めるため、同じ内容の`.ts`と`.tsx`は別々に解析します。
+Goではpackage節などの構文情報だけを再利用し、packageパスは各実行で現在の`go.mod`とソースの配置から決定します。同じソースを別moduleへ置いた場合や、`go.mod`のmodule名・配置ディレクトリを変更した場合も、以前のpackageパスを引き継ぎません。`go.mod`はGitリポジトリのroot（Git管理外では解析対象のディレクトリ）より上は探さず、見つからなければpackage節の名前を使います。TypeScriptも同様に、packageとimport先のファイルは各実行で現在の`package.json`・`tsconfig.json`とファイル配置から決定します。解析スキーマが変わった場合、旧エントリーは自動的にmissになります。キャッシュのキーには拡張子も含めるため、同じ内容の`.ts`と`.tsx`は別々に解析します。
 
 詳細ログではヒット数を確認できます。
 
@@ -755,6 +755,8 @@ umlgen class ./src --no-cache
 ```bash
 umlgen cache clean
 ```
+
+`UMLGEN_CACHE_DIR`は絶対パスで指定します。相対パスの場合は作業ディレクトリ（解析対象のリポジトリ）内のキャッシュを使い得るため、キャッシュを使わずに解析します（`cache clean`はエラー）。
 
 `cache clean`が削除するのは、キャッシュディレクトリ内の`java`／`go`にumlgenが作成したエントリーだけです。環境変数`UMLGEN_CACHE_DIR`で既存のディレクトリを指定した場合も、他のファイルやディレクトリは削除しません。キャッシュディレクトリ自体は、umlgenが作成し空になった場合だけ削除します。umlgenのキャッシュとして認識できないディレクトリでは、何も削除せずエラーを返します。
 
@@ -987,7 +989,7 @@ diagrams:
     mapping_config: ""
 ```
 
-`language`は`auto`、`java`、`go`、`csharp`、`typescript`、`kotlin`、`python`、`jvm`（JavaとKotlinを一緒に解析）から選択できます。`auto`は対象ファイルと`go.mod`、`pom.xml`、Gradle設定、`*.csproj`／`*.sln`／`*.slnx`、`tsconfig.json`、`package.json`、`pyproject.toml`／`setup.py`／`setup.cfg`から判定します。複数の言語が混在して判定できない場合は、`--language`または設定ファイルで明示してください。
+`language`は`auto`、`java`、`go`、`csharp`、`typescript`、`kotlin`、`python`、`jvm`（JavaとKotlinを一緒に解析）から選択できます。`auto`は対象ファイルと`go.mod`、`pom.xml`、Gradle設定、`*.csproj`／`*.sln`／`*.slnx`、`tsconfig.json`、`package.json`、`pyproject.toml`／`setup.py`／`setup.cfg`から判定します。プロジェクトマーカーは、通常ファイルだけをGitリポジトリのroot（Git管理外では解析対象のディレクトリ）まで探します。複数の言語が混在して判定できない場合は、`--language`または設定ファイルで明示してください。
 
 優先順位は、コマンドライン、設定ファイル、デフォルト値の順です。設定ファイルはカレントディレクトリの`.umlgen.yaml`で、`--config`を指定した場合はそのファイルだけを読みます（`.umlgen.yaml`とは併用しません）。`--config`で指定したファイルが存在しない場合はエラーです。コマンドラインで明示した値は空文字でも設定より優先します（例: `--language ""`は`auto`）。`--format`、`--language`、`--renderer`は前後の空白と大文字・小文字を区別しません。全コマンドとwatchで同じ規則と同じエラー文を使います。
 
@@ -1005,7 +1007,7 @@ diagrams:
 
 SVG・PNG出力にはPlantUMLレンダラーが必要です。デフォルトでは`plantuml`コマンドを探し、見つからなければ`PLANTUML_JAR`を使います。`renderer`を`server`に設定した場合のみ、生成済みPlantUMLをPlantUML Serverへ送信します。機密な型名・package名等を含み得ます。送信時は送信先のscheme・ホストを表示します（`--quiet`を除く）。
 
-ローカルの`plantuml`コマンドと`PLANTUML_JAR`は、PlantUMLのセキュリティプロファイルを`SANDBOX`にして実行します（環境変数`PLANTUML_SECURITY_PROFILE=SANDBOX`）。umlgenが生成する図はファイルのincludeやURLの取得を使わないため、class／package／sequence／activity／state／component／deploymentの各図は従来どおりSVG／PNGへ描画できます。`PLANTUML_SECURITY_PROFILE`を自分で設定している場合は、その値をそのまま使います。`.puml`は絶対パスでPlantUMLへ渡すため、`-`で始まる出力ファイル名がPlantUMLのオプションとして解釈されることはありません。
+ローカルの`plantuml`コマンドと`PLANTUML_JAR`は、PlantUMLのセキュリティプロファイルを`SANDBOX`にして実行します（環境変数`PLANTUML_SECURITY_PROFILE=SANDBOX`）。umlgenが生成する図はファイルのincludeやURLの取得を使わないため、class／package／sequence／activity／state／component／deploymentの各図は従来どおりSVG／PNGへ描画できます。`PLANTUML_SECURITY_PROFILE`を自分で設定している場合は、その値をそのまま使います。`.puml`は絶対パスでPlantUMLへ渡すため、`-`で始まる出力ファイル名がPlantUMLのオプションとして解釈されることはありません。PlantUMLは作業ディレクトリではなく空の一時ディレクトリで起動するため、`JAVA_TOOL_OPTIONS`などに相対パスがあっても解析対象のリポジトリ内から読み込むことはありません。
 
 macOS：
 
@@ -1015,7 +1017,7 @@ umlgen class ./src --format svg
 umlgen class ./src --format png
 ```
 
-または`PLANTUML_JAR`へ`plantuml.jar`のパスを設定できます。画像生成に失敗した場合も、元の`.puml`は残ります。
+または`PLANTUML_JAR`へ`plantuml.jar`の絶対パスを設定できます（相対パスは作業ディレクトリのJARを実行し得るため拒否します）。画像生成に失敗した場合も、元の`.puml`は残ります。
 
 ### レンダラー設定
 

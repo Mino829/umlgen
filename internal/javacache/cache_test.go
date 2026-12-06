@@ -678,3 +678,51 @@ func TestCacheKeyIncludesGrammarVariantOfExtension(t *testing.T) {
 		t.Fatalf("identical content with the same grammar must share an entry: %#v, err = %v", again, err)
 	}
 }
+
+// An entry is returned only for the source bytes it was parsed from, even if
+// it sits at another source's key.
+func TestEntryOfOtherContentIsNotAHit(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "cache")
+	t.Setenv(cacheDirectoryEnv, root)
+	dir := t.TempDir()
+	first, second := filepath.Join(dir, "First.java"), filepath.Join(dir, "Second.java")
+	writeSource(t, first, "package sample; class First {}")
+	cache, err := Open("1.0.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cache.ParseFile(first); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := filepath.Glob(filepath.Join(root, "java", "*.json"))
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("entries = %#v, err = %v", entries, err)
+	}
+	payload, err := os.ReadFile(entries[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := "package sample; class Second {}"
+	writeSource(t, second, source)
+	if err := os.WriteFile(filepath.Join(root, "java", cache.key(second, []byte(source))+entrySuffix), payload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	result, err := cache.ParseFile(second)
+	if err != nil || result.Hit || len(result.Unit.Types) != 1 || result.Unit.Types[0].Name != "Second" {
+		t.Fatalf("result = %#v, err = %v", result, err)
+	}
+}
+
+func TestRelativeCacheDirectoryIsRefused(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv(cacheDirectoryEnv, "cache")
+	if _, err := Open("1.0.0"); err == nil || !strings.Contains(err.Error(), "absolute") {
+		t.Fatalf("Open with a relative cache directory: %v", err)
+	}
+	if _, err := Clean(); err == nil {
+		t.Fatal("Clean accepted a relative cache directory")
+	}
+	if _, err := os.Stat("cache"); !os.IsNotExist(err) {
+		t.Fatalf("relative cache directory was created: %v", err)
+	}
+}

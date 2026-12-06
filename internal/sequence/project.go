@@ -31,8 +31,29 @@ func Project(program Program, entry Callable, limits Limits) (View, error) {
 	participant, label := callableParticipant(root)
 	p.addParticipant(participant, label)
 	p.active[root.ID] = true
-	p.view.Steps, _ = p.events(root.Body, participant, 0)
+	p.view.Steps, _ = p.events(root.Body, participant, 0, 0)
 	return p.view, nil
+}
+
+// Safety budgets independent of Limits, which no setting lifts: the message
+// budget counts calls only, so control regions without calls and candidate
+// lists are bounded separately. Excess is shown as an omission.
+const (
+	// maxProjectedSteps bounds every projected event, calls or not.
+	maxProjectedSteps = 20_000
+	// maxRegionDepth bounds the nesting of control regions and call bodies.
+	maxRegionDepth = 64
+	// MaxShownCandidates bounds the dispatch candidates a diagram or report
+	// lists for one message.
+	MaxShownCandidates = 20
+)
+
+// ShownCandidates returns the candidates to display and how many are omitted.
+func ShownCandidates(candidates []string) ([]string, int) {
+	if len(candidates) <= MaxShownCandidates {
+		return candidates, 0
+	}
+	return candidates[:MaxShownCandidates], len(candidates) - MaxShownCandidates
 }
 
 type projector struct {
@@ -42,6 +63,7 @@ type projector struct {
 	active             map[string]bool
 	halted             bool
 	participantOmitted bool
+	projected          int
 }
 
 func callableParticipant(c *Callable) (string, string) {
@@ -83,11 +105,23 @@ func projectedEvent(event Event) Event {
 
 // The result reports whether this source region has no projected continuation,
 // either because it returns or because an unsupported barrier hides the rest.
-func (p *projector) events(events []Event, from string, depth int) ([]Step, bool) {
+// depth counts expanded call bodies, region every nested region or body.
+func (p *projector) events(events []Event, from string, depth, region int) ([]Step, bool) {
 	var steps []Step
 	for _, event := range events {
 		if p.halted {
 			break
+		}
+		if p.projected >= maxProjectedSteps {
+			steps = append(steps, p.omitted(event, from, "Projection size budget reached; remaining source projection omitted"))
+			p.halted = true
+			return steps, false
+		}
+		p.projected++
+		nested := len(event.Children) > 0 || len(event.Else) > 0 || len(event.Branches) > 0
+		if nested && region >= maxRegionDepth && (event.Kind == Alt || event.Kind == Opt || event.Kind == Loop) {
+			steps = append(steps, p.omitted(event, from, "Control region nesting budget reached; region omitted"))
+			continue
 		}
 		step := Step{Event: projectedEvent(event), From: from}
 		switch event.Kind {
@@ -128,22 +162,20 @@ func (p *projector) events(events []Event, from string, depth int) ([]Step, bool
 					step.Children = []Step{p.omitted(event, to, "Recursive call body omitted: "+target.Selector)}
 				case depth >= p.view.Limits.MaxCallDepth:
 					step.Children = []Step{p.omitted(event, to, "Call depth budget reached; body omitted: "+target.Selector)}
+				case region >= maxRegionDepth:
+					step.Children = []Step{p.omitted(event, to, "Control region nesting budget reached; body omitted: "+target.Selector)}
 				default:
 					p.active[target.ID] = true
-					step.Children, _ = p.events(target.Body, to, depth+1)
+					step.Children, _ = p.events(target.Body, to, depth+1, region+1)
 					delete(p.active, target.ID)
 				}
 			}
 		case Alt, Opt, Loop:
 			var childrenEnd, elseEnd bool
-			step.Children, childrenEnd = p.events(event.Children, from, depth)
-			step.Else, elseEnd = p.events(event.Else, from, depth)
-			allEnd := len(event.Branches) > 0
-			for _, branch := range event.Branches {
-				body, ended := p.events(branch.Events, from, depth)
-				step.Branches = append(step.Branches, StepBranch{Label: branch.Label, Steps: body})
-				allEnd = allEnd && ended
-			}
+			step.Children, childrenEnd = p.events(event.Children, from, depth, region+1)
+			step.Else, elseEnd = p.events(event.Else, from, depth, region+1)
+			var allEnd bool
+			step.Branches, allEnd = p.branches(event, from, depth, region)
 			steps = append(steps, step)
 			if event.Kind == Alt && ((len(event.Branches) == 0 && (event.Exhaustive || len(event.Else) > 0) && childrenEnd && elseEnd) || (len(event.Branches) > 0 && event.Exhaustive && allEnd)) {
 				return steps, true
@@ -155,13 +187,14 @@ func (p *projector) events(events []Event, from string, depth int) ([]Step, bool
 		case Unsupported:
 			// These are independently captured source regions, not an assumed
 			// exceptional transfer or unconditional execution of every catch.
-			step.Children, _ = p.events(event.Children, from, depth)
-			step.Else, _ = p.events(event.Else, from, depth)
-			for _, branch := range event.Branches {
-				body, _ := p.events(branch.Events, from, depth)
-				step.Branches = append(step.Branches, StepBranch{Label: branch.Label, Steps: body})
+			if nested && region >= maxRegionDepth {
+				steps = append(steps, p.omitted(event, from, "Control region nesting budget reached; region omitted"))
+			} else {
+				step.Children, _ = p.events(event.Children, from, depth, region+1)
+				step.Else, _ = p.events(event.Else, from, depth, region+1)
+				step.Branches, _ = p.branches(event, from, depth, region)
+				steps = append(steps, step)
 			}
-			steps = append(steps, step)
 			// Backends may already stop extraction at this barrier. Missing
 			// later IR events must not hide that continuation is unmodeled.
 			steps = append(steps, p.omitted(event, from, "Unsupported control/body; continuation is not projected"))
@@ -182,4 +215,25 @@ func (p *projector) events(events []Event, from string, depth int) ([]Step, bool
 		steps = append(steps, step)
 	}
 	return steps, false
+}
+
+// branches projects the branches of event, each counted against the
+// projection size budget like an event, even when empty or after another
+// budget halted the projection. Once the size budget is spent, one omission
+// replaces the remaining branches. allEnd reports whether every branch ends,
+// as for events.
+func (p *projector) branches(event Event, from string, depth, region int) (branches []StepBranch, allEnd bool) {
+	allEnd = len(event.Branches) > 0
+	for _, branch := range event.Branches {
+		if p.projected >= maxProjectedSteps {
+			omitted := p.omitted(event, from, "Projection size budget reached; remaining source projection omitted")
+			p.halted = true
+			return append(branches, StepBranch{Label: branch.Label, Steps: []Step{omitted}}), false
+		}
+		p.projected++
+		body, ended := p.events(branch.Events, from, depth, region+1)
+		branches = append(branches, StepBranch{Label: branch.Label, Steps: body})
+		allEnd = allEnd && ended
+	}
+	return branches, allEnd
 }
