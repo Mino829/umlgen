@@ -1141,7 +1141,7 @@ C#の宣言構文は公式Tree-sitter C#文法の構文木から取得します�
 - `alias::Name`（エイリアス修飾名）の`alias`はusing aliasとしてだけ解決し、同名の型やnamespaceには結ばない
 - base listの先頭は基底classかinterfaceのどちらかです。解析したinterface宣言に解決した場合だけ実装関係、それ以外は継承関係として扱い、`I`接頭辞では判定しない。2番目以降はinterfaceとして実装関係、structの基底はすべて実装関係、interfaceの基底は継承関係として表示する。enumの基底型（`: byte`）は関係にしない
 - `T?`と`Nullable<T>`を多重度`0..1`、配列（`T[]`・`T[,]`）、`List<T>`・`IEnumerable<T>`・`IReadOnlyList<T>`・`Dictionary<K, V>`・`HashSet<T>`などのコレクションを多重度`*`として表示する。`List<T>?`は`*`のまま。`Task<T>`・`ValueTask<T>`は中の`T`の多重度（`Task<IEnumerable<T>>`は`*`）、EF Coreの`DbSet<T>`は`*`
-- 名前付きタプル要素は`(Count: int, Last: Item)`のように表示し、関係や多重度には影響しない。`global::`修飾は型表記から除く
+- 名前付きタプル要素は`(Count: int, Last: Item)`のように表示し、関係や多重度には影響しない。引数の修飾子`out`・`ref`・`in`・`params`・`this`・`scoped`は`out item: Item`のように引数名の前に表示し、関係や多重度には影響しない。`global::`修飾は型表記から除く
 - 生成コードの`*.g.cs`・`*.g.i.cs`・`*.Designer.cs`・`*.AssemblyInfo.cs`・`*.AssemblyAttributes.cs`は既定で解析対象から除外する。`bin`・`obj`は既定の除外ディレクトリではないため、対象に含まれる場合は`--exclude bin --exclude obj`を指定する
 
 次の構文はビルド設定に依存するため適用せず、診断として残します。これらに依存する名前は未解決のままで、存在しない関係線を推測しません。
