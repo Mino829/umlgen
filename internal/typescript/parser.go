@@ -6,6 +6,7 @@
 package typescript
 
 import (
+	"bytes"
 	"fmt"
 	"slices"
 	"sort"
@@ -20,7 +21,7 @@ import (
 )
 
 // SchemaVersion identifies the persisted TypeScript source-unit syntax model.
-const SchemaVersion = "typescript-tree-sitter-v9"
+const SchemaVersion = "typescript-tree-sitter-v10"
 
 // ParseFile parses a TypeScript or TSX file.
 func ParseFile(path string) (*model.SourceUnit, error) {
@@ -683,7 +684,11 @@ func asClassMembers(t *model.Type) {
 }
 
 func (p *fileParser) reference(node *sitter.Node) model.TypeReference {
-	return model.TypeReference{Name: compact(p.withoutComments(node, p.source)), Source: p.path, Line: line(node)}
+	ref := model.TypeReference{Name: p.displayType(node), Source: p.path, Line: line(node)}
+	if args := node.ChildByFieldName("type_arguments"); args != nil {
+		ref.TypeArgumentReferenceText = p.annotationReferenceText(args)
+	}
+	return ref
 }
 
 func (p *fileParser) classHeritage(t *model.Type, heritage *sitter.Node) {
@@ -699,7 +704,8 @@ func (p *fileParser) classHeritage(t *model.Type, heritage *sitter.Node) {
 					t.Extends = append(t.Extends, p.reference(child))
 				case "type_arguments":
 					if n := len(t.Extends); n > 0 {
-						t.Extends[n-1].Name += compact(p.withoutComments(child, p.source))
+						t.Extends[n-1].Name += p.displayType(child)
+						t.Extends[n-1].TypeArgumentReferenceText = p.annotationReferenceText(child)
 					}
 				}
 			}
@@ -953,7 +959,7 @@ func (p *fileParser) annotation(node *sitter.Node, optional bool) (string, strin
 	if node == nil {
 		return "", ""
 	}
-	text := strings.TrimSpace(strings.TrimPrefix(compact(p.withoutComments(node, p.source)), ":"))
+	text := strings.TrimSpace(strings.TrimPrefix(p.displayType(node), ":"))
 	if optional && text != "" {
 		typ := firstNonComment(node)
 		if !strings.Contains(text, "undefined") || !p.admitsUndefined(typ) {
@@ -963,9 +969,8 @@ func (p *fileParser) annotation(node *sitter.Node, optional bool) (string, strin
 			text += " | undefined"
 		}
 	}
-	// Literals, object types, parameter lists, tuples, indexed accesses and
-	// type predicates contain names that should not produce relationships.
-	if !strings.ContainsAny(text, "'\"`{([") && node.Kind() == "type_annotation" {
+	// Some annotations contain names that should not produce relationships.
+	if node.Kind() == "type_annotation" && !strings.ContainsAny(text, "'\"`{([") && !strings.Contains(text, "typeof") {
 		return text, ""
 	}
 	return text, p.annotationReferenceText(node)
@@ -975,7 +980,7 @@ func (p *fileParser) annotation(node *sitter.Node, optional bool) (string, strin
 // references using the parsed tree: object member names, parameter names of
 // function and constructor types, tuple member labels, type predicate
 // subjects and mapped type keys, including their uses in the mapped type.
-// Indexed access operands are masked because they do not name the result type.
+// Indexed accesses and type queries do not name their result type.
 // Other type expressions, including template substitutions, stay intact.
 func (p *fileParser) annotationReferenceText(node *sitter.Node) string {
 	var out strings.Builder
@@ -991,7 +996,7 @@ func (p *fileParser) annotationReferenceText(node *sitter.Node) string {
 	visit = func(current *sitter.Node) {
 		var key *sitter.Node
 		switch current.Kind() {
-		case "string", "string_fragment", "escape_sequence", "comment", "lookup_type":
+		case "string", "string_fragment", "escape_sequence", "comment", "lookup_type", "type_query":
 			mask(current)
 			return
 		case "type_identifier":
@@ -1054,22 +1059,63 @@ func (p *fileParser) admitsUndefined(node *sitter.Node) bool {
 
 // withoutComments removes syntax comments, not comment-like text in literals.
 func (p *fileParser) withoutComments(node *sitter.Node, source []byte) string {
+	return syntaxText(node, source, false)
+}
+
+func (p *fileParser) displayType(node *sitter.Node) string {
+	return compact(syntaxText(node, p.source, true))
+}
+
+// syntaxText applies punctuation edits before compacting away line breaks.
+func syntaxText(node *sitter.Node, source []byte, formatType bool) string {
 	raw := source[node.StartByte():node.EndByte()]
-	if !slices.Contains(raw, '/') {
+	if !slices.Contains(raw, '/') && (!formatType || !bytes.ContainsAny(raw, "\n\r|,")) {
 		return string(raw)
 	}
 	var out strings.Builder
 	start := node.StartByte()
+	replace := func(from, to uint, value byte) {
+		out.Write(source[start:from])
+		out.WriteByte(value)
+		start = to
+	}
 	var visit func(*sitter.Node)
-	visit = func(child *sitter.Node) {
-		if child.Kind() == "comment" {
-			out.Write(source[start:child.StartByte()])
-			out.WriteByte(' ')
-			start = child.EndByte()
+	visit = func(current *sitter.Node) {
+		kind := current.Kind()
+		if kind == "comment" {
+			replace(current.StartByte(), current.EndByte(), ' ')
 			return
 		}
-		for i := uint(0); i < child.NamedChildCount(); i++ {
-			visit(child.NamedChild(i))
+		if !formatType || kind != "object_type" && kind != "union_type" && kind != "formal_parameters" {
+			for i := uint(0); i < current.NamedChildCount(); i++ {
+				visit(current.NamedChild(i))
+			}
+			return
+		}
+		first := true
+		for child := current.Child(0); child != nil; child = child.NextSibling() {
+			if child.Kind() == "comment" {
+				visit(child)
+				continue
+			}
+			switch {
+			case kind == "union_type" && first && child.Kind() == "|":
+				replace(child.StartByte(), child.EndByte(), ' ')
+			case kind == "formal_parameters" && child.Kind() == ",":
+				if next := nextNonCommentSibling(child); next != nil && next.Kind() == ")" {
+					replace(child.StartByte(), child.EndByte(), ' ')
+				}
+			case child.IsNamed():
+				visit(child)
+				if kind == "object_type" {
+					// Adjacent members use a newline as their separator.
+					if next := nextNonCommentSibling(child); next != nil && next.IsNamed() {
+						end := child.EndByte()
+						replace(end, end, ';')
+					}
+				}
+			}
+			first = false
 		}
 	}
 	visit(node)
@@ -1078,6 +1124,15 @@ func (p *fileParser) withoutComments(node *sitter.Node, source []byte) string {
 	}
 	out.Write(source[start:node.EndByte()])
 	return out.String()
+}
+
+func nextNonCommentSibling(node *sitter.Node) *sitter.Node {
+	for next := node.NextSibling(); next != nil; next = next.NextSibling() {
+		if next.Kind() != "comment" {
+			return next
+		}
+	}
+	return nil
 }
 
 func (p *fileParser) typeParameterNames(parameters *sitter.Node) []string {

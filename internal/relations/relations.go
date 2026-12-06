@@ -776,7 +776,7 @@ func build(types, known []model.Type, explain bool, resolve func(model.Type, str
 					diagnose(t, language, parent.Name, parents.kind, evidence)
 				}
 				if !parent.Inferred {
-					add(t, language, parent.Name, SupertypeArgument, Base(parent.Name), "", false, Evidence{
+					add(t, language, parent.TypeArgumentReferenceText, SupertypeArgument, Base(parent.Name), "", false, Evidence{
 						Type: parent.Name, Source: parent.Source, Line: parent.Line,
 					})
 				}
