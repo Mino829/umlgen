@@ -39,6 +39,35 @@ func TestCSharpFixtureGoldenDiagrams(t *testing.T) {
 	csharpGolden(t, packageCLIRead(t, packageOutput), "package-diagram.puml")
 }
 
+func TestCSharpParameterModifiersInClassDiagram(t *testing.T) {
+	root := t.TempDir()
+	packageCLIWrite(t, filepath.Join(root, "Items.cs"), `namespace Shop;
+public class Item { }
+public class Lookup {
+    public bool TryGet(int id, out Item item, ref int n, in Item candidate, params Item[] rest) { item = candidate; return true; }
+}
+public static class Extensions {
+    public static void Extend(this Item item, scoped /* comment */ ref Item other, ref readonly int value) { }
+}
+`)
+	output := filepath.Join(t.TempDir(), "class.puml")
+	packageCLISuccess(t, "class", root, "--no-cache", "--show-relation-labels", "-o", output)
+	diagram := packageCLIRead(t, output)
+	for _, want := range []string{
+		"+TryGet(id: int, out item: Item, ref n: int, in candidate: Item, params rest: Item<U+005B><U+005D>): bool\n",
+		"+Extend(this item: Item, scoped ref other: Item, ref readonly value: int): void\n",
+		`T_Shop_Lookup ..> "1" T_Shop_Item : parameter TryGet<U+0028>item<U+0029>`,
+		`T_Shop_Lookup ..> "1" T_Shop_Item : parameter TryGet<U+0028>candidate<U+0029>`,
+		`T_Shop_Lookup ..> "*" T_Shop_Item : parameter TryGet<U+0028>rest<U+0029>`,
+		`T_Shop_Extensions ..> "1" T_Shop_Item : parameter Extend<U+0028>item<U+0029>`,
+		`T_Shop_Extensions ..> "1" T_Shop_Item : parameter Extend<U+0028>other<U+0029>`,
+	} {
+		if !strings.Contains(diagram, want) {
+			t.Errorf("class diagram lacks %q:\n%s", want, diagram)
+		}
+	}
+}
+
 func TestCSharpPrimaryConstructorsAndNamedTuples(t *testing.T) {
 	root := t.TempDir()
 	packageCLIWrite(t, filepath.Join(root, "Order.cs"), `namespace Shop;
