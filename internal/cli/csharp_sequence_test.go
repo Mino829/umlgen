@@ -185,6 +185,223 @@ func TestCSharpSequenceProjectPartitions(t *testing.T) {
 	}
 }
 
+func TestCSharpSequenceProjectReferences(t *testing.T) {
+	root := t.TempDir()
+	for _, file := range []struct{ path, content string }{
+		{"Web/Web.csproj", `<Project Sdk="Microsoft.NET.Sdk.Web"><ItemGroup><ProjectReference Include="..\Application\Application.csproj" /><ProjectReference Include="../Other/Other.csproj" Condition="'$(Legacy)' == 'true'" /><ProjectReference Include="$(Shared)/Shared.csproj" /></ItemGroup></Project>`},
+		{"Web/Controller.cs", `using App; namespace Web; class Controller { void Run(Service service) { service.Handle(); } }`},
+		{"Application/Application.csproj", `<Project><ItemGroup><ProjectReference Include="../Domain/Domain.csproj" /><Using Include="Shop.Domain" /></ItemGroup></Project>`},
+		{"Application/Service.cs", `namespace App; public class Service { public void Handle() { new Order().Submit(); } }`},
+		{"Domain/Domain.csproj", `<Project />`},
+		{"Domain/Order.cs", `namespace Shop.Domain; public class Order { public void Submit() {} }`},
+		{"Other/Other.csproj", `<Project />`},
+		{"Other/Order.cs", `namespace Shop.Domain; public class Order { public void Submit() {} }`},
+		{"Other/Caller.cs", `using Shop.Domain; namespace Lonely; class Caller { void Run(App.Service service, Order order) { service.Handle(); order.Submit(); } }`},
+	} {
+		packageCLIWrite(t, filepath.Join(root, filepath.FromSlash(file.path)), file.content)
+	}
+	referenced := func(project string) string {
+		return "declared in referenced project " + filepath.Join(root, project)
+	}
+	for _, tc := range []struct {
+		entry string
+		want  []string
+		omit  []string
+	}{
+		// Application is referenced directly, Domain transitively; Other's
+		// same-named Shop.Domain.Order is not referenced. Order.Submit is
+		// nested in the expanded Handle body, named through Application's <Using>.
+		{"Web.Controller.Run(App.Service)", []string{"\n    Selected declaration: App.Service.Handle()", referenced("Application"), "\n        Selected declaration: Shop.Domain.Order.Submit()", referenced("Domain")}, []string{referenced("Other"), "does not resolve"}},
+		// Other references nothing: App.Service stays external and its own Order wins.
+		{"Lonely.Caller.Run(App.Service,Shop.Domain.Order)", []string{"receiver type App.Service does not resolve", "Selected declaration: Shop.Domain.Order.Submit()"}, []string{"declared in referenced project"}},
+	} {
+		t.Run(tc.entry, func(t *testing.T) {
+			result := packageCLIRun("sequence", root, "--language=csharp", "--entry", root+"::"+tc.entry, "--explain", "-o", filepath.Join(t.TempDir(), "out.puml"))
+			if result.code != exitOK || result.err != nil {
+				t.Fatalf("code=%d err=%v stderr=%s", result.code, result.err, result.stderr)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(result.stdout, want) {
+					t.Errorf("missing %q in:\n%s", want, result.stdout)
+				}
+			}
+			for _, omit := range tc.omit {
+				if strings.Contains(result.stdout, omit) {
+					t.Errorf("unexpected %q in:\n%s", omit, result.stdout)
+				}
+			}
+			for _, want := range []string{"ignored MSBuild ProjectReference (Condition is not evaluated)", "ignored MSBuild ProjectReference (property references are not expanded)"} {
+				if !strings.Contains(result.stderr, want) {
+					t.Errorf("missing project diagnostic %q in:\n%s", want, result.stderr)
+				}
+			}
+		})
+	}
+}
+
+// Sibling projects configured as separate sources outside Git still follow
+// their literal references to each other.
+func TestCSharpSequenceProjectReferencesAcrossSourceRoots(t *testing.T) {
+	root := t.TempDir()
+	for _, file := range []struct{ path, content string }{
+		{"Web/Web.csproj", `<Project><ItemGroup><ProjectReference Include="../Domain/Domain.csproj" /></ItemGroup></Project>`},
+		{"Web/Controller.cs", `using Shop.Domain; namespace Web; class Controller { void Run(Order order) { order.Submit(); } }`},
+		{"Domain/Domain.csproj", `<Project />`},
+		{"Domain/Order.cs", `namespace Shop.Domain; public class Order { public void Submit() {} }`},
+	} {
+		packageCLIWrite(t, filepath.Join(root, filepath.FromSlash(file.path)), file.content)
+	}
+	cfg := filepath.Join(root, ".umlgen.yaml")
+	packageCLIWrite(t, cfg, "language: csharp\nsource: [Web, Domain]\n")
+	web := filepath.Join(root, "Web")
+	result := packageCLIRun("sequence", "--config", cfg, "--entry", web+"::Web.Controller.Run(Shop.Domain.Order)", "--explain", "-o", filepath.Join(t.TempDir(), "out.puml"))
+	if result.code != exitOK || result.err != nil {
+		t.Fatalf("code=%d err=%v stderr=%s", result.code, result.err, result.stderr)
+	}
+	for _, want := range []string{"Selected declaration: Shop.Domain.Order.Submit()", "declared in referenced project " + filepath.Join(root, "Domain")} {
+		if !strings.Contains(result.stdout, want) {
+			t.Errorf("missing %q in:\n%s", want, result.stdout)
+		}
+	}
+}
+
+// Outside Git, Web reaches the selected Domain through Bridge, whose sources
+// are not selected.
+func TestCSharpSequenceProjectReferencesThroughUnselectedProject(t *testing.T) {
+	root := t.TempDir()
+	for _, file := range []struct{ path, content string }{
+		{"Web/Web.csproj", `<Project><ItemGroup><ProjectReference Include="../Bridge/Bridge.csproj" /></ItemGroup></Project>`},
+		{"Web/Controller.cs", `using Shop.Domain; namespace Web; class Controller { void Run(Order order) { order.Submit(); } }`},
+		{"Bridge/Bridge.csproj", `<Project><ItemGroup><ProjectReference Include="../Domain/Domain.csproj" /></ItemGroup></Project>`},
+		{"Bridge/Unused.cs", `namespace Bridge; class Unused {}`},
+		{"Domain/Domain.csproj", `<Project />`},
+		{"Domain/Order.cs", `namespace Shop.Domain; public class Order { public void Submit() {} }`},
+	} {
+		packageCLIWrite(t, filepath.Join(root, filepath.FromSlash(file.path)), file.content)
+	}
+	cfg := filepath.Join(root, ".umlgen.yaml")
+	packageCLIWrite(t, cfg, "language: csharp\nsource: [Web, Domain]\n")
+	web := filepath.Join(root, "Web")
+	result := packageCLIRun("sequence", "--config", cfg, "--entry", web+"::Web.Controller.Run(Shop.Domain.Order)", "--explain", "-o", filepath.Join(t.TempDir(), "out.puml"))
+	if result.code != exitOK || result.err != nil {
+		t.Fatalf("code=%d err=%v stderr=%s", result.code, result.err, result.stderr)
+	}
+	for _, want := range []string{"Selected declaration: Shop.Domain.Order.Submit()", "declared in referenced project " + filepath.Join(root, "Domain")} {
+		if !strings.Contains(result.stdout, want) {
+			t.Errorf("missing %q in:\n%s", want, result.stdout)
+		}
+	}
+}
+
+// A source outside every project directory belongs to the one project that
+// links it, so a project referencing that project expands into it.
+func TestCSharpSequenceProjectReferenceIntoLinkedSource(t *testing.T) {
+	root := t.TempDir()
+	for _, file := range []struct{ path, content string }{
+		{"Web/Web.csproj", `<Project><ItemGroup><ProjectReference Include="../Lib/Lib.csproj" /></ItemGroup></Project>`},
+		{"Web/Controller.cs", `using Shop; namespace Web; class Controller { void Run(Worker worker) { worker.Run(); } }`},
+		{"Lib/Lib.csproj", `<Project><ItemGroup><Compile Include="../Shared/Worker.cs" /></ItemGroup></Project>`},
+		{"Shared/Worker.cs", `namespace Shop; public class Worker { public void Run() {} }`},
+	} {
+		packageCLIWrite(t, filepath.Join(root, filepath.FromSlash(file.path)), file.content)
+	}
+	result := packageCLIRun("sequence", root, "--language=csharp", "--entry", root+"::Web.Controller.Run(Shop.Worker)", "--explain", "-o", filepath.Join(t.TempDir(), "out.puml"))
+	if result.code != exitOK || result.err != nil {
+		t.Fatalf("code=%d err=%v stderr=%s", result.code, result.err, result.stderr)
+	}
+	for _, want := range []string{"Selected declaration: Shop.Worker.Run()", "declared in referenced project " + filepath.Join(root, "Lib")} {
+		if !strings.Contains(result.stdout, want) {
+			t.Errorf("missing %q in:\n%s", want, result.stdout)
+		}
+	}
+}
+
+// Outside Git, a source in its own root keeps the membership a project in
+// another root declares with <Compile Include>.
+func TestCSharpSequenceProjectReferenceIntoLinkedSourceAcrossSourceRoots(t *testing.T) {
+	root := t.TempDir()
+	for _, file := range []struct{ path, content string }{
+		{"Web/Web.csproj", `<Project><ItemGroup><ProjectReference Include="../Lib/Lib.csproj" /></ItemGroup></Project>`},
+		{"Web/Controller.cs", `using Shop; namespace Web; class Controller { void Run(Worker worker) { worker.Run(); } }`},
+		{"Lib/Lib.csproj", `<Project><ItemGroup><Compile Include="../Shared/Worker.cs" /></ItemGroup></Project>`},
+		{"Shared/Worker.cs", `namespace Shop; public class Worker { public void Run() {} }`},
+	} {
+		packageCLIWrite(t, filepath.Join(root, filepath.FromSlash(file.path)), file.content)
+	}
+	cfg := filepath.Join(root, ".umlgen.yaml")
+	packageCLIWrite(t, cfg, "language: csharp\nsource: [Web, Lib, Shared]\n")
+	web := filepath.Join(root, "Web")
+	result := packageCLIRun("sequence", "--config", cfg, "--entry", web+"::Web.Controller.Run(Shop.Worker)", "--explain", "-o", filepath.Join(t.TempDir(), "out.puml"))
+	if result.code != exitOK || result.err != nil {
+		t.Fatalf("code=%d err=%v stderr=%s", result.code, result.err, result.stderr)
+	}
+	for _, want := range []string{"Selected declaration: Shop.Worker.Run()", "declared in referenced project " + filepath.Join(root, "Lib")} {
+		if !strings.Contains(result.stdout, want) {
+			t.Errorf("missing %q in:\n%s", want, result.stdout)
+		}
+	}
+}
+
+// A build-only reference (ReferenceOutputAssembly false) is not visible, so
+// its same-named type neither binds nor makes the call ambiguous.
+func TestCSharpSequenceBuildOnlyProjectReferenceIsNotVisible(t *testing.T) {
+	root := t.TempDir()
+	for _, file := range []struct{ path, content string }{
+		{"Web/Web.csproj", `<Project><ItemGroup><ProjectReference Include="../Lib/Lib.csproj" /><ProjectReference Include="../Tools/Tools.csproj"><ReferenceOutputAssembly>false</ReferenceOutputAssembly></ProjectReference></ItemGroup></Project>`},
+		{"Web/Controller.cs", `using Shop; namespace Web; class Controller { void Run(Worker worker) { worker.Run(); } }`},
+		{"Lib/Lib.csproj", `<Project />`},
+		{"Lib/Worker.cs", `namespace Shop; public class Worker { public void Run() {} }`},
+		{"Tools/Tools.csproj", `<Project />`},
+		{"Tools/Worker.cs", `namespace Shop; public class Worker { public void Run() {} }`},
+	} {
+		packageCLIWrite(t, filepath.Join(root, filepath.FromSlash(file.path)), file.content)
+	}
+	result := packageCLIRun("sequence", root, "--language=csharp", "--entry", root+"::Web.Controller.Run(Shop.Worker)", "--explain", "-o", filepath.Join(t.TempDir(), "out.puml"))
+	if result.code != exitOK || result.err != nil {
+		t.Fatalf("code=%d err=%v stderr=%s", result.code, result.err, result.stderr)
+	}
+	for _, want := range []string{"Selected declaration: Shop.Worker.Run()", "declared in referenced project " + filepath.Join(root, "Lib")} {
+		if !strings.Contains(result.stdout, want) {
+			t.Errorf("missing %q in:\n%s", want, result.stdout)
+		}
+	}
+	if strings.Contains(result.stdout, filepath.Join(root, "Tools")) {
+		t.Errorf("build-only Tools must not bind:\n%s", result.stdout)
+	}
+}
+
+// ImplicitUsings and source global usings resolve names in their own project
+// and never leak into a referencing caller.
+func TestCSharpSequenceProjectReferenceImportsStayInProject(t *testing.T) {
+	root := t.TempDir()
+	for _, file := range []struct{ path, content string }{
+		{"Web/Web.csproj", `<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><ProjectReference Include="../Domain/Domain.csproj" /><Using Include="Shop.Domain" /></ItemGroup></Project>`},
+		{"Web/Controller.cs", `namespace Web; class Controller { void Run(Order order) { order.Submit(); new Clock().Tick(); Log.Write(); } }`},
+		{"Domain/Domain.csproj", `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><ImplicitUsings>enable</ImplicitUsings></PropertyGroup></Project>`},
+		{"Domain/Usings.cs", `global using Shop.Util;`},
+		{"Domain/Order.cs", `namespace Shop.Domain; public class Order { public void Submit() { new Clock().Tick(); Log.Write(); } }`},
+		{"Domain/Clock.cs", `namespace System.IO; public class Clock { public void Tick() {} }`},
+		{"Domain/Log.cs", `namespace Shop.Util; public static class Log { public static void Write() {} }`},
+	} {
+		packageCLIWrite(t, filepath.Join(root, filepath.FromSlash(file.path)), file.content)
+	}
+	result := packageCLIRun("sequence", root, "--language=csharp", "--entry", root+"::Web.Controller.Run(Shop.Domain.Order)", "--explain", "-o", filepath.Join(t.TempDir(), "out.puml"))
+	if result.code != exitOK || result.err != nil {
+		t.Fatalf("code=%d err=%v stderr=%s", result.code, result.err, result.stderr)
+	}
+	// Web's <Using> names Order; Submit's body resolves through Domain's
+	// settings, while Web's own Clock and Log calls stay unresolved.
+	for want, count := range map[string]int{
+		"Selected declaration: Shop.Domain.Order.Submit()": 1,
+		"Selected declaration: System.IO.Clock.Tick()":     1,
+		"Selected declaration: Shop.Util.Log.Write()":      1,
+	} {
+		if got := strings.Count(result.stdout, want); got != count {
+			t.Errorf("%q occurs %d times, want %d, in:\n%s", want, got, count, result.stdout)
+		}
+	}
+}
+
 func TestCSharpSequenceMissingEntryKeepsOutput(t *testing.T) {
 	prior := filepath.Join(t.TempDir(), "out.puml")
 	packageCLIWrite(t, prior, "prior\n")

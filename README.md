@@ -1156,7 +1156,7 @@ C#の宣言構文は公式Tree-sitter C#文法の構文木から取得します�
 
 C#の`sequence`では、`--entry Shop.Checkout.PlaceOrder`のように完全名を指定できます。オーバーロードは`--entry 'Shop.Checkout.Overloaded(int)'`のように引数型を指定し、ジェネリック型名は型パラメーター数を付けます（例: ``--entry 'Shop.Box`1.Get'``）。コンストラクターは`Shop.Derived.ctor`、プロパティのアクセサーは`Shop.Order.Total.get`／`Shop.Order.Total.set`のように指定します。
 
-`sequence`はソースルートまでの最も近い`.csproj`を目印にし、別のプロジェクトの型は、ソースを選択していても呼び出し解決では外部として扱います。プロジェクトファイルの内容や参照は評価しません。`activity`／`state`はC#に未対応です（終了コード2）。
+`sequence`はソースルートまでの最も近い`.csproj`のプロジェクトと、そこからリテラルパスの`<ProjectReference>`で（推移的に）参照するプロジェクトの宣言で呼び出しを解決します。参照していないプロジェクトの型は、ソースを選択していても外部として扱うため、同じ名前の型を誤って結合しません。参照先の2つのプロジェクトが同じ名前の型を宣言する場合は未解決のままにします。`global using`・`ImplicitUsings`・`<Using>`は、宣言側・呼び出し側それぞれのプロジェクトの設定で解決します。`--explain`では、別プロジェクトの宣言に結合した呼び出しに参照先プロジェクトを示します。`Condition`付きや`$(...)`を含むパスの`<ProjectReference>`は評価せず、警告として報告します。`activity`／`state`はC#に未対応です（終了コード2）。
 
 class／package／componentの宣言解析では、次の限界があります。
 
