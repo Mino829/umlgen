@@ -4,28 +4,28 @@
     "files_dropped": 0,
     "package_ambiguous": 0,
     "project_name_misses": 0,
-    "relations": 95
+    "relations": 126
   },
   "Exposed": {
     "crashed": false,
     "files_dropped": 2,
     "package_ambiguous": 0,
     "project_name_misses": 60,
-    "relations": 5766
+    "relations": 6478
   },
   "cobra": {
     "crashed": false,
     "files_dropped": 0,
     "package_ambiguous": 0,
     "project_name_misses": 0,
-    "relations": 14
+    "relations": 18
   },
   "eShop": {
     "crashed": false,
     "files_dropped": 0,
     "package_ambiguous": 0,
     "project_name_misses": 10,
-    "relations": 758
+    "relations": 922
   },
   "excalidraw": {
     "crashed": false,
@@ -39,48 +39,48 @@
     "files_dropped": 0,
     "package_ambiguous": 0,
     "project_name_misses": 50,
-    "relations": 228
+    "relations": 239
   },
   "gin": {
     "crashed": false,
     "files_dropped": 0,
     "package_ambiguous": 0,
     "project_name_misses": 0,
-    "relations": 142
+    "relations": 150
   },
   "gson": {
     "crashed": false,
     "files_dropped": 0,
     "package_ambiguous": 0,
     "project_name_misses": 2,
-    "relations": 357
+    "relations": 386
   },
   "nowinandroid": {
     "crashed": false,
     "files_dropped": 0,
     "package_ambiguous": 0,
     "project_name_misses": 5,
-    "relations": 492
+    "relations": 544
   },
   "requests": {
     "crashed": false,
     "files_dropped": 0,
     "package_ambiguous": 0,
     "project_name_misses": 0,
-    "relations": 80
+    "relations": 84
   },
   "spring-petclinic": {
     "crashed": false,
     "files_dropped": 0,
     "package_ambiguous": 0,
     "project_name_misses": 0,
-    "relations": 48
+    "relations": 52
   },
   "typeorm": {
     "crashed": false,
     "files_dropped": 0,
     "package_ambiguous": 0,
     "project_name_misses": 0,
-    "relations": 2268
+    "relations": 2379
   }
 }
