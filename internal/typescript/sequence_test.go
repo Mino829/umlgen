@@ -331,7 +331,8 @@ func TestSequenceIdentities(t *testing.T) {
 	program := single(t, `class C { m(a: string, b?: number, ...r: boolean[]) { function inner() {} } get v() { return 1; } }
 export default function () {}`)
 	m := byLocal(t, program, "C.m")
-	if m.Qualified != "repo/a.C.m" || m.Selector != "repo/a.C.m(string,number?,...boolean[])" || m.ID != "/repo::"+m.Selector || m.Participant != "repo/a.C" {
+	// The ID's context is the analysis root in the OS's path form.
+	if m.Qualified != "repo/a.C.m" || m.Selector != "repo/a.C.m(string,number?,...boolean[])" || m.ID != filepath.FromSlash("/repo")+"::"+m.Selector || m.Participant != "repo/a.C" {
 		t.Fatalf("identity: %+v", m)
 	}
 	if inner := byLocal(t, program, "C.m/inner"); inner.Qualified != "repo/a.C.m/inner" {
