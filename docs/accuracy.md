@@ -12,7 +12,7 @@ python3 scripts/measure-accuracy.py --binary /tmp/umlgen --work-dir /tmp/umlgen-
 - 対象は [`scripts/accuracy-corpus.json`](../scripts/accuracy-corpus.json)（言語ごとに2件、コミット固定）。各プロジェクトのソースファイルだけを部分クローンで取得し、リポジトリには含めません。
 - 各プロジェクトで `umlgen class --explain` と `umlgen package --dependency-source both --explain` をキャッシュなしで実行します。結果は `--work-dir` の `results/` に保存されます。
 - `--sample 50` は、言語ごとに関係線を50本（シード固定）選び、宣言の根拠と並べた `relation-sample.md` を作ります。ソースと照合して誤りを数えます。
-- GitHub Actions の **Accuracy measurement**（`.github/workflows/accuracy.yml`）を手動実行しても同じ計測ができ、結果は artifact `accuracy-results` に保存されます。
+- GitHub Actions の **Accuracy measurement**（`.github/workflows/accuracy.yml`）は毎週月曜に自動で実行され、手動でも実行できます。どちらも `--check-baseline` で基準値と比べ、後退があれば失敗します。結果は artifact `accuracy-results` に保存されます。
 
 ### 表の列
 
