@@ -43,6 +43,50 @@ python3 scripts/measure-accuracy.py --binary /tmp/umlgen --work-dir /tmp/umlgen-
 
 `--project 名前`（繰り返し指定可）を付けると、指定したプロジェクトだけを計測し、比較または更新します。別のコーパスを使う場合は、対応する基準値ファイルを `--baseline` で指定できます。
 
+## クラス図の型ごとの監査（2026-12-06、`e59d167`）
+
+関係線の抜き取り検査は、描かれた関係線が正しいか（適合率）しか見ていません。そこで、型を丸ごと単位にして、欠けているものも含めてソースと照合しました。言語ごとに 30 型（Python はメンバーの多い 20 型を追加）を固定シードで選びました。照合した項目は、型の種類とステレオタイプ、型パラメーター、上位型、メンバー（可視性・static・abstract・型）、関係線（漏れを含む）です。
+
+| 言語 | 完全に正しい型 | 主な誤り・不足 | 修正 |
+| --- | ---: | --- | --- |
+| Java | 24/30 | `Abstract*` を継承したコレクションの多重度、メソッドの型パラメーターの表示 | [#319](https://github.com/Mino829/umlgen/issues/319)、[#318](https://github.com/Mino829/umlgen/issues/318) |
+| Go | 27/30 | 外部型の埋め込みが消える、名前のない引数に名前を作る、別パッケージの実装の推定漏れ | [#320](https://github.com/Mino829/umlgen/issues/320) |
+| C# | 26/30 | 上位型の型引数への関係が無い、未知のラッパーの中のコレクションの多重度 | [#318](https://github.com/Mino829/umlgen/issues/318)、[#321](https://github.com/Mino829/umlgen/issues/321) |
+| TypeScript | 22/30 | ユニオン・タプルの多重度、アロー関数プロパティの引数・戻り値、index・call シグネチャ、関数型の括弧 | [#318](https://github.com/Mino829/umlgen/issues/318)、[#322](https://github.com/Mino829/umlgen/issues/322) |
+| Kotlin | 27/30 | 型宣言の無いプロパティの関係、JDK コレクションの多重度、`suspend`・拡張のレシーバーの表示 | [#318](https://github.com/Mino829/umlgen/issues/318)、[#323](https://github.com/Mino829/umlgen/issues/323) |
+| Python | 30/30、16/20 | union 内の文字列の前方参照、条件ブロック内のメンバー、`@overload`、`__all__`、抽象性の継承 | [#326](https://github.com/Mino829/umlgen/issues/326) |
+
+全言語に共通する変更（[#318](https://github.com/Mino829/umlgen/issues/318)）は次の4つです。
+- 多重度を、メンバーの型全体ではなく参照ごとに決める。
+- 上位型の型引数への依存（`supertype-argument`）を描く。
+- 自己関連を描く。
+- メソッドの型パラメーターを表示する。
+
+修正後の値を基準値（`scripts/accuracy-baseline.json`）にしました。
+
+| Project | Relations（前→後） | Naming project declarations（前→後） |
+| --- | --- | --- |
+| spring-petclinic | 48 → 52 | 0 → 0 |
+| gson | 357 → 386 | 2 → 2 |
+| cobra | 14 → 18 | 0 → 0 |
+| gin | 142 → 150 | 0 → 0 |
+| eShop | 758 → 922 | 10 → 10 |
+| CleanArchitecture | 95 → 126 | 0 → 0 |
+| typeorm | 2268 → 2379 | 0 → 0 |
+| excalidraw | 328 → 331 | 39 → 47 |
+| Exposed | 5766 → 6478 | 60 → 60 |
+| nowinandroid | 492 → 544 | 5 → 5 |
+| requests | 80 → 84 | 0 → 0 |
+| fastapi | 228 → 239 | 50 → 50 |
+
+- 関係線が増えたのは、主に次の3つによります。
+  - 自己関連と上位型の型引数への依存。
+  - Kotlin で推定するようになった、型宣言の無いプロパティの関係。
+  - TypeScript でメソッドとして描くようになった、アロー関数プロパティの引数・戻り値の関係。
+- excalidraw の関係線は、`Props["kind"]` のようなインデックスアクセス型から関連を作らなくなった分だけ減り、アロー関数の分だけ増えています。
+- excalidraw の Naming project declarations が増えた 8 件は、新しく描くようになったアロー関数の引数の型です。どれも `Window`・`Blob`・`React.ReactNode` など外部の同名の型で、umlgen の解決漏れではありません。
+- 修正後の型ごとの再監査はしていません。監査で見つかった誤りそれぞれに回帰テストを付けて確認しています。
+
 ## 修正後の計測（2026-12-06、`98b42e0`。C# は `3c15fc0`）
 
 | Project | Language | Types | Relations | Files dropped | Unresolved (class) | Naming project declarations | Type aliases | Package unresolved | Package ambiguous |
