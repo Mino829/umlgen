@@ -1194,9 +1194,10 @@ Kotlinの宣言構文は[fwcd/tree-sitter-kotlin](https://github.com/fwcd/tree-s
 
 - 解析対象は`.kt`ファイルです。`build.gradle.kts`などの`*.kts`はビルドスクリプトとして解析しません。ソースが無い場合だけ`settings.gradle.kts`をKotlinの目印にします（`build.gradle.kts`はJavaと共通の目印で、従来どおりJavaを選びます）
 - `class`／`interface`／`enum class`／`annotation class`をそれぞれclass／interface／enum／annotationとして表示し、`object`は`<<object>>`、`companion object`は入れ子の`<<companion>>`（名前が無ければ`Companion`）、`data class`は`<<data>>`、`value class`は`<<value>>`を付けます。`sealed`は`<<sealed>>`、明示的な`final`だけを`<<final>>`として表示します（Kotlinのclassは既定でfinalですが、全classへは付けません）
-- プライマリコンストラクターの`val`／`var`引数とクラス本体のプロパティをフィールドとして、関数・コンストラクターをメソッドとして表示します。型を省略したプロパティ（`val cache = mutableMapOf<…>()`）は名前だけ表示し、初期化式から型を推論しません
+- プライマリコンストラクターの`val`／`var`引数とクラス本体のプロパティをフィールドとして、関数・コンストラクターをメソッドとして表示します。型を省略したプロパティは、`val cache = EntityCache(this)`のように大文字で始まる呼び出し名（修飾名も可）が解析対象のクラスに解決できる場合だけ型を推定します。`--explain`では推定と明記します
+- 抽象プロパティ（実装のないinterfaceプロパティを含む）は`{abstract}`で表示します。メンバー拡張関数・プロパティは`Item.ext`のようにレシーバーを表示し、関数型の`suspend`修飾子も保持します
 - 可視性は既定のpublicを`+`、`internal`はモジュール内公開なのでpackage可視性の`~`で表示します
-- `T?`は多重度`0..1`、`List`／`MutableList`／`Set`／`Map`／`Array`／`Iterator`などのコレクションと`vararg`は`*`です。`Int`・`String`・`Any`・`Unit`などの組み込み型は関係にしません
+- `T?`は多重度`0..1`、Kotlin標準のコレクション（`ArrayDeque`／`Sequence`など）やJavaのコレクション（`TreeMap`／`ConcurrentHashMap`など）、`vararg`は`*`です。`Int`・`String`・`Any`・`Unit`などの組み込み型は関係にしません
 - `: Base(), Iface`の判定は構文に従います。コンストラクター呼び出し（括弧付き）は継承、`by`委譲は実装、interfaceの親はinterfaceの継承です。括弧の無い親は、プライマリコンストラクターを持つ（または暗黙に持つ）classなら実装です。プライマリコンストラクターが無くセカンダリーコンストラクターで`super(...)`を呼ぶclassと`expect` classの括弧無しの親は、解析したinterfaceなら実装、それ以外は継承として扱い、未解決なら`--explain`の未解決参照として残します
 - Kotlin Multiplatformの`expect`宣言と各プラットフォームの`actual`宣言は1つの型に統合します。位置は最初に解析した宣言で、各部分のメンバーと親型は重複を除いて表示します
 - `package`／`import`（`*`、`import a.B as C`の別名を含む）はJavaと同じ規則で解決します。クラス本体では、解析した親型が宣言・継承した入れ子型も解決します（`class Alias : Table()`の本体の`PrimaryKey`が`Table.PrimaryKey`になるなど）。その型自身の親型リストでは、自身が継承する入れ子型を参照しません。Kotlinの既定import（`kotlin.*`、`kotlin.collections.*`など）は解析したソースに含まれる場合だけ解決します。トップレベル関数・プロパティ・typealias・`object`／`companion object`のメンバー・enumの要素のimportは、それを修飾するpackageまたは型のpackageへの依存になります
@@ -1208,7 +1209,7 @@ JavaとKotlinが混在するリポジトリは、`--language java`／`--language
 
 現在、次の要素はKotlinの意味解析対象外です。
 
-- 型推論、拡張関数・拡張プロパティのreceiver型の関係
+- 上記以外の型推論（ファクトリー呼び出しやジェネリック型引数など）、拡張関数・拡張プロパティのレシーバーへの関係
 - ローカルclass、`object`式、enum定数固有のclass body
 - annotationの用途、コンパイラープラグイン（kapt／KSP、Lombok相当）が生成するメンバー
 - `expect`／`actual`の対応付けとKotlin Multiplatformのsource set

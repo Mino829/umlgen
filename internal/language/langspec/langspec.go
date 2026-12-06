@@ -286,11 +286,10 @@ var (
 			"BooleanArray", "ByteArray", "ShortArray", "IntArray", "LongArray", "FloatArray", "DoubleArray", "CharArray",
 			"UByteArray", "UShortArray", "UIntArray", "ULongArray", "dynamic", "in", "out", "suspend",
 		),
-		CollectionTypes: set(
-			"Array", "Iterable", "MutableIterable", "Collection", "MutableCollection", "List", "MutableList",
-			"Set", "MutableSet", "Map", "MutableMap", "Sequence", "ArrayList", "HashSet", "LinkedHashSet",
-			"HashMap", "LinkedHashMap", "Iterator", "MutableIterator", "ListIterator", "MutableListIterator",
-		),
+		CollectionTypes: union(javaGoCollectionTypes, set(
+			"Array", "MutableIterable", "MutableCollection", "MutableList", "MutableSet", "MutableMap",
+			"Sequence", "MutableIterator", "MutableListIterator",
+		)),
 		NullableSuffix: "?",
 		ImplicitImports: []string{
 			"kotlin", "kotlin.annotation", "kotlin.collections", "kotlin.comparisons", "kotlin.io",

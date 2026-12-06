@@ -71,7 +71,7 @@ package "com<U+002E>acme<U+002E>shared" as P_3 {
     +value: String
   }
   interface "Identifiable<T>" as T_com_acme_shared_Identifiable {
-    +id: T
+    {abstract} +id: T
   }
 }
 
