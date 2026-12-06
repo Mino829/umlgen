@@ -293,6 +293,20 @@ func below(parent, child string) (string, bool) {
 	return rel, err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
+// Boundary returns where an upward search for project metadata from the
+// absolute directory stops: its Git work tree, else root (the absolute
+// analysed source root) when that contains directory, else directory itself.
+// Metadata above the boundary is never read.
+func Boundary(directory, root string) string {
+	if boundary, ok := GitRoot(directory); ok {
+		return boundary
+	}
+	if _, inside := below(root, directory); root != "" && inside {
+		return root
+	}
+	return directory
+}
+
 // GitRoot finds the nearest enclosing worktree of the absolute directory,
 // including linked worktrees whose .git is a file.
 func GitRoot(abs string) (string, bool) {

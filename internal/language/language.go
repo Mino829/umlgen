@@ -268,6 +268,9 @@ func detectProjectMarker(targets []string) string {
 		if err == nil {
 			directory = absolute
 		}
+		// Markers above the target's Git work tree (or the target itself
+		// outside one) belong to unrelated projects.
+		boundary := scanner.Boundary(directory, directory)
 		for current := directory; ; current = filepath.Dir(current) {
 			for _, spec := range specs {
 				for _, marker := range spec.ProjectMarkers {
@@ -275,6 +278,9 @@ func detectProjectMarker(targets []string) string {
 						return spec.Name
 					}
 				}
+			}
+			if current == boundary {
+				break
 			}
 			parent := filepath.Dir(current)
 			if parent == current {
@@ -285,24 +291,19 @@ func detectProjectMarker(targets []string) string {
 	return ""
 }
 
-func exists(path string) bool {
-	_, err := os.Stat(path)
-	return err == nil
-}
-
 // markerExists reports whether directory holds marker, a file name or a
 // filepath.Match pattern matched against its entry names (never the path, so
-// metacharacters in the directory name stay literal).
+// metacharacters in the directory name stay literal), as a regular file.
 func markerExists(directory, marker string) bool {
 	if !langspec.IsMarkerPattern(marker) {
-		return exists(filepath.Join(directory, marker))
+		return scanner.IsRegularFile(filepath.Join(directory, marker))
 	}
 	entries, err := os.ReadDir(directory)
 	if err != nil {
 		return false
 	}
 	for _, entry := range entries {
-		if matched, _ := filepath.Match(marker, entry.Name()); matched && !entry.IsDir() {
+		if matched, _ := filepath.Match(marker, entry.Name()); matched && entry.Type().IsRegular() {
 			return true
 		}
 	}
@@ -355,8 +356,8 @@ func (goParser) RecoverDeclaredPackage(path string, source []byte) string {
 	}
 	return ""
 }
-func (goParser) BindContext(unit *model.SourceUnit, _ string) {
-	golang.BindContext(unit)
+func (goParser) BindContext(unit *model.SourceUnit, root string) {
+	golang.BindContext(unit, root)
 }
 func (goParser) Finalize(types []model.Type, explain bool) []model.Type {
 	if explain {

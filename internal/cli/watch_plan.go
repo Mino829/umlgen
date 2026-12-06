@@ -336,21 +336,25 @@ func resolveWatchPlanInputs(req watchRequest) (watchPlan, error) {
 			}
 			plan.missing = true
 			plan.snapshot[absolute] = [32]byte{}
-			watchAncestorDirectories(directories, filepath.Dir(absolute))
+			parent := filepath.Dir(absolute)
+			watchAncestorDirectories(directories, parent, scanner.Boundary(parent, parent))
 			continue
 		}
 		if !info.IsDir() {
 			if langspec.ForExtension(target) == nil {
 				return watchPlan{}, &watchAttemptError{code: exitError, err: fmt.Errorf("target is not a supported source file or directory: %s", target)}
 			}
-			watchAncestorDirectories(directories, filepath.Dir(absolute))
+			parent := filepath.Dir(absolute)
+			boundary := scanner.Boundary(parent, parent)
+			watchAncestorDirectories(directories, parent, boundary)
 			if markerDirectories != nil {
-				watchAncestorDirectories(markerDirectories, filepath.Dir(absolute))
+				watchAncestorDirectories(markerDirectories, parent, boundary)
 			}
 		} else {
-			watchAncestorDirectories(directories, absolute)
+			boundary := scanner.Boundary(absolute, absolute)
+			watchAncestorDirectories(directories, absolute, boundary)
 			if markerDirectories != nil {
-				watchAncestorDirectories(markerDirectories, absolute)
+				watchAncestorDirectories(markerDirectories, absolute, boundary)
 			}
 			for _, output := range outputs {
 				collides, err := watchOutputInSourceScope(output, absolute, configured, cfg.Exclude)
@@ -393,7 +397,7 @@ func resolveWatchPlanInputs(req watchRequest) (watchPlan, error) {
 				if err != nil {
 					return err
 				}
-				if err := watchSnapshotFile(plan.snapshot, absolute, false); err != nil {
+				if err := watchSnapshotMetadata(plan.snapshot, absolute, false, true); err != nil {
 					return err
 				}
 			}
@@ -440,6 +444,12 @@ func resolveWatchPlanInputs(req watchRequest) (watchPlan, error) {
 		}
 	}
 	var projectRoots []string
+	if len(selected) > 0 {
+		var err error
+		if projectRoots, err = packageSourceRoots(liveTargets); err != nil {
+			return watchPlan{}, err
+		}
+	}
 	var projectBoundaries map[string]bool
 	for _, file := range selected {
 		if watchStagePath(file) {
@@ -449,21 +459,19 @@ func resolveWatchPlanInputs(req watchRequest) (watchPlan, error) {
 		if err := watchSnapshotInput(plan.snapshot, file, false, info, err); err != nil {
 			return watchPlan{}, &watchAttemptError{code: exitError, err: err}
 		}
-		watchAncestorDirectories(directories, filepath.Dir(file))
+		// Binders search module metadata no higher than this boundary.
+		parent := filepath.Dir(file)
+		watchAncestorDirectories(directories, parent, scanner.Boundary(parent, packageSourceContext(file, projectRoots)))
 		if langspec.CSharp.MatchesPath(file) {
 			if projectBoundaries == nil {
 				projectBoundaries = make(map[string]bool)
-				projectRoots, err = packageSourceRoots(liveTargets)
-				if err != nil {
-					return watchPlan{}, err
-				}
 			}
 			root := csharp.ProjectBoundary(file, packageSourceContext(file, projectRoots))
 			if !projectBoundaries[root] {
 				projectBoundaries[root] = true
 				for _, path := range csharp.ProjectMetadataPaths(root) {
 					if _, seen := plan.snapshot[path]; !seen {
-						if err := watchSnapshotFile(plan.snapshot, path, true); err != nil {
+						if err := watchSnapshotMetadata(plan.snapshot, path, true, true); err != nil {
 							return watchPlan{}, err
 						}
 					}
@@ -482,7 +490,7 @@ func resolveWatchPlanInputs(req watchRequest) (watchPlan, error) {
 	// package/cache identity without changing any source bytes.
 	for directory := range directories {
 		for name := range moduleFiles {
-			if err := watchSnapshotFile(plan.snapshot, filepath.Join(directory, name), true); err != nil {
+			if err := watchSnapshotMetadata(plan.snapshot, filepath.Join(directory, name), true, true); err != nil {
 				return watchPlan{}, err
 			}
 		}
@@ -502,7 +510,8 @@ func resolveWatchPlanInputs(req watchRequest) (watchPlan, error) {
 						checked[watchSnapshotMarkerPattern(plan.snapshot, directory, name)] = true
 						continue
 					}
-					if err := watchSnapshotFile(plan.snapshot, filepath.Join(directory, name), true); err != nil {
+					// Detection uses only the marker's presence.
+					if err := watchSnapshotMetadata(plan.snapshot, filepath.Join(directory, name), true, false); err != nil {
 						return watchPlan{}, err
 					}
 				}
@@ -524,11 +533,13 @@ func resolveWatchPlanInputs(req watchRequest) (watchPlan, error) {
 	return plan, nil
 }
 
-func watchAncestorDirectories(directories map[string]bool, directory string) {
+// watchAncestorDirectories adds directory and its ancestors up to boundary
+// (see scanner.Boundary), where the analysis's own metadata search stops.
+func watchAncestorDirectories(directories map[string]bool, directory, boundary string) {
 	for {
 		directories[directory] = true
 		parent := filepath.Dir(directory)
-		if parent == directory {
+		if directory == boundary || parent == directory {
 			return
 		}
 		directory = parent
@@ -553,6 +564,31 @@ func watchSnapshotConfig(snapshot watch.Snapshot, path string, explicit bool) er
 
 func watchSnapshotFile(snapshot watch.Snapshot, path string, optional bool) error {
 	info, err := os.Stat(path)
+	return watchSnapshotInput(snapshot, path, optional, info, err)
+}
+
+// presentMetadata and linkedMetadata fingerprint metadata whose content the
+// analysis never reads: a marker used only for its presence, and a link or
+// other non-regular entry, which the analysis treats as absent and never
+// follows. Only a change of kind then changes the snapshot.
+var (
+	presentMetadata = sha256.Sum256([]byte("umlgen watch: present metadata"))
+	linkedMetadata  = sha256.Sum256([]byte("umlgen watch: non-regular metadata"))
+)
+
+// watchSnapshotMetadata observes project metadata the way the analysis reads
+// it: without following a link at path, and by content only when content is
+// set.
+func watchSnapshotMetadata(snapshot watch.Snapshot, path string, optional, content bool) error {
+	info, err := os.Lstat(path)
+	switch {
+	case err == nil && !info.Mode().IsRegular():
+		snapshot[path] = linkedMetadata
+		return nil
+	case err == nil && !content:
+		snapshot[path] = presentMetadata
+		return nil
+	}
 	return watchSnapshotInput(snapshot, path, optional, info, err)
 }
 
@@ -617,7 +653,7 @@ func watchSnapshotMarkerPattern(snapshot watch.Snapshot, directory, pattern stri
 	entries, _ := os.ReadDir(directory)
 	var names []string
 	for _, entry := range entries {
-		if matched, _ := filepath.Match(pattern, entry.Name()); matched && !entry.IsDir() {
+		if matched, _ := filepath.Match(pattern, entry.Name()); matched && entry.Type().IsRegular() {
 			names = append(names, entry.Name())
 		}
 	}

@@ -120,7 +120,7 @@ func loadAnalyzer(ctx context.Context, sources []sequence.Source) (*analyzer, er
 			continue
 		}
 		unit := &model.SourceUnit{Path: source.Path, Package: model.PackageDeclaration{Name: file.Name.Name}}
-		golang.BindContext(unit)
+		golang.BindContext(unit, source.Root)
 		key := filepath.Dir(source.Path) + "\x00" + file.Name.Name
 		pkg := a.packages[key]
 		if pkg == nil {

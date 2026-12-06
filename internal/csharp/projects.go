@@ -32,17 +32,7 @@ func IsProjectMetadata(name string) bool {
 
 // ProjectBoundary bounds both project discovery and Directory.Build lookup.
 func ProjectBoundary(path, root string) string {
-	return directoryBoundary(filepath.Dir(path), root)
-}
-
-func directoryBoundary(directory, root string) string {
-	if boundary, ok := scanner.GitRoot(directory); ok {
-		return boundary
-	}
-	if root != "" && within(root, directory) {
-		return root
-	}
-	return directory
+	return scanner.Boundary(filepath.Dir(path), root)
 }
 
 // ProjectMetadataPaths also finds sibling projects that may include a source.
@@ -103,7 +93,7 @@ func (w *WorkingProjects) Link(unit *model.SourceUnit) {
 // Index reads the metadata of a selected source root even when none of its
 // sources is bound, so that references resolve across selected roots.
 func (w *WorkingProjects) Index(root string) {
-	w.load(directoryBoundary(root, root))
+	w.load(scanner.Boundary(root, root))
 }
 
 func (w *WorkingProjects) load(boundary string) *Projects {

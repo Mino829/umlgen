@@ -28,7 +28,7 @@ func TestParseAndFinalizeCompatibilityFixture(t *testing.T) {
 		if parseErr != nil {
 			t.Fatalf("ParseFile(%s): %v", file, parseErr)
 		}
-		BindContext(unit)
+		BindContext(unit, root)
 		parsed = append(parsed, unit.Types...)
 	}
 	types := Finalize(parsed)
@@ -823,7 +823,7 @@ func TestBindContextRebindsUnitsIncludingFilesWithoutTypes(t *testing.T) {
 				{path: filepath.Join(root, "standalone.go"), want: "declared", context: root},
 			} {
 				unit.RebindPath(binding.path)
-				BindContext(unit)
+				BindContext(unit, root)
 				if unit.Package.Name != "declared" || unit.PackagePath != binding.want {
 					t.Fatalf("bound package = %#v, package path = %q, want %q", unit.Package, unit.PackagePath, binding.want)
 				}
@@ -852,7 +852,7 @@ func TestBindContextUnquotesModulePath(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		BindContext(unit)
+		BindContext(unit, root)
 		if unit.PackagePath != "example.com/m/sub" || unit.Types[0].Package != "example.com/m/sub" || unit.Types[0].PackageName != "client" {
 			t.Fatalf("%s: package path = %q, type = %#v", directive, unit.PackagePath, unit.Types[0])
 		}
