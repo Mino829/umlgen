@@ -815,11 +815,6 @@ func extractReferences(language *langspec.Spec, text string, imports []model.Imp
 			}
 			pos++
 		}
-		if language == langspec.CSharp && pos+1 < len(runes) && runes[pos] == ':' && runes[pos+1] == ' ' {
-			// Tuple element labels are rendered as "Name: Type".
-			pos += 2
-			continue
-		}
 		// Kotlin's receiver function type Config.() -> Unit ends the name
 		// with a dot that qualifies nothing.
 		word := strings.TrimRight(string(runes[start:pos]), ".")
