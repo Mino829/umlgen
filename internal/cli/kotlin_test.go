@@ -59,6 +59,118 @@ func TestKotlinCompatibilityFixtureGoldenDiagrams(t *testing.T) {
 	}
 }
 
+func TestKotlinConstructorPropertyInference(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("UMLGEN_CACHE_DIR", filepath.Join(root, "cache"))
+	packageCLIWrite(t, filepath.Join(root, "Domain.kt"), `package domain
+class Item
+class Box<T>(val value: T)
+class lowercase
+object Factory { fun Create(): Item = Item() }
+`)
+	packageCLIWrite(t, filepath.Join(root, "Service.kt"), `package app
+import domain.Item as Alias
+import domain.Box
+import domain.Factory
+import domain.lowercase
+
+class Service {
+    private val direct = Alias()
+    val qualified = domain.Item()
+    val generic = Box(Alias())
+    val explicit = Box<Alias>(Alias())
+    val declared: Alias = Alias()
+    val missing = Missing()
+    val lower = lowercase()
+    val factory = Factory.Create()
+    val chained = Alias().toString()
+}
+`)
+	output := filepath.Join(root, "class.puml")
+	for range 2 { // Cold and cached syntax must resolve against the same inputs.
+		result := packageCLISuccess(t, "class", root, "--language", "kotlin", "--explain", "--show-relation-labels", "-o", output)
+		diagram := packageCLIRead(t, output)
+		for _, want := range []string{
+			"-direct: Alias\n", "+qualified: domain<U+002E>Item\n", "+generic: Box\n", "+explicit: Box\n",
+			"+declared: Alias\n", "+missing\n", "+lower\n", "+factory\n", "+chained\n",
+			`T_app_Service --> "1" T_domain_Item : field direct`,
+			`T_app_Service --> "1" T_domain_Item : field qualified`,
+			`T_app_Service --> "1" T_domain_Box : field generic`,
+			`T_app_Service --> "1" T_domain_Box : field explicit`,
+		} {
+			if !strings.Contains(diagram, want) {
+				t.Errorf("diagram lacks %q:\n%s", want, diagram)
+			}
+		}
+		for _, want := range []string{
+			"Inferred property direct: constructor call Alias references domain.Item.",
+			"Inferred property qualified: constructor call domain.Item references domain.Item.",
+			"Field declared holds a value of declared type Alias, referencing domain.Item.",
+		} {
+			if !strings.Contains(result.stdout, want) {
+				t.Errorf("explanation lacks %q:\n%s", want, result.stdout)
+			}
+		}
+		for _, unwanted := range []string{`reference="Missing"`, `reference="Factory.Create"`} {
+			if strings.Contains(result.stdout, unwanted) {
+				t.Errorf("unexpected reference diagnostic %q:\n%s", unwanted, result.stdout)
+			}
+		}
+		for _, field := range []string{"generic", "explicit"} {
+			if unwanted := `T_app_Service --> "1" T_domain_Item : field ` + field; strings.Contains(diagram, unwanted) {
+				t.Errorf("unexpected generic argument relation %q:\n%s", unwanted, diagram)
+			}
+		}
+	}
+}
+
+func TestKotlinClassMemberDisplay(t *testing.T) {
+	root := t.TempDir()
+	packageCLIWrite(t, filepath.Join(root, "Model.kt"), `package sample
+
+class Item
+class Holder
+@Target(AnnotationTarget.TYPE)
+annotation class Ann
+
+sealed interface Contract {
+    val pending: Int
+    val ready: Int
+        get() = 1
+}
+
+sealed class Host {
+    abstract val status: Int
+    fun Item.ext(x: Int): Int = x
+    val Item.enabled: Boolean
+        get() = true
+    fun configure(block: suspend Holder.() -> Unit) {}
+    fun configureAnnotated(block: @Ann suspend () -> Unit) {}
+}
+`)
+	output := filepath.Join(root, "class.puml")
+	packageCLISuccess(t, "class", root, "--language", "kotlin", "--no-cache", "--show-relation-labels", "-o", output)
+	diagram := packageCLIRead(t, output)
+	for _, want := range []string{
+		`interface "Contract" as T_sample_Contract <<sealed>>`,
+		`"Host" as T_sample_Host <<sealed>>`,
+		`{abstract} +pending: Int`, `+ready: Int`, `{abstract} +status: Int`,
+		`+Item<U+002E>ext(x: Int): Int`, `+Item<U+002E>enabled: Boolean`,
+		`+configure(block: suspend Holder<U+002E><U+0028><U+0029> <U+002D><U+003E> Unit)`,
+		`+configureAnnotated(block: suspend <U+0028><U+0029> <U+002D><U+003E> Unit)`,
+		`T_sample_Host ..> "1" T_sample_Holder : parameter configure<U+0028>block<U+0029>`,
+	} {
+		if !strings.Contains(diagram, want) {
+			t.Errorf("diagram lacks %q:\n%s", want, diagram)
+		}
+	}
+	for _, unwanted := range []string{`{abstract} +ready`, `T_sample_Item :`} {
+		if strings.Contains(diagram, unwanted) {
+			t.Errorf("diagram contains %q:\n%s", unwanted, diagram)
+		}
+	}
+}
+
 func TestKotlinComponentDiagram(t *testing.T) {
 	definition, err := filepath.Abs(filepath.Join("..", "..", "testdata", "component", "kotlin", "architecture.yaml"))
 	if err != nil {

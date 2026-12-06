@@ -8,6 +8,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	tree_sitter_kotlin "github.com/fwcd/tree-sitter-kotlin/bindings/go"
 	sitter "github.com/tree-sitter/go-tree-sitter"
@@ -281,12 +283,11 @@ func (p parser) parsePrimaryConstructor(t *model.Type, node *sitter.Node) {
 		if parameter.Kind() != "class_parameter" {
 			continue
 		}
-		name, typ := firstChild(parameter, "simple_identifier"), typeAfterColon(parameter)
-		if name == nil || typ == nil {
+		name, declared := firstChild(parameter, "simple_identifier"), p.typeAfterColon(parameter)
+		if name == nil || declared == "" {
 			continue
 		}
 		modifiers := p.modifierWords(parameter)
-		declared := typeText(typ, p.source)
 		if modifiers["vararg"] {
 			declared += "..."
 		}
@@ -325,8 +326,7 @@ func (p parser) parseBody(t *model.Type, body *sitter.Node) {
 	}
 }
 
-// parseProperty records a member property. Its type is empty when inferred
-// from an initializer; destructuring declarations declare no property.
+// parseProperty records a member property; destructuring declares no property.
 func (p parser) parseProperty(t *model.Type, node *sitter.Node) {
 	variable := firstChild(node, "variable_declaration")
 	if variable == nil {
@@ -336,14 +336,116 @@ func (p parser) parseProperty(t *model.Type, node *sitter.Node) {
 	if name == nil {
 		return
 	}
-	field := model.Field{
-		Name: p.text(name), Visibility: visibility(p.modifierWords(node)),
-		Source: p.path, Line: p.line(node),
+	modifiers := p.modifierWords(node)
+	abstract := modifiers["abstract"]
+	if t.Kind == model.Interface {
+		abstract = abstract || !hasPropertyGetterBody(node)
 	}
-	if typ := typeAfterColon(variable); typ != nil {
-		field.Type = typeText(typ, p.source)
+	field := model.Field{
+		Name:       p.text(name),
+		Visibility: visibility(modifiers),
+		Abstract:   abstract,
+		Receiver:   p.extensionReceiver(node),
+		Type:       p.typeAfterColon(variable),
+		Source:     p.path,
+		Line:       p.line(node),
+	}
+	if field.Type == "" {
+		field.ConstructorCall = p.constructorCall(node)
 	}
 	t.Fields = append(t.Fields, field)
+}
+
+// hasPropertyGetterBody recognizes both wrapped and inline accessor bodies.
+func hasPropertyGetterBody(property *sitter.Node) bool {
+	getter := firstChild(property, "getter")
+	if getter == nil {
+		for getter = property.NextNamedSibling(); getter != nil; getter = getter.NextNamedSibling() {
+			if kind := getter.Kind(); kind != "line_comment" && kind != "multiline_comment" {
+				break
+			}
+		}
+		if getter == nil || getter.Kind() != "getter" {
+			return false
+		}
+	}
+	for i := uint(0); i < getter.ChildCount(); i++ {
+		switch getter.Child(i).Kind() {
+		case "function_body", "block", "=", "{":
+			return true
+		}
+	}
+	return false
+}
+
+// constructorCall only considers the immediate initializer, not calls nested
+// in delegates, call arguments, chained calls or other expressions.
+func (p parser) constructorCall(property *sitter.Node) string {
+	initializer := false
+	for i := uint(0); i < property.ChildCount(); i++ {
+		child := property.Child(i)
+		switch child.Kind() {
+		case "=":
+			initializer = true
+		case "line_comment", "multiline_comment":
+			continue
+		default:
+			if !initializer {
+				continue
+			}
+			if child.Kind() != "call_expression" {
+				return ""
+			}
+			callee := child.NamedChild(0)
+			last := p.qualifiedCallName(callee)
+			if last != nil {
+				initial, _ := utf8.DecodeRuneInString(p.text(last))
+				if unicode.IsUpper(initial) {
+					return typeText(callee, p.source)
+				}
+			}
+			return ""
+		}
+	}
+	return ""
+}
+
+// qualifiedCallName returns the last identifier of a plain dotted callee.
+func (p parser) qualifiedCallName(node *sitter.Node) *sitter.Node {
+	switch node.Kind() {
+	case "simple_identifier":
+		return node
+	case "navigation_expression":
+		last := p.qualifiedCallName(node.NamedChild(0))
+		for i := uint(1); last != nil && i < node.NamedChildCount(); i++ {
+			child := node.NamedChild(i)
+			switch child.Kind() {
+			case "line_comment", "multiline_comment":
+				continue
+			case "navigation_suffix":
+				if p.source[child.StartByte()] == '.' {
+					last = firstChild(child, "simple_identifier")
+					continue
+				}
+			}
+			return nil
+		}
+		return last
+	}
+	return nil
+}
+
+func (p parser) extensionReceiver(node *sitter.Node) string {
+	for i := uint(0); i < node.NamedChildCount(); i++ {
+		child := node.NamedChild(i)
+		switch child.Kind() {
+		case "receiver_type", "user_type", "nullable_type", "parenthesized_type", "function_type", "not_nullable_type", "dynamic":
+			return typeText(child, p.source)
+		case "simple_identifier", "variable_declaration", "multi_variable_declaration":
+			return ""
+		}
+	}
+	return ""
 }
 
 func (p parser) parseFunction(t *model.Type, node *sitter.Node) model.Method {
@@ -351,7 +453,9 @@ func (p parser) parseFunction(t *model.Type, node *sitter.Node) model.Method {
 	m := model.Method{
 		Visibility: visibility(modifiers),
 		Abstract:   modifiers["abstract"] || t.Kind == model.Interface && firstChild(node, "function_body") == nil,
+		Receiver:   p.extensionReceiver(node),
 		Parameters: p.parseParameters(firstChild(node, "function_value_parameters")),
+		ReturnType: p.typeAfterColon(node),
 		Source:     p.path,
 		Line:       p.line(node),
 	}
@@ -362,9 +466,6 @@ func (p parser) parseFunction(t *model.Type, node *sitter.Node) model.Method {
 	if parameters := firstChild(node, "type_parameters"); parameters != nil {
 		m.TypeParameters = typeText(parameters, p.source)
 		m.TypeParameterNames = append(slices.Clone(t.TypeParameterNames), p.typeParameterNames(parameters)...)
-	}
-	if returnType := typeAfterColon(node); returnType != nil {
-		m.ReturnType = typeText(returnType, p.source)
 	}
 	return m
 }
@@ -384,9 +485,8 @@ func (p parser) parseParameters(parameters *sitter.Node) []model.Parameter {
 			vararg = strings.Contains(" "+strings.Join(strings.Fields(p.text(child)), " ")+" ", " vararg ")
 			continue
 		case "parameter":
-			name, typ := firstChild(child, "simple_identifier"), typeAfterColon(child)
-			if name != nil && typ != nil {
-				declared := typeText(typ, p.source)
+			name, declared := firstChild(child, "simple_identifier"), p.typeAfterColon(child)
+			if name != nil && declared != "" {
 				if vararg {
 					declared += "..."
 				}
@@ -519,28 +619,36 @@ func hasToken(node *sitter.Node, token string) bool {
 	return false
 }
 
-// typeAfterColon returns the declared type following node's own ":" token,
-// skipping type modifiers such as suspend and annotations.
-func typeAfterColon(node *sitter.Node) *sitter.Node {
+// typeAfterColon spells the type after node's own colon, including the
+// suspend modifier when the grammar puts it outside the function type node.
+func (p parser) typeAfterColon(node *sitter.Node) string {
 	colon := false
+	prefix := ""
 	for i := uint(0); i < node.ChildCount(); i++ {
 		child := node.Child(i)
-		if !child.IsNamed() {
-			colon = colon || child.Kind() == ":"
+		if child.Kind() == ":" {
+			colon = true
 			continue
 		}
 		if !colon {
 			continue
 		}
 		switch child.Kind() {
-		case "type_modifiers", "line_comment", "multiline_comment":
+		case "type_modifiers":
+			if hasToken(child, "suspend") || firstChild(child, "suspend", "suspend_modifier") != nil {
+				prefix = "suspend "
+			}
+		case "suspend", "suspend_modifier":
+			prefix = "suspend "
+		case "annotation", "line_comment", "multiline_comment":
 			continue
 		case "user_type", "nullable_type", "function_type", "parenthesized_type", "not_nullable_type", "dynamic":
-			return child
+			return prefix + typeText(child, p.source)
+		default:
+			return ""
 		}
-		return nil
 	}
-	return nil
+	return ""
 }
 
 var typeSpacing = strings.NewReplacer(
@@ -622,12 +730,14 @@ func syntaxError(root *sitter.Node, source []byte) (model.SourceSpan, error) {
 // type aliases, which are not drawn, orders types by qualified name and moves
 // a parent named without a constructor call (see parseSupertype) from Extends
 // to Implements when it resolves to an analysed interface. Unresolved parents
-// stay where the syntax put them and remain reference diagnostics.
+// stay where the syntax put them and remain reference diagnostics. An untyped
+// property gets a type only if its constructor candidate resolves.
 func Finalize(types []model.Type) []model.Type {
 	types = mergeParts(types)
 	index := relations.NewIndex(types)
 	for i := range types {
 		t := &types[i]
+		inferPropertyTypes(t, index)
 		if t.Kind == model.Interface || len(t.Extends) == 0 {
 			continue
 		}
@@ -648,6 +758,31 @@ func Finalize(types []model.Type) []model.Type {
 	}
 	sort.Slice(types, func(i, j int) bool { return types[i].QualifiedName() < types[j].QualifiedName() })
 	return types
+}
+
+func inferPropertyTypes(owner *model.Type, index *relations.Index) {
+	copied := false
+	for i, field := range owner.Fields {
+		if field.ConstructorCall == "" {
+			continue
+		}
+		name, ok := index.Resolve(*owner, field.ConstructorCall, relations.Field)
+		if !ok {
+			continue
+		}
+		target, ok := index.Type(name)
+		if !ok || (target.Kind != model.Class && target.Kind != model.Record) || target.Abstract || target.Sealed ||
+			slices.Contains(target.Stereotypes, "object") || slices.Contains(target.Stereotypes, "companion") {
+			continue
+		}
+		if !copied {
+			owner.Fields = slices.Clone(owner.Fields)
+			copied = true
+		}
+		field.Type, field.Inferred = field.ConstructorCall, true
+		field.ConstructorCall = ""
+		owner.Fields[i] = field
+	}
 }
 
 // mergeParts merges the expect and actual declarations sharing a qualified
@@ -691,7 +826,9 @@ func mergePart(target *model.Type, part model.Type) {
 	}
 	target.Stereotypes = appendMissing(target.Stereotypes, part.Stereotypes, func(a, b string) bool { return a == b })
 	target.EnumValues = appendMissing(target.EnumValues, part.EnumValues, func(a, b string) bool { return a == b })
-	target.Fields = appendMissing(target.Fields, part.Fields, func(a, b model.Field) bool { return a.Name == b.Name })
+	target.Fields = appendMissing(target.Fields, part.Fields, func(a, b model.Field) bool {
+		return a.Name == b.Name && a.Receiver == b.Receiver
+	})
 	target.Methods = appendMissing(target.Methods, part.Methods, sameSignature)
 	sameName := func(a, b model.TypeReference) bool { return a.Name == b.Name }
 	target.Extends = appendMissing(target.Extends, part.Extends, sameName)
@@ -715,7 +852,7 @@ func appendMissing[T any](target, additions []T, same func(T, T) bool) []T {
 }
 
 func sameSignature(a, b model.Method) bool {
-	if a.Name != b.Name || a.ReturnType != b.ReturnType || a.Constructor != b.Constructor || len(a.Parameters) != len(b.Parameters) {
+	if a.Name != b.Name || a.Receiver != b.Receiver || a.ReturnType != b.ReturnType || a.Constructor != b.Constructor || len(a.Parameters) != len(b.Parameters) {
 		return false
 	}
 	for i := range a.Parameters {

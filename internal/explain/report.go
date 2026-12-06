@@ -156,6 +156,9 @@ func reason(relation relations.Relation, evidence relations.Evidence) string {
 		return fmt.Sprintf("Explicit implementation: %s declares that it implements %s.", relation.From, typeName)
 	case relations.Field:
 		if evidence.Inferred {
+			if evidence.Language == "kotlin" {
+				return fmt.Sprintf("Inferred property %s: constructor call %s references %s. This is syntactic inference from the initializer, not a declared type.", member, typeName, relation.To)
+			}
 			return fmt.Sprintf("Inferred attribute %s: assigned a %s value (a constructor call or an annotated parameter), referencing %s. This is syntactic inference from the assignment, not a declared annotation.", member, typeName, relation.To)
 		}
 		return fmt.Sprintf("Field %s holds a value of declared type %s, referencing %s.", member, typeName, relation.To)

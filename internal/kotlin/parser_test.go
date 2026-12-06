@@ -190,7 +190,7 @@ typealias Orders = List<Order<Int>>
 	wantSignatures := []string{
 		"constructor public Order(id: Long, items: MutableList<Item>, owner: Customer?, tags: Tag..., note: String)",
 		"protected map(transform: (T) -> R, extra: Item...): List<out R>",
-		"public load(callback: (Item) -> Unit): Array<Item>?",
+		"public load(callback: suspend (Item) -> Unit): Array<Item>?",
 		"public describe(): String",
 		"private reset()",
 		"constructor public Order(id: Long)",
@@ -330,6 +330,39 @@ func TestRelationsResolveAliasesAndMultiplicities(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("field relations = %v, want %v", got, want)
+	}
+}
+
+func TestCollectionImplementationsAndSequenceMultiplicity(t *testing.T) {
+	unit := parse(t, `package p
+
+class Item
+class Sequence<T>
+class Catalog(
+    val concurrent: ConcurrentHashMap<String, Item>,
+    val tree: java.util.TreeMap<String, Item>,
+    val deque: kotlin.collections.ArrayDeque<Item>,
+    val hashed: HashMap<String, Item>,
+    val linked: LinkedHashMap<String, Item>,
+    val set: HashSet<Item>,
+    val ordered: LinkedHashSet<Item>,
+    val list: ArrayList<Item>,
+    val sequence: kotlin.sequences.Sequence<Item>,
+    val namesake: Sequence<Item>,
+)
+`)
+	got := map[string]string{}
+	for _, r := range relations.Analyze(relations.Input{Types: Finalize(unit.Types)}, false).Relations {
+		if r.Kind == relations.Field {
+			got[r.Label+" "+r.To] = r.Multiplicity
+		}
+	}
+	want := map[string]string{"namesake p.Sequence": "*"}
+	for _, field := range []string{"concurrent", "tree", "deque", "hashed", "linked", "set", "ordered", "list", "sequence", "namesake"} {
+		want[field+" p.Item"] = "*"
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("field multiplicities = %v, want %v", got, want)
 	}
 }
 

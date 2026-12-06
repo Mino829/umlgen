@@ -205,8 +205,13 @@ type Field struct {
 	Static     bool
 	Source     string `json:"-"`
 	Line       int
-	// Inferred marks a type taken from an assigned value rather than declared,
-	// such as Python's self.x = Foo(); its relations keep Evidence.Inferred.
+	Abstract   bool   `json:",omitempty"`
+	Receiver   string `json:",omitempty"` // Extension receiver, used only for display.
+	// ConstructorCall is an untyped Kotlin property's initializer candidate.
+	// Finalization sets Type and Inferred only if this names an analysed class.
+	ConstructorCall string `json:",omitempty"`
+	// Inferred marks a type taken from an assigned value rather than declared;
+	// its relations keep Evidence.Inferred.
 	Inferred bool `json:",omitempty"`
 	// TypeReferenceText overrides Type only for relationship extraction.
 	TypeReferenceText string `json:",omitempty"`
@@ -223,6 +228,7 @@ type Method struct {
 	Static          bool
 	Abstract        bool
 	PointerReceiver bool
+	Receiver        string `json:",omitempty"` // Extension receiver, used only for display.
 	Source          string `json:"-"`
 	Line            int
 	// TypeParameterNames is the complete parameter scope for this signature.
