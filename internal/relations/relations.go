@@ -717,7 +717,15 @@ func build(types, known []model.Type, explain bool, resolve func(model.Type, str
 			if typeParameter && !typeParameters {
 				continue
 			}
-			target, ok := resolve(owner, ref.name, kind, evidence.Inferred)
+			lookupOwner := owner
+			if typeParameter {
+				// Python takes a class's type parameters from the arguments
+				// of Generic[...] and Protocol[...]; one that names an
+				// analysed type is that type, while a type variable resolves
+				// to nothing and stays unrelated.
+				lookupOwner.TypeParameterNames = slices.DeleteFunc(slices.Clone(owner.TypeParameterNames), func(name string) bool { return name == ref.name })
+			}
+			target, ok := resolve(lookupOwner, ref.name, kind, evidence.Inferred)
 			if !ok {
 				if !typeParameter {
 					diagnose(owner, language, ref.name, kind, evidence)
