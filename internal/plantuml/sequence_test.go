@@ -75,6 +75,7 @@ func TestGenerateSequenceAwaitLabelsFollowLanguage(t *testing.T) {
 		{"typescript", false, "async call: save", "TypeScript: binding is Tree-sitter source analysis, not tsc"},
 		{"csharp", true, "async call; awaited, may suspend: save", "C#: await marks a possible suspension"},
 		{"go", true, "async launch; no join: save", "Go: lexical call/receive ordering only"},
+		{"kotlin", false, "async launch; no join: save", "Kotlin: a suspend call may suspend; launch/async start coroutines that are not joined"},
 	} {
 		view := sequenceDiagramFixture()
 		view.Program.Language = tc.language
@@ -90,6 +91,33 @@ func TestGenerateSequenceAwaitLabelsFollowLanguage(t *testing.T) {
 		}
 		if tc.language != "typescript" && strings.Contains(text, "TypeScript:") {
 			t.Errorf("%s: the TypeScript legend must not leak:\n%s", tc.language, text)
+		}
+		if tc.language != "kotlin" && strings.Contains(text, "Kotlin:") {
+			t.Errorf("%s: the Kotlin legend must not leak:\n%s", tc.language, text)
+		}
+	}
+}
+
+func TestGenerateSequenceAwaitedCallLabelsFollowLanguage(t *testing.T) {
+	for language, want := range map[string]string{
+		"kotlin":     "suspend call; may suspend: fetch",
+		"typescript": "await fetch",
+		"csharp":     "await fetch",
+	} {
+		view := sequenceDiagramFixture()
+		view.Program.Language = language
+		step := diagramStep(sequence.Call, "fetch")
+		step.Event.Await = true
+		view.Steps = []sequence.Step{step}
+		text, err := GenerateSequence(view, SequenceOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(text, want) {
+			t.Errorf("%s: want %q in:\n%s", language, want, text)
+		}
+		if language != "kotlin" && strings.Contains(text, "suspend call") {
+			t.Errorf("%s: the Kotlin suspend label must not leak:\n%s", language, text)
 		}
 	}
 }

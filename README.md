@@ -4,7 +4,7 @@
 
 **Java／Go／C#／TypeScript／Kotlin／Pythonのソースコードから各種UML図、Compose／Kubernetesの宣言から配置図を生成するCLIツール**
 
-umlgenは、Java・Go・C#・TypeScript・Kotlin・Pythonのソースコードや対応する配置manifestを解析して、編集可能なPlantUMLを生成します。クラス図・パッケージ依存図・コンポーネント図は全6言語と`--language jvm`（JavaとKotlinの混在）に対応します。シーケンス図はJava・Go・C#・TypeScript、アクティビティ図・状態遷移図はJava・Goに対応します。解析はローカルで行い、対象コードをimport・ビルド・実行しません。明示的にserverレンダラーを選んだ場合のみ、生成済みPlantUMLを外部送信します。配置図は環境変数・Secret／ConfigMapの値を取り込みません。
+umlgenは、Java・Go・C#・TypeScript・Kotlin・Pythonのソースコードや対応する配置manifestを解析して、編集可能なPlantUMLを生成します。クラス図・パッケージ依存図・コンポーネント図は全6言語と`--language jvm`（JavaとKotlinの混在）に対応します。シーケンス図はJava・Go・C#・TypeScript・Kotlin、アクティビティ図・状態遷移図はJava・Goに対応します。解析はローカルで行い、対象コードをimport・ビルド・実行しません。明示的にserverレンダラーを選んだ場合のみ、生成済みPlantUMLを外部送信します。配置図は環境変数・Secret／ConfigMapの値を取り込みません。
 
 最新安定版は[v0.10.0](https://github.com/Mino829/umlgen/releases/tag/v0.10.0)です。JavaとKotlinを一緒に解析する`--language jvm`、C#とTypeScriptの静的シーケンス図を追加し、6言語のクラス図の精度を改善しました（[計測結果](docs/accuracy.md)）。v0.7.2以前を使っている場合は更新し、未レビューのソースから作った`.puml`は更新後に再生成してください。
 
@@ -104,7 +104,7 @@ umlgen class ./src --include com.example.service
 - **Go**: class／package／componentは標準AST、sequence／activity／stateは選択済みローカルソースの`go/types`による意味解析
 - **C#**: class／package／component／sequenceはTree-sitterを使用（.NET SDK不要）。activity／stateは未対応
 - **TypeScript**: class／package／component／sequenceはTree-sitterのTypeScript／TSX文法（`tsc`・Node不要）。import・barrel・`tsconfig.json`の`paths`をたどってファイル単位で型を解決。activity／stateは未対応
-- **Kotlin**: class／package／componentはTree-sitter（`.kt`のみ。`*.kts`のビルドスクリプトは対象外）。sequence／activity／stateは未対応
+- **Kotlin**: class／package／component／sequenceはTree-sitter（`.kt`のみ。`*.kts`のビルドスクリプトは対象外。kotlinc・Gradle不要）。activity／stateは未対応
 - **Python**: class／package／componentはTree-sitter。型注釈から関係を作り、対象コードをimport・実行しない。sequence／activity／stateは未対応
 - **`jvm`（JavaとKotlinの混在）**: class／package／componentで両言語をまとめて解析。sequence／activity／stateは未対応
 
@@ -496,6 +496,7 @@ umlgen sequence testdata/sequence/java --language java --entry PlaceOrder \
   --format svg --renderer local -o sequence.svg
 umlgen sequence testdata/sequence/csharp --language csharp --entry Shop.Checkout.PlaceOrder --explain
 umlgen sequence testdata/sequence/typescript --language typescript --entry Checkout.placeOrder --explain
+umlgen sequence testdata/sequence/kotlin --language kotlin --entry Checkout.placeOrder --explain
 
 # entry直下だけ表示し、参加者数・メッセージ数にも上限を設ける
 umlgen sequence ./src --entry 'sample.Checkout.PlaceOrder(boolean,sample.Repository,java.lang.Runnable)' \
@@ -508,11 +509,20 @@ umlgen sequence ./src --entry 'sample.Checkout.PlaceOrder(boolean,sample.Reposit
 - Java sequence／activity／stateのみ**JDK 17以上**が必要です（既定`--java-release 17`）。組込みの信頼済みhelperでparse／analyzeのみを行い、対象コード・annotation processor・build・pluginを実行しません。project classpath／sourcepathは使わず、外部依存不足は診断します。既存Java class／packageにJDKは不要です。
 - C# sequenceは選択した`.cs`をTree-sitterで読み、`dotnet`・MSBuild・restore・NuGet・analyzer・source generatorは使いません（.NET SDK不要）。entryの書式とプロジェクト境界は[C#の解析範囲](#c)を参照してください。型・オーバーロードを証明できない呼び出し、interface／virtual／delegate／event／LINQ／reflectionは本体を展開しません。`await`は中断し得る点の印で、完了順序を表しません。
 - TypeScript sequenceは選択した`.ts`／`.tsx`をTree-sitterで読むだけで、`tsc`・Node・npmは使わず、依存もdownloadしません。import・barrel・`tsconfig.json`の`paths`・workspace packageはクラス図と同じ規則で解決し、`node_modules`は読みません。entryは単純名（`placeOrder`）、モジュール内パス（`Checkout.placeOrder`・`NS.f`・`Derived.constructor`・`Base.total.get`／`.set`・入れ子関数は`Checkout.placeOrder/local`）、完全名（`seqshop/checkout.Checkout.placeOrder`）、引数型付きsignature、`context::signature`、default exportは`seqshop/defaults.default`（名前付きなら宣言名）。呼び出し先が1つに決まるときだけ展開します（module／namespaceの関数、`const`の関数値、入れ子関数、クラス名経由の`static`、`this`上の`private`／`#private`、`super`、`new`で作った値への呼び出し）。overrideされ得るメソッド・interface・abstract・関数値・`obj[key]()`・`import()`・Promiseの`then`／`catch`・JSXコンポーネントは展開せず、候補または未展開で示します。`await`は中断し得る点の印で、完了順序を表しません。
-- `--analysis-timeout`は既定30秒で、対象ファイルの探索と読み込みも含みます。Java helperを期限付きで終了し、Go・C#・TypeScriptは協調的に期限を確認します。Goの型検査中やC#・TypeScriptの1ファイルのTree-sitter解析中は強制中断しません。
+- Kotlin sequenceは選択した`.kt`をTree-sitterで読むだけで、kotlinc・Gradle・kapt／KSPは使わず、依存もdownloadしません。型名はクラス図と同じ規則（明示import・`as`別名・同一package・`*` import・入れ子型と継承した入れ子型・typealias）で解決します。entryは単純名（`placeOrder`）、package抜きのパス（`Checkout.placeOrder`・`Outer.Inner.m`・`Checkout.Companion.create`・`Registry.register`・`Checkout.constructor`・`Order.total.get`／`.set`・`Checkout.rates.lazy`・`object`の初期化`Registry.init`・ローカル関数`Checkout.placeOrder/stamp`・ラムダ`Checkout.sync/lambda@64:22`・拡張関数`Order.summarize`）、完全名（`seqshop.Checkout.placeOrder`、トップレベル関数は`seqshop.total`）、引数型付きsignature（`seqshop.Checkout.placeOrder(Order,Boolean)`、拡張関数は`seqshop.summarize(this Order)`、`vararg`は`Int...`）、`context::signature`。ラムダのIDはソース上の位置を含むため、編集で変わります。
+  - 呼び出し先が1つに決まるときだけ展開します。open／abstract／overrideでないメンバー（Kotlinの既定はfinal）、`private`、`final override`、`super.m()`、`object`・`companion object`のメンバー、コンストラクタ（`init`と`this(...)`／`super(...)`を含む）、トップレベル関数、ローカル関数、ラムダで初期化した`val`、受け取り側の型が拡張関数の宣言どおりの拡張関数・中置関数・演算子オーバーロードです。open・abstract・interfaceのメンバーはoverride候補付きで、関数値・`by lazy`・委譲プロパティ・証明できないオーバーロード・`expect`／`actual`の重複は展開しません。型が分からない暗黙のレシーバー（外部の型への`apply`・`with`や外部関数に渡したラムダ）の中の呼び出しは、レシーバーのメンバーが優先され得るため候補として示します。選択外の上位型を持つclassの中の非修飾呼び出しも同様です。
+  - 1つに決まって見えても、kotlincのオーバーロード解決を完全には再現しない呼び出しは展開しません（精度ゲート）。`--explain`の根拠に`precision gate:`と理由を示し、候補を列挙します。ラムダ・callable reference・trailing lambda（SAM変換を含む）、spread・`vararg`、名前付き引数の後の位置引数、型パラメーターを含むシグネチャやレシーバーの型引数、nullableなレシーバー・引数（smart castは追跡しません）を含む呼び出しは、同名の別の宣言（overload・メンバー・拡張関数・コンストラクタ）が選択ソースにあるときに展開しません。同名のメンバーと拡張関数が競合する呼び出し（`private`・`protected`・`internal`で見えない可能性のあるメンバーを含む）、重複した型宣言、interface委譲、smart castできないnullableなレシーバー（関数呼び出しの結果など）は、ほかに宣言がなくても展開しません。`super`は`super<T>`で名前を挙げた上位型か、その上位型自身が宣言する本体だけを展開し、選択外のsuperclassを経由する場合やinterfaceのデフォルト実装に別のclass経由で届く場合は展開しません。外部の型を宣言どおりの受け取り側とする拡張関数は、その型に同名のメンバーがない（kotlincが警告するshadowingがない）ものとして展開します。
+  - 非修飾呼び出しを外側の暗黙のレシーバーのメンバーへ束縛する前に、内側のレシーバーに選択外の拡張関数があり得ないかを確かめます。その名前を選択外から明示importしている場合、`kotlinx.coroutines`を`*` importしたファイルで内側の`CoroutineScope`（`launch`・`withContext`などのラムダ）がその名前の拡張関数（`cancel`・`ensureActive`・`isActive`など）を持つ場合、内側の外部レシーバーに選択外のpackageの`*` importが届く場合は、外側のメンバーを候補にして展開しません。
+  - `suspend`関数の呼び出しは`suspend call; may suspend:`と表示して展開します（中断し得る点の印で、実際に中断するとは限りません）。`kotlinx.coroutines`をimportしたファイルの`launch`／`async`は`async launch; no join:`としてラムダへの非同期メッセージになり、本体はその場で展開せずjoinも推定しません（ラムダをentryに選べます）。`withContext`・`coroutineScope`・`runBlocking`などはその場でラムダを1回実行するものとして本体を続けて描き、`delay`・`await`・`join`などは中断し得る外部呼び出しです。
+  - スコープ関数（`let`・`run`・`apply`・`also`・`with`・`takeIf`／`takeUnless`）はラムダの本体をその場に描き、`?.let`は`?.`の区間（opt）になります。`repeat`・`forEach`・`forEachIndexed`はloopです。それ以外のラムダ（`map`・`filter`・Exposedの`transaction {}`、利用者の高階関数など）はその場で実行されないため、別のcallableとして根拠に列挙します。同名の宣言が選択ソースにあるときはスコープ関数として扱いません。メンバーは拡張関数より優先されるため、`x.apply { }`・`x.forEach { }`・`scope.launch { }`のような修飾呼び出しは、`x`の型のメンバーが分かる場合（選択ソースのclass、`kotlin`標準ライブラリの型、関数型、`CoroutineScope`）だけスコープ関数・loop・coroutineとして扱います。Javaの型（`java.util.function.Function`の`apply`など）や型が分からないレシーバーでは通常の呼び出しとして描き、ラムダは別のcallableです。選択外のpackageを`*` importするファイル（Java・`kotlin`・`kotlinx.coroutines`のpackageを除く）でも、そのpackageの同名関数が優先され得るため扱いません。
+  - `if`／`when`はalt（`else`があるときだけ網羅的。sealedの網羅は仮定しません）、`try`／`catch`／`finally`は区間を描いて以降を省略、`for`／`while`／`do-while`はloop、`&&`・`||`・`?:`・`?.`はoptです。`return@label`がその場で実行するラムダを抜けるときはnoteで示し、条件付きで抜ける場合はラムダ内の以降の文を`only when return@label did not leave the lambda`のoptに入れます。デフォルト引数の式は描きません。
+  - JavaとKotlinの間の呼び出しはどちらの方向にも展開しません。Kotlin sequenceはJavaの型を外部の型として扱い、`--language java`のsequenceはKotlinの宣言を参照しません。両方をまとめる解析にはjavacからKotlinの宣言が見える必要があるため対象外で、`--language jvm`のsequenceは終了コード2です。Kotlinのファイルファサード（`FooKt`）は扱わず、トップレベル関数は`<package> (top level)`の参加者として描きます。
+  - 構文エラーのあるファイルは、そのファイルのcallableを解析せずエラー診断を出します（終了コード3）。
+- `--analysis-timeout`は既定30秒で、対象ファイルの探索と読み込みも含みます。Java helperを期限付きで終了し、Go・C#・TypeScript・Kotlinは協調的に期限を確認します。Goの型検査中やC#・TypeScript・Kotlinの1ファイルのTree-sitter解析中は強制中断しません。
 - 構文／型エラーがあってもentryが利用可能なら診断付きの図を出し終了コード3。entryが利用不能なら既存図を保持します。非対応構文は位置付きの警告・barrier・省略で示します。
 - 既定出力は`sequence-diagram.puml`。共有output／renderer／相対パス規約は従来どおり。`diagrams.sequence`にentry・上限・Java release・解析期限を設定できます。class／package専用flag・layout・`--no-cache`・sequence差分は対応していません。
 
-Java・Go・C#・TypeScriptの実行例、YAML、動的呼び出し・例外・channelの読み方は[シーケンス図の利用例](examples/sequence/README.md)を参照してください。全フラグは`umlgen sequence --help`で確認できます。
+Java・Go・C#・TypeScript・Kotlinの実行例、YAML、動的呼び出し・例外・channelの読み方は[シーケンス図の利用例](examples/sequence/README.md)を参照してください。全フラグは`umlgen sequence --help`で確認できます。
 
 ## 単一関数アクティビティ図
 
@@ -1205,7 +1215,7 @@ class／package／componentの宣言解析では、次の要素は対象外で�
 
 ### Kotlin
 
-Kotlinの宣言構文は[fwcd/tree-sitter-kotlin](https://github.com/fwcd/tree-sitter-kotlin)の構文木から取得します。Kotlinコンパイラー・Gradle・依存ライブラリーは実行もダウンロードもしません。`--language kotlin`はclass図（focus・`--explain`・差分・関係レポート・watch・キャッシュを含む）、package図（package差分を含む）、component図、PR workflowに対応します。sequence／activity／stateは未対応で、`--language kotlin`を指定すると終了コード2の引数エラーになります。
+Kotlinの宣言構文は[fwcd/tree-sitter-kotlin](https://github.com/fwcd/tree-sitter-kotlin)の構文木から取得します。Kotlinコンパイラー・Gradle・依存ライブラリーは実行もダウンロードもしません。`--language kotlin`はclass図（focus・`--explain`・差分・関係レポート・watch・キャッシュを含む）、package図（package差分を含む）、component図、PR workflow、[静的シーケンス図](#静的シーケンス図)に対応します。activity／stateは未対応で、`--language kotlin`を指定すると終了コード2の引数エラーになります。
 
 - 解析対象は`.kt`ファイルです。`build.gradle.kts`などの`*.kts`はビルドスクリプトとして解析しません。ソースが無い場合だけ`settings.gradle.kts`をKotlinの目印にします（`build.gradle.kts`はJavaと共通の目印で、従来どおりJavaを選びます）
 - `class`／`interface`／`enum class`／`annotation class`をそれぞれclass／interface／enum／annotationとして表示し、`object`は`<<object>>`、`companion object`は入れ子の`<<companion>>`（名前が無ければ`Companion`）、`data class`は`<<data>>`、`value class`は`<<value>>`を付けます。`sealed`は`<<sealed>>`、明示的な`final`だけを`<<final>>`として表示します（Kotlinのclassは既定でfinalですが、全classへは付けません）
@@ -1248,7 +1258,7 @@ umlgen package . --language jvm --dependency-source both
 - **同名の型**: 両言語が同じ修飾名を宣言した場合は、同一言語内の重複と同じに扱います（文脈が異なれば`ambiguous`のpackage診断、関係レポートでは`ambiguous type`エラー）
 - **出力**: class図に言語の印は付けません。`--explain`は根拠ごとの言語（`Kotlin class inheritance: ...`、`Java class inheritance: ...`）と`Language: Java and Kotlin`を表示します。packageとcomponentのノードは`jvm / <文脈>`と表示するため、同じリポジトリの`java`実行と`jvm`実行のpackage出力は比較できません
 - **キャッシュ**: 各ファイルは`java`／`kotlin`のキャッシュエントリーを使い、単一言語の実行と共有します
-- **対象外**: sequence／activity／stateは未対応で、`--language jvm`を指定すると終了コード2になります。sequenceのエラーは `sequence diagrams do not support Java and Kotlin sources; supported languages: java, go, csharp, and typescript` です。activity／stateのエラーに表示される対応言語は `java and go` です。Kotlinのファイルファサード（`FooKt`）、`@JvmName`、`@JvmStatic`、Javaから使うKotlinの`typealias`、`java.util.List`と`kotlin.collections.List`の同一視は扱わず、ファサードをJavaからimportした参照は未解決のままです
+- **対象外**: sequence／activity／stateは未対応で、`--language jvm`を指定すると終了コード2になります。sequenceのエラーは `sequence diagrams do not support Java and Kotlin sources; supported languages: java, go, csharp, typescript, and kotlin` です（JavaとKotlinの間の呼び出しの扱いは[静的シーケンス図](#静的シーケンス図)を参照）。activity／stateのエラーに表示される対応言語は `java and go` です。Kotlinのファイルファサード（`FooKt`）、`@JvmName`、`@JvmStatic`、Javaから使うKotlinの`typealias`、`java.util.List`と`kotlin.collections.List`の同一視は扱わず、ファサードをJavaからimportした参照は未解決のままです
 
 ### Python
 

@@ -375,7 +375,7 @@ Flags:
       --max-participants int      participant cap including entry (default 30)
       --max-messages int          call/async/defer/channel message cap (default 200)
       --java-release int          Java source release >=17 (default 17); Java only
-      --analysis-timeout duration  analysis deadline (default 30s; cooperative for Go, C# and TypeScript)
+      --analysis-timeout duration  analysis deadline (default 30s; cooperative for Go, C#, TypeScript and Kotlin)
       --exclude string            replace configured path excludes (repeatable)
       --explain                   source positions/snippets, candidates, diagnostics and omissions
   -o, --output string             output file (default sequence-diagram.puml)
@@ -395,6 +395,11 @@ TypeScript reads selected .ts/.tsx sources with Tree-sitter only: no tsc, Node o
 downloads. Imports resolve as in class diagrams (relative, index, tsconfig paths, workspace packages).
 Interface, overridable and function-value calls, computed members, JSX and Promise callbacks stay
 unexpanded; await marks a possible suspension.
+Kotlin reads selected .kt sources with Tree-sitter only: no kotlinc, Gradle, kapt or KSP, and no
+downloads. Final members, private, object and companion members, constructors, top-level and local
+functions expand; open/abstract/interface members, function values, delegated properties, unproven
+overloads and implicit receivers of unknown type stay unexpanded. A suspend call marks a possible
+suspension; launch/async start coroutines that are not joined. Java calls stay external.
 Java requires JDK>=17 and runs only the trusted embedded javac analysis helper with
 annotation processing, implicit source loading, project classpath and code generation disabled.
 Dynamic calls are alternatives; go/defer are not synchronous execution. Values and loop

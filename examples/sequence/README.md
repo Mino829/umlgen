@@ -1,6 +1,6 @@
 # 静的シーケンス図
 
-Java・Go・C#・TypeScriptの指定entryから、ソース上の呼び出しと構造化制御領域を描く。実行trace・完全なCall Graph・実ビルドの検証ではない。Java／Goはv0.6.0以降、C#・TypeScriptはv0.10.0予定の開発版で利用できる。
+Java・Go・C#・TypeScript・Kotlinの指定entryから、ソース上の呼び出しと構造化制御領域を描く。実行trace・完全なCall Graph・実ビルドの検証ではない。Java／Goはv0.6.0以降、C#・TypeScriptはv0.10.0以降、Kotlinは次期リリース予定の開発版で利用できる。
 
 ## 代表ソースを実行する
 
@@ -100,6 +100,58 @@ entry書式: 単純名（`placeOrder`）、モジュール内パス（`Checkout.
 | excalidraw `597a2c8fcbfb`（`packages`） | 400／400 | 0 | 0 | 0 | 0 | 1.19秒 |
 
 手元のチェックアウトは `UMLGEN_SEQUENCE_CORPUS=typescript:<dir>,... go test ./internal/cli -run TestSequenceCorpus -v` でも検証できる。このテストはfragmentの対応に加えて`else`の位置・参加者の宣言・legendも検査する。同梱の`testdata/typescript`と`testdata/sequence/typescript`は通常の`go test`でも検証する。
+
+## Kotlin
+
+```bash
+/tmp/umlgen-sequence-demo sequence testdata/sequence/kotlin \
+  --language kotlin --entry Checkout.placeOrder --explain \
+  -o /tmp/umlgen-kotlin-sequence.puml
+```
+
+入力は[`testdata/sequence/kotlin`](../../testdata/sequence/kotlin)。選択した`.kt`をTree-sitterで読むだけで、kotlinc・Gradle・kapt／KSPは実行せず、依存もdownloadしない。型名はクラス図と同じ規則（明示import・`as`別名・同一package・`*` import・入れ子型と継承した入れ子型・typealias）で解決する。
+
+| entry | 読み取れること／断定しないこと |
+| --- | --- |
+| `Checkout.placeOrder` | 引数中の`input()`→トップレベル関数`total`→`discount`、`&&`右辺の条件付き呼び出し、if/else・for・`when`の各分岐、ローカル関数`stamp`と`now`を展開。interfaceの`repository.save`は実装クラスの候補（`MemoryRepository`／`SqlRepository`） |
+| `Checkout.exceptional` | try/catch/finallyを未対応barrierの領域として表示。後続の`cleanup()`を無条件呼び出しとして描かない |
+| `Checkout.dynamic` | 関数型の引数`callback(order)`は`function-value`、open関数`base.describe()`は`virtual`でoverride候補付き、ラムダで初期化した`val`の呼び出しは直接、`by lazy`の読み取りは`lazy`（初回アクセスでだけ初期化）、拡張関数`order.summarize()`は直接、`Derived("x").describe()`は実行時classが確定するので直接 |
+| `Checkout.sync` | `suspend`関数`fetch`は`suspend call; may suspend:`で展開。`launch`／`async`は`async launch; no join:`でラムダへの非同期メッセージ（本体は展開せず、joinも推定しない）。`deferred.await()`・`delay`は中断し得る外部呼び出し、`withContext`はラムダの本体をその場に描く |
+| `Checkout.sync/lambda@64:22` | `launch`に渡したラムダの本体 |
+| `Checkout.scoped` | `?.let`はopt、`Receipt().apply { stamp() }`・`with(audit) { record() }`はレシーバーのメンバーを直接、`repeat`はloop、`return@also`はラムダだけを抜けるnote |
+| `Checkout.pricing` | 演算子オーバーロード`a + b`・中置関数`a merge b`（拡張関数）、companion objectの`Checkout.create()`、`object`の`Registry.register`、getter／setter |
+| `seqshop.Derived.constructor()` | `this(...)`→主コンストラクタ→`Base(...)`→初期化子・`init`ブロックを宣言順に展開 |
+| `shapes` | abstract・sealed・enum定数のbodyによるoverrideは候補。`Mode.FAST.speed()`はenum定数が確定するので直接 |
+| `Formatter.use` | 引数の数・名前付き引数・デフォルト引数・`vararg`・リテラルの型で決まるoverloadだけ展開。決まらなければ候補 |
+| `Checkout.recur` | 再帰を省略として明示 |
+
+entry書式: 単純名（`placeOrder`）、package抜きのパス（`Checkout.placeOrder`・`Outer.Inner.m`・`Checkout.Companion.create`・`Registry.register`・`Checkout.constructor`・`Order.total.get`／`.set`・`Checkout.rates.lazy`・`object`の初期化`Registry.init`・ローカル関数`Checkout.placeOrder/stamp`・ラムダ`Checkout.sync/lambda@64:22`・拡張関数`Order.summarize`）、完全名（`seqshop.Checkout.placeOrder`、トップレベル関数は`seqshop.total`）、signature（`'seqshop.Checkout.placeOrder(Order,Boolean)'`、拡張関数は`'seqshop.summarize(this Order)'`、`vararg`は`Int...`）、`<root>::<signature>`。同名が複数あれば候補を表示して終了コード2。ラムダのIDはソース上の行・列を含むため、編集すると変わる。
+
+解析境界: 呼び出し先が1つに決まる場合（open／abstract／overrideでないメンバー、`private`、`final override`、`super`、`object`・`companion object`のメンバー、コンストラクタ、トップレベル関数・ローカル関数、ラムダで初期化した`val`、受け取り側の型が宣言どおりの拡張関数・中置関数・演算子）だけ展開する。open・abstract・interfaceのメンバーはoverride候補付き、関数値・`by lazy`・委譲プロパティ・証明できないoverload・`expect`／`actual`の重複は展開しない。型が分からない暗黙のレシーバー（外部の型への`apply`・`with`、外部関数に渡したラムダ。Exposedの`transaction {}`など）の中や、選択外の上位型を持つclassの中の非修飾呼び出しは、レシーバー側のメンバーが優先され得るため候補として示す。スコープ関数・`repeat`／`forEach`以外のラムダはその場で実行しない別callableとして根拠に列挙する。`launch`／`async`・`withContext`などは`kotlinx.coroutines`をimportしたファイルでだけ認識する。デフォルト引数の式、`object`・companionの遅延初期化は暗黙に描かない。構文エラーのファイルはcallableを解析せずエラー診断にする（終了コード3）。`--analysis-timeout`は協調的に確認し、1ファイルのTree-sitter解析中は強制中断しない。
+
+精度ゲート: ラムダ・SAM変換・spread／`vararg`・名前付き引数の後の位置引数・型パラメーター・nullableなレシーバーや引数を含む呼び出しは、同名の別の宣言が選択ソースにあれば展開しない。同名のメンバーと拡張関数の競合・重複した型宣言・interface委譲・smart castできないnullableなレシーバー・選択外のsuperclassやinterfaceのデフォルト実装を経由する`super`は常に展開しない。どの場合も`--explain`の根拠は`precision gate:`で始まり、候補を列挙する。`x.apply { }`などは`x`の型のメンバーが分かるときだけスコープ関数として描く（詳細は[README](../../README.md)）。
+
+JavaとKotlinの間: どちらの方向の呼び出しも展開しない。Kotlin sequenceはJavaの型を外部の型（`external`）として扱い、`--language java`のsequenceはKotlinの宣言を参照しない。まとめて解析するにはjavacからKotlinの宣言が見える必要があるため対象外で、`--language jvm`のsequenceは終了コード2。Kotlinのファイルファサード（`FooKt`）は扱わず、トップレベル関数は`<package> (top level)`の参加者として描く。
+
+### 実コードでの確認（Kotlin）
+
+メンテナーが固定コミットの各コーパスでcanonical entry候補から均等に最大600件を抽出し、各entryに対してCLIの`sequence --language kotlin --entry <selector> --explain`を実行した。PlantUMLの構造はTypeScriptと同じ基準で確認した。
+
+| コーパス | 成功／実行 | panic | エラー | timeout | 構造不正 | 最長実行時間 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| nowinandroid `2982e63cb691` | 600／600 | 0 | 0 | 0 | 0 | 0.36秒 |
+| Exposed `2155033acd9f`（`exposed-core`） | 600／600 | 0 | 0 | 0 | 0 | 0.40秒 |
+| Exposed `2155033acd9f`（`exposed-tests`） | 600／600 | 0 | 0 | 0 | 0 | 0.70秒 |
+| Exposed `2155033acd9f`（`exposed-dao`） | 525／525 | 0 | 0 | 0 | 0 | 0.07秒 |
+
+手元のチェックアウトでは次のようにも実行できる。
+
+```bash
+UMLGEN_SEQUENCE_CORPUS=kotlin:/work/Exposed,kotlin:/work/nowinandroid UMLGEN_SEQUENCE_CORPUS_MAX=400 \
+  go test ./internal/cli -run TestSequenceCorpus -v
+```
+
+Exposedの2つの不正なテンプレートファイルは構文エラーの診断になり、そのcorpusの実行は終了コード3を許容する。同梱の`testdata/kotlin`（構文エラーのファイルを含む）と`testdata/sequence/kotlin`の全entryは通常の`go test`でも検証する。
 
 ## entryと上限
 entryは一意な単純名、完全名、引数型を含むsignature、または`context::signature`。同名別root・overloadを最初の一致で選ばず、候補を表示して終了コード2にする。

@@ -10,7 +10,8 @@
 | Go | 標準AST | `go/types` | `go/types` |
 | C# | Tree-sitter | Tree-sitter（.NET SDK不要） | — |
 | TypeScript | Tree-sitter | Tree-sitter（`tsc`・Node不要） | — |
-| Kotlin・Python | Tree-sitter | — | — |
+| Kotlin | Tree-sitter | Tree-sitter（kotlinc・Gradle不要） | — |
+| Python | Tree-sitter | — | — |
 | `jvm`（JavaとKotlinの混在） | Tree-sitter | — | — |
 
 配置図はソース言語によらず、Compose／Kubernetesのmanifestを入力とする。
@@ -30,7 +31,7 @@ flowchart TD
     Package --> View["SCC・関係選択・focus → View"]
     View --> PackageOut["package PlantUML・差分"]
     View --> Component["component.Project → Graph → PlantUML"]
-    CLI --> Semantic["取得済みソース → go/types／JavacTask／C#・TypeScript Tree-sitter（sequenceのみ）"]
+    CLI --> Semantic["取得済みソース → go/types／JavacTask／C#・TypeScript・Kotlin Tree-sitter（sequenceのみ）"]
     Semantic --> Behavior["sequence.Program／activity.Graph／state.Analysis"]
     Behavior --> BehaviorOut["図別投影 → PlantUML・説明"]
     CLI --> Manifest["Compose／Kubernetes宣言"]
@@ -44,7 +45,7 @@ flowchart TD
 
 ### 構文・宣言の共通部分
 
-- [language.Parser](../internal/language/language.go)は全言語とも`*model.SourceUnit`を返す。Java・C#・TypeScript・Kotlin・PythonはTree-sitter、Goは標準`go/parser`を使い、構文エラー時はそのファイルを失敗として扱う。クラス図・package図ではプロジェクトをコンパイルしない。Kotlinのpackage／import解決はJavaの解決器を言語ごとの索引で共用し、sequence／activity／stateのbackendは持たない。C#とTypeScriptはsequenceのbackendだけを持つ。
+- [language.Parser](../internal/language/language.go)は全言語とも`*model.SourceUnit`を返す。Java・C#・TypeScript・Kotlin・PythonはTree-sitter、Goは標準`go/parser`を使い、構文エラー時はそのファイルを失敗として扱う。クラス図・package図ではプロジェクトをコンパイルしない。Kotlinのpackage／import解決はJavaの解決器を言語ごとの索引で共用する。C#・TypeScript・Kotlinはsequenceのbackendだけを持ち、activity／stateのbackendは持たない。Kotlinのsequenceは呼び出しを束縛した後に精度ゲートを通し、オーバーロード・拡張関数・nullable・ジェネリクス・SAM・`super`・委譲の規則を完全には証明できない呼び出しを候補付きの未解決に落とす。
 - [langspec.Spec](../internal/language/langspec/langspec.go)は言語ごとの静的な事実（名前、表示名、拡張子と除外接尾辞、project marker、module file、package区切り、構造的なinterface実装の有無、C#型namespaceの有無、多重度`0..1`を表すnullable接尾辞、ファイル単位の名前空間（`FileScopedNames`）、親型の入れ子型が型本体から見えるか（`InheritsMemberTypes`）、組み込み型と多重度・null許容unionの型名、暗黙のon-demand import）を持つ。parserを持たない関係解析・package graph・component・PlantUML・Git／watchの入力選択・設定は、言語名や拡張子を直接比較せずこれを参照する。JavaとGoは互換性のため組み込み型と多重度の表を共有している。
 - TypeScriptはファイルがmoduleで、packageはディレクトリ。型の完全名は`Type.Module`（ファイル）を含み、同じディレクトリの同名型を区別する。`BindContext`がimport指定子を解析対象のファイルパス（`Import.Path`）へ束縛し、`Parser.Link`が同じsnapshotの全unitを使って再export・default export・namespace import・単純aliasをたどった名前の束縛を各型の`Imports`へ置く。クラスresolverとpackage graphはこの束縛と自ファイルの宣言だけを使い、同じディレクトリの宣言を暗黙に参照しない。
 - [model.SourceUnit](../internal/model/source.go)は言語、内容SHA-256、ファイル範囲、package節、ファイルごとのimport、型、構文上の診断を保持する。型0件のファイルも残る。AST・ソース本文は保存しない。`SourceSpan`は物理UTF-8バイト位置の半開区間で、行・byte列は1始まり。型・メンバーは開始ファイル／行が中心で、完全な宣言終端spanはまだない。
@@ -83,7 +84,7 @@ flowchart TD
 | クラスメソッド | 宣言配列、引数型を含む説明用signature、元位置 | 独立した永続symbol IDはない。overloadの証拠はsignature・位置で区別するが、任意の構造差分用IDとして流用しない |
 | 型関係 | from／to／kind／label／multiplicityの組 | 同じ辺の根拠を別配列で保持する。辺数・根拠数・import宣言数は異なる。位置を辺IDへ混ぜない |
 | package | `PackageID{Language, Context, Name}` | ContextはGoのmodule／root、Javaの解析source root。物理rootの移動や別snapshotではcallerによる文脈の対応付けが必要 |
-| callable | backendが作る`context::selector`。selectorは完全名と引数型を含む | Goはpackage context、Java・C#・TypeScriptはsource root。overloadを区別するが、ソースの移動やシグネチャ変更をまたぐ永続IDではない。重複宣言には診断がある |
+| callable | backendが作る`context::selector`。selectorは完全名と引数型を含む | Goはpackage context、Java・C#・TypeScript・Kotlinはsource root。overloadを区別するが、ソースの移動やシグネチャ変更をまたぐ永続IDではない。重複宣言には診断がある |
 | activity | 選択callable＋そのgraph内の整数node ID | 別graph／編集前後でのnode ID一致を保証しない |
 | component | 明示boundary名、または文脈付きPackageID | 所有関係は設定で定義する。ソースだけから実行時サービスを推定しない |
 | deployment | kind／namespace／nameと宣言出典 | manifestの宣言上の同一性で、稼働中の実体や到達性の証明ではない |
