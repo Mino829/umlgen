@@ -229,6 +229,10 @@ func writeType(b *strings.Builder, t model.Type, alias, indent string, opts Opti
 			if !m.Constructor && m.ReturnType != "" {
 				b.WriteString(typeSuffix(m.ReturnType))
 			}
+			if m.TypeConstraints != "" {
+				b.WriteByte(' ')
+				b.WriteString(packageText(m.TypeConstraints))
+			}
 			b.WriteByte('\n')
 		}
 	}
@@ -270,7 +274,10 @@ func typeSuffix(typeText string) string {
 // numeric character reference instead.
 func typeDisplayText(t model.Type) string {
 	name := t.DisplayName()
-	if parameters := t.TypeParameters; len(parameters) >= 2 && parameters[0] == '<' && parameters[len(parameters)-1] == '>' {
+	if t.TypeConstraints != "" {
+		// The trailing clause makes the generic list part of the literal label.
+		name += " " + t.TypeConstraints
+	} else if parameters := t.TypeParameters; len(parameters) >= 2 && parameters[0] == '<' && parameters[len(parameters)-1] == '>' {
 		return packageText(strings.TrimSuffix(name, parameters)) + "<" + packageText(parameters[1:len(parameters)-1]) + ">"
 	}
 	text := packageText(name)

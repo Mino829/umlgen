@@ -170,6 +170,8 @@ type Type struct {
 	// starts with Module so equal names in sibling files stay distinct. A
 	// TypeScript alias records a plain `type X = Y` target in Extends.
 	Module string `json:"-"`
+	// TypeConstraints is a trailing generic constraint clause, including its keyword. Display only.
+	TypeConstraints string `json:",omitempty"`
 }
 
 func (t Type) QualifiedName() string {
@@ -278,6 +280,8 @@ type Method struct {
 	// bounds included and delimiters in the language's spelling (<T extends
 	// Base>, [T]); it is empty for a method without any. Display only.
 	TypeParameters string `json:",omitempty"`
+	// TypeConstraints is a trailing generic constraint clause, including its keyword. Display only.
+	TypeConstraints string `json:",omitempty"`
 	// ReturnReferenceText overrides ReturnType only for relationship extraction.
 	ReturnReferenceText string `json:",omitempty"`
 	// Overloads carry additional relationship evidence, not displayed members.
