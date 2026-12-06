@@ -92,7 +92,7 @@ class Service {
 		diagram := packageCLIRead(t, output)
 		for _, want := range []string{
 			"-direct: Alias\n", "+qualified: domain<U+002E>Item\n", "+generic: Box\n", "+explicit: Box\n",
-			"+declared: Alias\n", "+missing\n", "+lower\n", "+factory\n", "+chained\n",
+			"+declared: Alias\n", "+missing\n", "+lower\n", "+factory: Item\n", "+chained\n",
 			`T_app_Service --> "1" T_domain_Item : field direct`,
 			`T_app_Service --> "1" T_domain_Item : field qualified`,
 			`T_app_Service --> "1" T_domain_Box : field generic`,
@@ -105,6 +105,7 @@ class Service {
 		for _, want := range []string{
 			"Inferred property direct: constructor call Alias references domain.Item.",
 			"Inferred property qualified: constructor call domain.Item references domain.Item.",
+			"Inferred property factory: call Factory.Create returns Item, referencing domain.Item.",
 			"Field declared holds a value of declared type Alias, referencing domain.Item.",
 		} {
 			if !strings.Contains(result.stdout, want) {
@@ -119,6 +120,114 @@ class Service {
 		for _, field := range []string{"generic", "explicit"} {
 			if unwanted := `T_app_Service --> "1" T_domain_Item : field ` + field; strings.Contains(diagram, unwanted) {
 				t.Errorf("unexpected generic argument relation %q:\n%s", unwanted, diagram)
+			}
+		}
+	}
+}
+
+func TestKotlinCallablePropertyInference(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("UMLGEN_CACHE_DIR", filepath.Join(root, "cache"))
+	packageCLIWrite(t, filepath.Join(root, "Domain.kt"), `package domain
+class Column<T>
+class EntityID<T>
+object Cities
+open class Table {
+    protected fun varchar(name: String, size: Int): Column<String> = TODO()
+    fun reference(name: String, target: Cities): Column<EntityID<Int>> = TODO()
+    fun same(value: String): Column<String> = TODO()
+    fun same(value: Int): Column<String> = TODO()
+    fun ambiguous(value: String): Column<String> = TODO()
+    fun ambiguous(value: Int): EntityID<Int> = TODO()
+    fun mixed(value: String): Column<String> = TODO()
+    fun mixed(value: Int) = EntityID<Int>()
+    fun <T> genericColumn(value: T): Column<T> = TODO()
+    fun <T> independent(value: T): Column<String> = TODO()
+    private fun hidden(): Column<String> = TODO()
+}
+open class IntEntity(id: EntityID<Int>)
+class School { companion object }
+object Students { val school: Column<Int> = TODO() }
+open class SchoolGetter {
+    operator fun getValue(owner: Any?, property: Any): School? = TODO()
+    operator fun setValue(owner: Any?, property: Any, value: School?) {}
+}
+class SchoolDelegate : SchoolGetter()
+class GenericDelegate<T> {
+    operator fun getValue(owner: Any?, property: Any): T = TODO()
+}
+class NoGetter
+infix fun School.Companion.referencedOn(column: Column<Int>): SchoolDelegate = TODO()
+fun schoolDelegate(): SchoolDelegate = TODO()
+fun genericDelegate(): GenericDelegate<School> = TODO()
+fun noGetter(): NoGetter = TODO()
+class Factory {
+    companion object { fun create(): List<School> = TODO() }
+}
+`)
+	packageCLIWrite(t, filepath.Join(root, "Root.kt"), `class School
+fun rootSchool(): School = TODO()
+`)
+	packageCLIWrite(t, filepath.Join(root, "App.kt"), `package app
+import domain.*
+import domain.schoolDelegate as delegate
+import rootSchool
+class School
+object Users : Table() {
+    val name = varchar("name", 50)
+    val city = reference("city", Cities)
+    val agree = same(1)
+    val conflict = ambiguous(1)
+    val implicit = mixed(1)
+    val generic = genericColumn("value")
+    val independent = independent("value")
+    val inaccessible = hidden()
+    val many = Factory.create()
+    val fromRoot = rootSchool()
+}
+class Student(id: EntityID<Int>) : IntEntity(id) {
+    var school by domain.School referencedOn Students.school
+    val regular by delegate()
+    val dependent by genericDelegate()
+    val missing by noGetter()
+    val explicit: School = TODO()
+}
+`)
+	output := filepath.Join(root, "class.puml")
+	for range 2 { // Both fresh and cached signatures must retain declaration scope.
+		result := packageCLISuccess(t, "class", root, "--language", "kotlin", "--explain", "--show-relation-labels", "-o", output)
+		if result.stderr != "" {
+			t.Fatal(result.stderr)
+		}
+		diagram := packageCLIRead(t, output)
+		for _, want := range []string{
+			`T_app_Users --> "1" T_domain_Column : field name`,
+			`T_app_Users --> "1" T_domain_Column : field city`,
+			`T_app_Users --> "1" T_domain_EntityID : field city`,
+			`T_app_Users --> "1" T_domain_Column : field agree`,
+			`T_app_Users --> "1" T_domain_Column : field independent`,
+			`T_app_Users --> "*" T_domain_School : field many`,
+			`T_app_Users --> "1" T_School : field fromRoot`,
+			`T_app_Student --> "0..1" T_domain_School : field school`,
+			`T_app_Student --> "0..1" T_domain_School : field regular`,
+			`T_app_Student --> "1" T_app_School : field explicit`,
+		} {
+			if !strings.Contains(diagram, want) {
+				t.Errorf("diagram lacks %q:\n%s", want, diagram)
+			}
+		}
+		for _, name := range []string{"conflict", "implicit", "generic", "inaccessible", "dependent", "missing"} {
+			if !strings.Contains(diagram, "+"+name+"\n") {
+				t.Errorf("%s should have no inferred type:\n%s", name, diagram)
+			}
+		}
+		for _, want := range []string{
+			"Inferred property name: call varchar returns Column<String>, referencing domain.Column.",
+			"Inferred property school: getValue on the delegate from domain.School referencedOn returns School?, referencing domain.School.",
+			"Inferred property regular: getValue on the delegate from delegate returns School?, referencing domain.School.",
+		} {
+			if !strings.Contains(result.stdout, want) {
+				t.Errorf("explanation lacks %q:\n%s", want, result.stdout)
 			}
 		}
 	}

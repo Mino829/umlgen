@@ -157,6 +157,20 @@ func reason(relation relations.Relation, evidence relations.Evidence) string {
 	case relations.Field:
 		if evidence.Inferred {
 			if evidence.Language == "kotlin" {
+				if call := evidence.Initializer; call != nil {
+					name := call.Name
+					if call.Receiver != "" {
+						separator := "."
+						if call.Infix {
+							separator = " "
+						}
+						name = call.Receiver + separator + name
+					}
+					if call.Delegated {
+						return fmt.Sprintf("Inferred property %s: getValue on the delegate from %s returns %s, referencing %s.", member, name, typeName, relation.To)
+					}
+					return fmt.Sprintf("Inferred property %s: call %s returns %s, referencing %s.", member, name, typeName, relation.To)
+				}
 				return fmt.Sprintf("Inferred property %s: constructor call %s references %s. This is syntactic inference from the initializer, not a declared type.", member, typeName, relation.To)
 			}
 			return fmt.Sprintf("Inferred attribute %s: assigned a %s value (a constructor call or an annotated parameter), referencing %s. This is syntactic inference from the assignment, not a declared annotation.", member, typeName, relation.To)

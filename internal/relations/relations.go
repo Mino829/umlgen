@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/Mino829/umlgen/internal/language/langspec"
 	"github.com/Mino829/umlgen/internal/model"
@@ -41,13 +42,14 @@ type Relation struct {
 
 // Evidence identifies a declaration responsible for a resolved relationship.
 type Evidence struct {
-	Member    string
-	Type      string
-	Source    string
-	Line      int
-	Inferred  bool
-	Language  string
-	OwnerKind model.TypeKind
+	Member      string
+	Type        string
+	Source      string
+	Line        int
+	Inferred    bool
+	Language    string
+	OwnerKind   model.TypeKind
+	Initializer *model.PropertyCall
 }
 
 type ReferenceStatus string
@@ -310,6 +312,11 @@ func (i *Index) inheritedMember(typeName, reference string, has func(string) boo
 		}
 	}
 	return "", false
+}
+
+// DirectSupertypes returns the resolved parents of a type. Do not modify the slice.
+func (i *Index) DirectSupertypes(typeName string) []string {
+	return i.resolvedSupertypes(typeName)
 }
 
 // resolvedSupertypes resolves the parents of the analysed type typeName from
@@ -591,7 +598,17 @@ func build(types, known []model.Type, explain bool, resolve func(model.Type, str
 			From: owner.QualifiedName(), Kind: kind, Reference: name, lookupName: lookup,
 			Evidence: evidence, Status: StatusUnresolved,
 		}
-		if target, ok := knownResolve(owner, ref, kind, evidence.Inferred); ok {
+		if evidence.Initializer != nil {
+			// Callable inference already bound names in the signature's scope.
+			// Only report bound targets omitted from the selected diagram.
+			if aliases == nil {
+				return
+			}
+			if _, ok := aliases.Type(ref); !ok {
+				return
+			}
+			diagnostic.Target, diagnostic.Status = ref, StatusOutsideDiagram
+		} else if target, ok := knownResolve(owner, ref, kind, evidence.Inferred); ok {
 			diagnostic.Target = target
 			diagnostic.Status = StatusOutsideDiagram
 		} else if target, ok := aliases.Alias(owner, ref, kind); ok {
@@ -713,7 +730,7 @@ func build(types, known []model.Type, explain bool, resolve func(model.Type, str
 			}
 		}
 		for n, ref := range located {
-			typeParameter := isTypeParameter(owner, ref.name)
+			typeParameter := evidence.Initializer == nil && isTypeParameter(owner, ref.name)
 			if typeParameter && !typeParameters {
 				continue
 			}
@@ -725,7 +742,14 @@ func build(types, known []model.Type, explain bool, resolve func(model.Type, str
 				// to nothing and stays unrelated.
 				lookupOwner.TypeParameterNames = slices.DeleteFunc(slices.Clone(owner.TypeParameterNames), func(name string) bool { return name == ref.name })
 			}
-			target, ok := resolve(lookupOwner, ref.name, kind, evidence.Inferred)
+			var target string
+			var ok bool
+			if evidence.Initializer != nil && index != nil {
+				_, ok = index.Type(ref.name)
+				target = ref.name
+			} else {
+				target, ok = resolve(lookupOwner, ref.name, kind, evidence.Inferred)
+			}
 			if !ok {
 				if !typeParameter {
 					diagnose(owner, language, ref.name, kind, evidence)
@@ -793,9 +817,11 @@ func build(types, known []model.Type, explain bool, resolve func(model.Type, str
 				// An index signature maps any number of keys to its value type.
 				forced = "*"
 			}
-			add(t, language, field.TypeReferenceText, Field, field.Name, forced, false, Evidence{
-				Member: field.Name, Type: field.Type, Source: field.Source, Line: field.Line, Inferred: field.Inferred,
-			})
+			evidence := Evidence{Member: field.Name, Type: field.Type, Source: field.Source, Line: field.Line, Inferred: field.Inferred}
+			if field.Inferred {
+				evidence.Initializer = field.InitializerCall
+			}
+			add(t, language, field.TypeReferenceText, Field, field.Name, forced, false, evidence)
 		}
 		for method := range t.MethodSignatures {
 			methodOwner := t
@@ -895,6 +921,40 @@ func extractReferences(language *langspec.Spec, text string, imports []model.Imp
 		result = append(result, reference.name)
 	}
 	return result
+}
+
+// BindKotlinReturn binds an explicit non-generic return to its declaration's
+// scope before the type is used in a different file. Unbound names do not
+// become references in the caller; standard collections retain multiplicity.
+func (i *Index) BindKotlinReturn(owner model.Type, text string) (string, bool) {
+	if text == "" {
+		return "", false
+	}
+	runes := []rune(text)
+	var bound strings.Builder
+	start := 0
+	for _, ref := range scanReferences(langspec.Kotlin, runes, 0, nil, nil) {
+		if isTypeParameter(owner, ref.name) {
+			return "", false
+		}
+		bound.WriteString(string(runes[start:ref.at]))
+		if target, ok := i.Resolve(owner, ref.name, Return); ok {
+			bound.WriteString(target)
+		} else if name := bare(ref.name); langspec.Kotlin.IsCollectionType(name) {
+			// Keep the collection's simple name for the multiplicity painter,
+			// under a prefix that cannot be an analysed Kotlin package.
+			bound.WriteString("$unbound.")
+			bound.WriteString(name)
+		} else {
+			bound.WriteByte(' ')
+		}
+		start = ref.at + utf8.RuneCountInString(ref.name)
+	}
+	if start == 0 {
+		return text, true
+	}
+	bound.WriteString(string(runes[start:]))
+	return bound.String(), true
 }
 
 // scanned is a type name found in a declared type and the rune position of
