@@ -55,8 +55,10 @@ package "shop<U+002F>src<U+002F>ui" as P_4 {
   T_shop_src_services_order_service_OrderService ..> "1" T_shop_src_services_repository_Repository : parameter OrderService<U+0028>orders<U+0029>
   T_shop_src_services_order_service_OrderService ..> "1" T_shop_src_shared_clock_SystemClock : parameter OrderService<U+0028>clock<U+0029>
   T_shop_src_shared_entity_Auditable <|.. T_shop_src_domain_customer_Customer
+  T_shop_src_shared_entity_Entity ..> "0..1" T_shop_src_shared_entity_Entity : parameter equals<U+0028>other<U+0029>
   T_shop_src_shared_entity_Entity <|-- T_shop_src_domain_customer_Customer
   T_shop_src_shared_entity_Entity <|-- T_shop_src_domain_order_Order
+  T_shop_src_ui_OrderView_OrderView ..> T_shop_src_ui_OrderView_Props : React<U+002E>Component
   T_shop_src_ui_OrderView_Props --> "0..1" T_shop_src_services_order_service_OrderService : field service
   T_shop_src_ui_OrderView_Props --> "1" T_shop_src_domain_order_Order : field order
 

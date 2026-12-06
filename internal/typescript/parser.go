@@ -20,7 +20,7 @@ import (
 )
 
 // SchemaVersion identifies the persisted TypeScript source-unit syntax model.
-const SchemaVersion = "typescript-tree-sitter-v7"
+const SchemaVersion = "typescript-tree-sitter-v8"
 
 // ParseFile parses a TypeScript or TSX file.
 func ParseFile(path string) (*model.SourceUnit, error) {
@@ -764,6 +764,7 @@ func (p *fileParser) method(t *model.Type, member *sitter.Node, visibility model
 	}
 	m.TypeParameterNames = t.TypeParameterNames
 	if parameters := member.ChildByFieldName("type_parameters"); parameters != nil {
+		m.TypeParameters = compact(parameters.Utf8Text(p.written))
 		m.TypeParameterNames = append(append([]string(nil), t.TypeParameterNames...), p.typeParameterNames(parameters)...)
 	}
 	return m

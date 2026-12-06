@@ -19,11 +19,15 @@ const (
 	Field          Kind = "field"
 	Parameter      Kind = "parameter"
 	Return         Kind = "return"
+	// SupertypeArgument is a dependency on an analysed type named in the type
+	// arguments of a supertype, such as Cmd in IHandler<Cmd>. Its label is
+	// the supertype's name.
+	SupertypeArgument Kind = "supertype-argument"
 )
 
 // IsParent reports whether this reference appears in a type's parent list.
 func (k Kind) IsParent() bool {
-	return k == Inheritance || k == Implementation
+	return k == Inheritance || k == Implementation || k == SupertypeArgument
 }
 
 type Relation struct {
@@ -618,55 +622,115 @@ func build(types, known []model.Type, explain bool, resolve func(model.Type, str
 		unique[key] = r
 	}
 	collections := make(map[string]bool)
-	add := func(owner model.Type, language *langspec.Spec, refText string, kind Kind, label, multiplicity string, evidence Evidence) {
+	// An analysed type deriving from a collection type, such as
+	// ObservableCollectionEx<T> : ObservableCollection<T>, holds many of its
+	// type arguments; the spelling cannot show that, and the relation to the
+	// container itself stays single.
+	derivedCollection := func(owner model.Type, text string) bool {
+		return aliases != nil && aliases.collection(owner, text, collections)
+	}
+	// add relates owner to each reference in a declared type. Every reference
+	// takes its multiplicity from its own position in the type; forced, when
+	// not empty, overrides it. A supertype's references are those in its type
+	// arguments and carry no multiplicity; with typeParameters set they may
+	// name a type that shadows one of owner's type parameters.
+	add := func(owner model.Type, language *langspec.Spec, refText string, kind Kind, label, forced string, typeParameters bool, evidence Evidence) {
 		if explain {
 			evidence = locateEvidence(owner, evidence)
 		}
 		if refText == "" {
 			refText = evidence.Type
 		}
-		refs := extractReferences(language, refText, owner.Imports)
-		if expand != nil {
+		text := []rune(refText)
+		located := scanReferences(language, text, 0, owner.Imports, nil)
+		if kind == SupertypeArgument {
+			// Only the names inside the type arguments count; the supertype
+			// itself, before them, has its own relation.
+			start := typeArgumentsStart(text)
+			if start < 0 {
+				return
+			}
+			located = slices.DeleteFunc(located, func(ref scanned) bool { return ref.at < start })
+		}
+		multiplicities := make([]string, len(located))
+		switch {
+		case kind == SupertypeArgument:
+		case forced != "":
+			for n := range multiplicities {
+				multiplicities[n] = forced
+			}
+		case refText == evidence.Type:
+			painted := referenceMultiplicities(language, text, func(reference string) bool { return derivedCollection(owner, reference) })
+			for n, ref := range located {
+				multiplicities[n] = painted[ref.at]
+			}
+		default:
+			// The reference text is the declared type as the parser masked or
+			// completed it, such as TypeScript's ": Foo[]" for "Foo[] |
+			// undefined". References take their position in the reference
+			// text; what only the declared type adds (the optional marker)
+			// applies to all of them.
+			offset := 0
+			for offset < len(text) && (unicode.IsSpace(text[offset]) || text[offset] == ':') {
+				offset++
+			}
+			body := text[offset:]
+			painted := referenceMultiplicities(language, body, func(reference string) bool { return derivedCollection(owner, reference) })
+			_, nullable := nullableUnion(language, evidence.Type)
+			for n, ref := range located {
+				multiplicities[n] = painted[ref.at-offset]
+				if nullable && multiplicities[n] == "1" {
+					multiplicities[n] = "0..1"
+				}
+			}
+		}
+		if expand != nil && kind != SupertypeArgument {
 			// A using alias stands for its target: the target's type arguments
-			// are references too, and an alias naming the whole type gives
-			// the target's multiplicity, as Orders does for List<Order>.
-			for n, ref := range refs {
-				expanded, ok := expand(owner, ref)
+			// are references too, and the alias takes the target's own
+			// multiplicity, as Orders does for List<Order>.
+			for n, ref := range located {
+				expanded, ok := expand(owner, ref.name)
 				if !ok {
 					continue
 				}
-				refs = append(refs, AliasArguments(language, expanded)...)
-				if n == 0 && strings.HasPrefix(evidence.Type, ref) {
-					multiplicity = Multiplicity(language, expanded+evidence.Type[len(ref):])
+				target := []rune(expanded)
+				inner := scanReferences(language, target, 0, nil, nil)
+				if len(inner) == 0 {
+					continue
+				}
+				painted := referenceMultiplicities(language, target, func(reference string) bool { return derivedCollection(owner, reference) })
+				if inner[0].name == LookupName(language, expanded) {
+					multiplicities[n] = combineMultiplicity(multiplicities[n], painted[inner[0].at])
+					inner = inner[1:]
+				}
+				for _, argument := range inner {
+					if language.IsBuiltinType(bare(argument.name)) {
+						continue
+					}
+					located = append(located, scanned{argument.name, 0})
+					multiplicities = append(multiplicities, combineMultiplicity(multiplicities[n], painted[argument.at]))
 				}
 			}
 		}
-		// An analysed type deriving from a collection type, such as
-		// ObservableCollectionEx<T> : ObservableCollection<T>, holds many of
-		// its type arguments; the spelling cannot show that, and the
-		// relation to the container itself stays single.
-		elements := multiplicity
-		if multiplicity == "1" && len(refs) > 1 && aliases != nil && aliases.collection(owner, evidence.Type, collections) {
-			elements = "*"
-		}
-		for n, ref := range refs {
-			if isTypeParameter(owner, ref) {
+		for n, ref := range located {
+			typeParameter := isTypeParameter(owner, ref.name)
+			if typeParameter && !typeParameters {
 				continue
 			}
-			target, ok := resolve(owner, ref, kind, evidence.Inferred)
+			target, ok := resolve(owner, ref.name, kind, evidence.Inferred)
 			if !ok {
-				diagnose(owner, language, ref, kind, evidence)
+				if !typeParameter {
+					diagnose(owner, language, ref.name, kind, evidence)
+				}
 				continue
 			}
-			if target == owner.QualifiedName() {
+			// A supertype that names itself in its own type arguments, as
+			// IComparable<Self> does, relates to nothing new.
+			if kind == SupertypeArgument && target == owner.QualifiedName() {
 				continue
 			}
-			capture(owner, language, ref, target, kind, evidence)
-			relation := Relation{From: owner.QualifiedName(), To: target, Kind: kind, Label: label, Multiplicity: multiplicity}
-			if n > 0 {
-				relation.Multiplicity = elements
-			}
-			store(relation, evidence)
+			capture(owner, language, ref.name, target, kind, evidence)
+			store(Relation{From: owner.QualifiedName(), To: target, Kind: kind, Label: label, Multiplicity: multiplicities[n]}, evidence)
 		}
 	}
 	for _, t := range types {
@@ -703,10 +767,20 @@ func build(types, known []model.Type, explain bool, resolve func(model.Type, str
 				} else if !ok {
 					diagnose(t, language, parent.Name, parents.kind, evidence)
 				}
+				if !parent.Inferred {
+					add(t, language, parent.Name, SupertypeArgument, Base(parent.Name), "", false, Evidence{
+						Type: parent.Name, Source: parent.Source, Line: parent.Line,
+					})
+				}
 			}
 		}
+		for _, parent := range t.GenericBases {
+			add(t, language, parent.Name, SupertypeArgument, Base(parent.Name), "", true, Evidence{
+				Type: parent.Name, Source: parent.Source, Line: parent.Line,
+			})
+		}
 		for _, field := range t.Fields {
-			add(t, language, field.TypeReferenceText, Field, field.Name, Multiplicity(language, field.Type), Evidence{
+			add(t, language, field.TypeReferenceText, Field, field.Name, "", false, Evidence{
 				Member: field.Name, Type: field.Type, Source: field.Source, Line: field.Line, Inferred: field.Inferred,
 			})
 		}
@@ -732,19 +806,19 @@ func build(types, known []model.Type, explain bool, resolve func(model.Type, str
 				if explain {
 					parameterMember = parameter.Name + " of " + member
 				}
-				multiplicity := Multiplicity(language, parameter.Type)
+				forced := ""
 				if base := Base(parameter.Type); language == langspec.Python && strings.HasPrefix(parameter.Name, "*") && base[strings.LastIndexByte(base, '.')+1:] != "Unpack" {
 					// *args and **kwargs annotate each of any number of values,
 					// like a Kotlin vararg or a Java X... parameter; **kwargs:
 					// Unpack[T] (PEP 692) is one T.
-					multiplicity = "*"
+					forced = "*"
 				}
-				add(methodOwner, language, parameter.TypeReferenceText, Parameter, method.Name+"("+parameter.Name+")", multiplicity, Evidence{
+				add(methodOwner, language, parameter.TypeReferenceText, Parameter, method.Name+"("+parameter.Name+")", forced, false, Evidence{
 					Member: parameterMember, Type: parameter.Type, Source: method.Source, Line: parameter.Line,
 				})
 			}
 			if !method.Constructor {
-				add(methodOwner, language, method.ReturnReferenceText, Return, method.Name, Multiplicity(language, method.ReturnType), Evidence{
+				add(methodOwner, language, method.ReturnReferenceText, Return, method.Name, "", false, Evidence{
 					Member: member, Type: method.ReturnType, Source: method.Source, Line: method.Line,
 				})
 			}
@@ -796,8 +870,24 @@ func locateEvidence(owner model.Type, evidence Evidence) Evidence {
 // In languages with GenericArity, names with type arguments carry their
 // arity suffix so the resolver can distinguish otherwise identical names.
 func extractReferences(language *langspec.Spec, text string, imports []model.Import) []string {
-	runes := []rune(text)
 	var result []string
+	for _, reference := range scanReferences(language, []rune(text), 0, imports, nil) {
+		result = append(result, reference.name)
+	}
+	return result
+}
+
+// scanned is a type name found in a declared type and the rune position of
+// its first character in the whole text.
+type scanned struct {
+	name string
+	at   int
+}
+
+// scanReferences appends the references of runes to result, as
+// extractReferences names them. base is the position of runes[0] in the whole
+// text, so the positions of the references in type arguments stay absolute.
+func scanReferences(language *langspec.Spec, runes []rune, base int, imports []model.Import, result []scanned) []scanned {
 	for pos := 0; pos < len(runes); {
 		if language == langspec.Python && (runes[pos] == '\'' || runes[pos] == '"') {
 			pos = skipPythonString(runes, pos)
@@ -836,15 +926,15 @@ func extractReferences(language *langspec.Spec, text string, imports []model.Imp
 			continue
 		}
 		if language != nil && language.GenericArity {
-			var arguments []string
+			var arguments [][2]int
 			word, pos, arguments = genericName(runes, word, pos)
-			result = append(result, word)
+			result = append(result, scanned{word, base + start})
 			for _, list := range arguments {
-				result = append(result, extractReferences(language, list, imports)...)
+				result = scanReferences(language, runes[list[0]:list[1]], base+list[0], imports, result)
 			}
 			continue
 		}
-		result = append(result, word)
+		result = append(result, scanned{word, base + start})
 	}
 	return result
 }
@@ -862,10 +952,10 @@ func aliasQualifier(language *langspec.Spec, text []rune, pos int) bool {
 // GenericArity, over the type argument lists that follow it. A member type of
 // a generic type, Outer<T>.Inner, is qualified by the plain names of its
 // enclosing types, as its declaration is; the last name carries "`N" for its N
-// type arguments. It returns the name, the position after it and the contents
-// of its argument lists.
-func genericName(text []rune, name string, pos int) (string, int, []string) {
-	var arguments []string
+// type arguments. It returns the name, the position after it and the spans
+// of the contents of its argument lists in text.
+func genericName(text []rune, name string, pos int) (string, int, [][2]int) {
+	var arguments [][2]int
 	for {
 		open := skipSpaces(text, pos)
 		if open == len(text) || text[open] != '<' {
@@ -883,7 +973,7 @@ func genericName(text []rune, name string, pos int) (string, int, []string) {
 				}
 			}
 		}
-		arguments = append(arguments, string(text[open+1:end]))
+		arguments = append(arguments, [2]int{open + 1, end})
 		end = min(end+1, len(text))
 		if dot := skipSpaces(text, end); dot < len(text) && text[dot] == '.' {
 			start := skipSpaces(text, dot+1)

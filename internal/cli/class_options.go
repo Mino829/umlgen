@@ -153,6 +153,7 @@ func loadClassConfiguration(o classOptions, targets, diff bool) (classSettings, 
 		cfg.Relations.FieldDependency = enabled[relations.Field]
 		cfg.Relations.ParameterDependency = enabled[relations.Parameter]
 		cfg.Relations.ReturnDependency = enabled[relations.Return]
+		cfg.Relations.SupertypeArgumentDependency = enabled[relations.SupertypeArgument]
 	}
 	s.opts = plantuml.Options{
 		Title: o.title, ShowFields: cfg.Members.Fields, ShowMethods: cfg.Members.Methods,
@@ -164,6 +165,8 @@ func loadClassConfiguration(o classOptions, targets, diff bool) (classSettings, 
 		ShowRelationLabels: o.showRelationLabels,
 		PackageGrouping:    cfg.Layout.PackageGrouping, LayoutDirection: cfg.Layout.Direction,
 		SkinParams: cfg.Layout.SkinParams,
+
+		SupertypeArgumentDependency: cfg.Relations.SupertypeArgumentDependency,
 	}
 	return s, s.opts.ValidateLayout()
 }

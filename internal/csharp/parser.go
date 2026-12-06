@@ -666,7 +666,8 @@ func (p *fileParser) method(t *model.Type, node *sitter.Node) model.Method {
 		case "parameter_list", "bracketed_parameter_list":
 			parameters = child
 		case "type_parameter_list":
-			names, _ := typeParameters(child, p.source)
+			names, display := typeParameters(child, p.source)
+			m.TypeParameters = display
 			m.TypeParameterNames = append(slices.Clone(t.TypeParameterNames), names...)
 		}
 	}

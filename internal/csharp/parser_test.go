@@ -179,7 +179,7 @@ func TestNestedTypesSeeEnclosingTypeParameters(t *testing.T) {
 		edges = append(edges, relation.From+" -> "+relation.To+" "+relation.Multiplicity)
 	}
 	// Nested types are qualified by the plain name of their generic container.
-	want := []string{"Graphs.Tree.IVisitor -> Graphs.Tree.Node 1", "Graphs.Tree`1 -> Graphs.Tree.Node 1"}
+	want := []string{"Graphs.Tree.IVisitor -> Graphs.Tree.Node 1", "Graphs.Tree.Node -> Graphs.Tree.Node *", "Graphs.Tree`1 -> Graphs.Tree.Node 1"}
 	if !slices.Equal(edges, want) {
 		t.Fatalf("edges = %q", edges)
 	}

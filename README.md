@@ -457,7 +457,7 @@ diagrams:
 - `--external hide|show`の既定は`hide`。Goの外部import pathは識別できますが、存在・型・build互換性は未検証です。Javaで所有packageが分からないimportは未解決として残します。
 - `--cycles off|mark|only`の既定は`mark`。通常宣言／importで成立する循環と、推定実装を必要とする候補循環を区別します。循環は関係選択後・focus／外部非表示前の解析範囲で判定し、`off`では判定しません。凡例や同名packageの見出しに出すソースルート（context）は、実行時のカレントディレクトリからの相対パス（`.`など）で表示し、共有する図にローカルの絶対パスを含めません。
 - `--focus`は一意なcanonical package名を指定します。同名別文脈があれば、エラーに示す`絶対rootパス::package名`を使います。Javaは解析root、Goは最寄りのmodule root（moduleなしでは所在ディレクトリ）で区別します。`--depth 0`は指定packageだけです。`--external hide`では外部packageを経由して探索しないため、外部依存を共有するだけのpackageは表示されません。
-- `--relations inheritance,implementation,field,parameter,return`は型関係だけを絞ります。`imports`との併用は引数エラー、`both`ではimport宣言を消しません。
+- `--relations inheritance,implementation,field,parameter,return,supertype-argument`は型関係だけを絞ります。`imports`との併用は引数エラー、`both`ではimport宣言を消しません。
 - `--explain`は型／importの位置・hash・解析時のソース抜粋、失敗・未解決・既知の非表示対象、推定実装メソッド、表示前の循環範囲を説明します。通常図は変わらず、未指定時には詳細抜粋用のソース本文を保持しません。
 - YAMLのclass専用visibility／members／relations／package_grouping／classAttributeIconSizeはpackage図へ適用しません。class専用CLI flagは拒否します。package用skinparamは`linetype`／`shadowing`のみです。新しい`diagrams`内の未知キー・namespace・型も設定エラーです。
 
@@ -761,7 +761,7 @@ umlgen cache clean
 
 ## 関係の種類と多重度
 
-関係線を継承、実装、フィールド、引数、戻り値から選択できます。
+関係線を継承、実装、フィールド、引数、戻り値、上位型の型引数から選択できます。
 
 ```bash
 umlgen class ./src \
@@ -776,9 +776,18 @@ umlgen class ./src \
 - `field`
 - `parameter`
 - `return`
+- `supertype-argument`
 - `all`
 
 `List<User>`、`User[]`、Goの`[]User`や`map[string]User`、Pythonの`list[User]`は`*`、`Optional<User>`、Pythonの`Optional[User]`や`User | None`は`0..1`として関係線へ出力されます。解析対象で宣言したコレクションの派生型（`class Coll<T> extends ArrayList<T>`）を使う`Coll<User>`も、`User`への関係は`*`、`Coll`への関係は`1`です。
+
+多重度は型全体ではなく、参照ごとにその位置から決めます。既知のコレクション・Optional・ラッパーの内側は外側の`*`／`0..1`を引き継ぎますが、未知のジェネリック型は型引数ごとに中を調べます。Kotlinの`Pair<List<Item>, Int>`は`Item`が`*`、C#の`Task<Ok<IEnumerable<Item>>>`も`Item`が`*`です。TypeScriptの`Foo | Bar[]`は`Foo`が`1`・`Bar`が`*`、タプル`[Foo, Bar[]]`も同じです。C#のusingエイリアス（`Orders` = `List<Order>`）の展開と、コレクションを継承した独自型の型引数も、参照ごとに同じ規則で扱います。
+
+`supertype-argument`は、上位型の型引数が解析対象の型を指すとき（C#の`class Handler : IHandler<Cmd>`、Java／TypeScriptの`class Repo extends Base<User>`、Kotlinの`class A : Base<Item>()`、Pythonの`class A(Base[Item])`や`Generic[Item]`）に`Cmd`・`User`・`Item`への依存（`..>`）を引く関係の種類です。ラベルは上位型の名前（`IHandler`）で、多重度はありません。継承・実装そのものの関係は変わりません。上位型の型引数が自分自身（`IEquatable<Self>`）を指す場合は描きません。`--explain`と関係差分レポートにも出ます。
+
+自分自身の型を指すメンバー（`Command.commands []*Command`、`parent *Command`、`JsonObject.getAsJsonObject(): JsonObject`）は、UMLの自己関連として自分自身への関係線を引きます。多重度とラベルの規則は他の関係と同じです。継承・実装は対象外です。
+
+メソッド自身の型パラメーターは、境界を各言語の表記のまま残してメソッド名の直後に表示します（`+create<T>(gson: Gson, type: TypeToken<T>): TypeAdapter<T>`、TypeScriptの`<T extends ObjectLiteral>`、Kotlinの`fun <T>`、Pythonのpep 695 `def f[T]`）。Goのメソッドは型パラメーターを持ちません。
 
 ### 関係線の根拠を確認する
 
@@ -926,6 +935,7 @@ relations:
   field_dependency: true
   parameter_dependency: true
   return_dependency: true
+  supertype_argument_dependency: true
 
 layout:
   package_grouping: flat

@@ -72,6 +72,43 @@ func TestRelationshipDiffComparesCommittedDeclarationEvidence(t *testing.T) {
 	}
 }
 
+func TestSupertypeArgumentReportsAndFilters(t *testing.T) {
+	root := packageDiffRepo(t, "java")
+	path := filepath.Join(root, "Handler.java")
+	packageCLIWrite(t, path, "package review; interface IHandler<T> {} class Cmd {}\n")
+	base := packageDiffCommit(t, root, "without handler")
+	packageCLIWrite(t, path, "package review; interface IHandler<T> {} class Cmd {}\nclass Handler implements IHandler<Cmd> {}\n")
+	head := packageDiffCommit(t, root, "add handler")
+
+	flags := []string{"--language", "java", "--relations", "supertype-argument"}
+	class := append([]string{"class", root, "--explain", "--output", filepath.Join(t.TempDir(), "class.puml")}, flags...)
+	code, err, report, stderr := runRelationshipCLI(class...)
+	if code != exitOK || err != nil {
+		t.Fatalf("class explain: %d %v\n%s", code, err, stderr)
+	}
+	for _, want := range []string{
+		"review.Handler -> review.Cmd [supertype-argument, label=\"IHandler\"]\n",
+		"Supertype IHandler of review.Handler takes a type argument that references review.Cmd (declared supertype IHandler<Cmd>).",
+	} {
+		if !strings.Contains(report, want) {
+			t.Errorf("missing %q:\n%s", want, report)
+		}
+	}
+
+	args := []string{"diff", base + ".." + head, "--report", "relationships"}
+	code, err, report, stderr = runRelationshipCLI(append(args, flags...)...)
+	if code != exitOK || err != nil || !strings.Contains(report, "added review.Handler -> review.Cmd [supertype-argument] (evidence: 0 -> 1)") || strings.Contains(report, "[implementation]") {
+		t.Fatalf("filtered relationship report: %d %v\n%s\n%s", code, err, stderr, report)
+	}
+
+	config := filepath.Join(t.TempDir(), "umlgen.yml")
+	packageCLIWrite(t, config, "relations:\n  supertype_argument_dependency: false\n")
+	code, err, report, stderr = runRelationshipCLI(append(args, "--language", "java", "--config", config)...)
+	if code != exitOK || err != nil || !strings.Contains(report, "[implementation]") || strings.Contains(report, "[supertype-argument]") {
+		t.Fatalf("YAML-filtered relationship report: %d %v\n%s\n%s", code, err, stderr, report)
+	}
+}
+
 func TestRelationshipDiffDoesNotAssertUncertainRemovals(t *testing.T) {
 	root := packageDiffRepo(t, "java")
 	file := filepath.Join(root, "Owner.java")

@@ -96,6 +96,9 @@ type Config struct {
 		FieldDependency     bool `yaml:"field_dependency"`
 		ParameterDependency bool `yaml:"parameter_dependency"`
 		ReturnDependency    bool `yaml:"return_dependency"`
+		// SupertypeArgumentDependency selects the dependencies on the types
+		// named in the type arguments of a supertype.
+		SupertypeArgumentDependency bool `yaml:"supertype_argument_dependency"`
 	} `yaml:"relations"`
 	Layout struct {
 		PackageGrouping string            `yaml:"package_grouping"`
@@ -142,6 +145,7 @@ func Defaults() Config {
 	c.Relations.FieldDependency = true
 	c.Relations.ParameterDependency = true
 	c.Relations.ReturnDependency = true
+	c.Relations.SupertypeArgumentDependency = true
 	c.Layout.PackageGrouping = "flat"
 	c.Layout.Direction = "top-to-bottom"
 	c.Renderer.Type = "auto"
@@ -381,6 +385,7 @@ relations:
   field_dependency: true
   parameter_dependency: true
   return_dependency: true
+  supertype_argument_dependency: true
 
 layout:
   package_grouping: flat

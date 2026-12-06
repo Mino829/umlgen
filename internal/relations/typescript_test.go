@@ -71,9 +71,10 @@ func TestResolveFileScopedNamesUsesBindingsAndOwnFileOnly(t *testing.T) {
 	}
 	want := []string{
 		"app/models/b.Box -> app/models/b.Props 1",
+		"app/models/card.Card -> app/models/card.Card 1",
 		"app/models/card.Card -> app/models/user.User 0..1",
 	}
-	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("relations = %q, want %q", got, want)
 	}
 	unresolved := map[string]bool{}

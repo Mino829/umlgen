@@ -320,7 +320,7 @@ jobs:
               }
               if (values.has('--relations')) {
                 const relations = values.get('--relations').split(',').map(relation => relation.trim());
-                const allowedRelations = new Set(['inheritance', 'implementation', 'field', 'parameter', 'return']);
+                const allowedRelations = new Set(['inheritance', 'implementation', 'field', 'parameter', 'return', 'supertype-argument']);
                 if (!(relations.length === 1 && relations[0] === 'all') &&
                     (relations.some(relation => !allowedRelations.has(relation)) || new Set(relations).size !== relations.length)) {
                   fail('Review-filter relations must be unique allowed relation names, or all alone.');

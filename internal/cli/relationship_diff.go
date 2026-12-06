@@ -63,7 +63,7 @@ func runRelationshipDiff(rev string, args []string, inherited commonOptions, std
 	enabled := map[relations.Kind]bool{
 		relations.Inheritance: cfg.Relations.Inheritance, relations.Implementation: cfg.Relations.Implementation,
 		relations.Field: cfg.Relations.FieldDependency, relations.Parameter: cfg.Relations.ParameterDependency,
-		relations.Return: cfg.Relations.ReturnDependency,
+		relations.Return: cfg.Relations.ReturnDependency, relations.SupertypeArgument: cfg.Relations.SupertypeArgumentDependency,
 	}
 	if kinds != "" {
 		enabled, err = parseRelationKinds(kinds)

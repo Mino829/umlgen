@@ -120,7 +120,7 @@ func validateViewOptions(graph Graph, opts ViewOptions) error {
 
 func validViewRelationKind(kind relations.Kind) bool {
 	switch kind {
-	case relations.Inheritance, relations.Implementation, relations.Field, relations.Parameter, relations.Return:
+	case relations.Inheritance, relations.Implementation, relations.Field, relations.Parameter, relations.Return, relations.SupertypeArgument:
 		return true
 	default:
 		return false

@@ -105,8 +105,10 @@ package "Shop<U+002E>Infrastructure" as P_5 {
   T_Shop_Application_OrderService ..> "1" T_Shop_Domain_Order : parameter PlaceAsync<U+0028>order<U+0029>
   T_Shop_Application_Ports_Events_OrderPlaced --> "1" T_Shop_Domain_Order : field Order
   T_Shop_Application_Ports_Events_OrderPlaced ..> "1" T_Shop_Domain_Order : parameter OrderPlaced<U+0028>Order<U+0029>
+  T_Shop_Application_Ports_IOrderRepository ..> T_Shop_Domain_Order : IRepository
   T_Shop_Application_Ports_IOrderRepository <|.. T_Shop_Infrastructure_SqlOrderRepository
   T_Shop_Application_Ports_IRepository_1 <|-- T_Shop_Application_Ports_IOrderRepository
+  T_Shop_Catalog_Product --> "*" T_Shop_Catalog_Product : field Variants
   T_Shop_Catalog_Product --> "1" T_Shop_Domain_Money : field Price
   T_Shop_Domain_Customer --> "*" T_Shop_Domain_Address : field Addresses
   T_Shop_Domain_Customer --> "0..1" T_Shop_Domain_Address : field Billing
@@ -117,13 +119,16 @@ package "Shop<U+002E>Infrastructure" as P_5 {
   T_Shop_Domain_Order --> "0..1" T_Shop_Domain_Customer : field Customer
   T_Shop_Domain_Order --> "1" T_Shop_Domain_Money : field Total
   T_Shop_Domain_Order --> "1" T_Shop_Domain_OrderStatus : field Status
+  T_Shop_Domain_Order ..> "0..1" T_Shop_Domain_Order : parameter CompareTo<U+0028>other<U+0029>
   T_Shop_Domain_Order ..> "1" T_Shop_Domain_OrderLine : parameter Add<U+0028>line<U+0029>
   T_Shop_Domain_OrderLine --> "1" T_Shop_Catalog_Product : field Product
   T_Shop_Domain_OrderLine --> "1" T_Shop_Domain_Money : field Subtotal
   T_Shop_Domain_OrderLine ..> "1" T_Shop_Catalog_Product : parameter OrderLine<U+0028>Product<U+0029>
   T_Shop_Domain_Order_StatusChanged ..> "1" T_Shop_Domain_Order : parameter Invoke<U+0028>order<U+0029>
   T_Shop_Domain_Order_StatusChanged ..> "1" T_Shop_Domain_OrderStatus : parameter Invoke<U+0028>previous<U+0029>
+  T_Shop_Infrastructure_SqlOrderRepository --> "1" T_Shop_Infrastructure_SqlOrderRepository : field <U+005F>logger
   T_Shop_Infrastructure_SqlOrderRepository ..> "*" T_Shop_Domain_Order : returns ListAsync
   T_Shop_Infrastructure_SqlOrderRepository ..> "0..1" T_Shop_Domain_Order : returns FindAsync
+  T_Shop_Infrastructure_SqlOrderRepository ..> "1" T_Shop_Infrastructure_SqlOrderRepository : parameter SqlOrderRepository<U+0028>logger<U+0029>
 
 @enduml

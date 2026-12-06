@@ -186,8 +186,10 @@ func TestResolveDefaultPackageTypesOnlyFromDefaultPackage(t *testing.T) {
 	for _, r := range Analyze(Input{Types: types}, false).Relations {
 		got[r.From] = r.To
 	}
-	want := map[string]string{"com.acme.Tree": "com.acme.Tree.Node", "Graph": "Node"}
-	if len(got) != len(want) || got["com.acme.Tree"] != want["com.acme.Tree"] || got["Graph"] != want["Graph"] {
+	// Node.next names Node itself: a self-association.
+	want := map[string]string{"com.acme.Tree": "com.acme.Tree.Node", "Graph": "Node", "com.acme.Tree.Node": "com.acme.Tree.Node"}
+	if len(got) != len(want) || got["com.acme.Tree"] != want["com.acme.Tree"] || got["Graph"] != want["Graph"] ||
+		got["com.acme.Tree.Node"] != want["com.acme.Tree.Node"] {
 		t.Fatalf("relations = %#v, want %#v", got, want)
 	}
 }
