@@ -303,4 +303,5 @@ type Parameter struct {
 	Type              string
 	Line              int
 	TypeReferenceText string `json:",omitempty"`
+	Modifiers         string `json:",omitempty"` // Display only, in declaration order.
 }

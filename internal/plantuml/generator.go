@@ -229,11 +229,16 @@ func writeType(b *strings.Builder, t model.Type, alias, indent string, opts Opti
 			}
 			var params []string
 			for _, p := range m.Parameters {
+				var text string
 				if p.Name == "" {
-					params = append(params, packageText(p.Type))
+					text = packageText(p.Type)
 				} else {
-					params = append(params, packageText(p.Name)+typeSuffix(p.Type))
+					text = packageText(p.Name) + typeSuffix(p.Type)
 				}
+				if p.Modifiers != "" {
+					text = packageText(p.Modifiers) + " " + text
+				}
+				params = append(params, text)
 			}
 			showAbstract := m.Abstract && t.Kind != model.Interface && t.Kind != model.Annotation
 			fmt.Fprintf(b, "%s  %s%s%s%s%s(%s)", indent, memberModifier(m.Static, showAbstract), visibilitySymbol(m.Visibility), readonlyPrefix(m.Readonly), memberName(m.Receiver, m.Name), packageText(m.TypeParameters), strings.Join(params, ", "))

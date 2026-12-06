@@ -21,7 +21,7 @@ import (
 )
 
 // SchemaVersion identifies the persisted C# source-unit syntax model.
-const SchemaVersion = "csharp-tree-sitter-v8"
+const SchemaVersion = "csharp-tree-sitter-v9"
 
 // Diagnostic codes for syntax the parser records but does not apply.
 const (
@@ -747,29 +747,41 @@ func (p *fileParser) parameters(list *sitter.Node, signature *strings.Builder) [
 		return nil
 	}
 	var result []model.Parameter
-	add := func(name, typ, site *sitter.Node) {
-		typeName, reference := typeTexts(typ, p.source)
-		result = append(result, model.Parameter{Name: name.Utf8Text(p.source), Type: typeName, TypeReferenceText: reference, Line: line(site)})
-		if signature == nil {
-			return
+	add := func(name, typ, site *sitter.Node, modifiers string) {
+		if signature != nil {
+			signature.WriteByte(';')
 		}
-		signature.WriteByte(';')
 		if site.Kind() == "parameter" {
+			var display strings.Builder
 			for i := uint(0); i < site.NamedChildCount(); i++ {
-				if modifier := site.NamedChild(i); modifier.Kind() == "modifier" {
-					switch text := modifier.Utf8Text(p.source); text {
+				child := site.NamedChild(i)
+				if child.Kind() != "modifier" {
+					continue
+				}
+				text := child.Utf8Text(p.source)
+				if display.Len() != 0 {
+					display.WriteByte(' ')
+				}
+				display.WriteString(text)
+				if signature != nil {
+					switch text {
 					case "ref", "in", "out", "readonly":
 						signature.WriteString(text)
 						signature.WriteByte(' ')
 					}
 				}
 			}
+			modifiers = display.String()
 		}
-		// Tuple labels are display text, not part of a parameter's type identity.
-		if reference != "" {
-			signature.WriteString(reference)
-		} else {
-			signature.WriteString(typeName)
+		typeName, reference := typeTexts(typ, p.source)
+		result = append(result, model.Parameter{Name: name.Utf8Text(p.source), Type: typeName, TypeReferenceText: reference, Line: line(site), Modifiers: modifiers})
+		if signature != nil {
+			// Tuple labels are display text, not part of a parameter's type identity.
+			if reference != "" {
+				signature.WriteString(reference)
+			} else {
+				signature.WriteString(typeName)
+			}
 		}
 	}
 	var pendingType *sitter.Node
@@ -781,7 +793,7 @@ func (p *fileParser) parameters(list *sitter.Node, signature *strings.Builder) [
 			continue
 		case "name":
 			if pendingType != nil {
-				add(child, pendingType, pendingType)
+				add(child, pendingType, pendingType, "params")
 				pendingType = nil
 			}
 			continue
@@ -793,7 +805,7 @@ func (p *fileParser) parameters(list *sitter.Node, signature *strings.Builder) [
 		if name == nil || typ == nil {
 			continue
 		}
-		add(name, typ, child)
+		add(name, typ, child, "")
 	}
 	return result
 }
