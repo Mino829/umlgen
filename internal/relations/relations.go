@@ -280,7 +280,7 @@ func (i *Index) resolve(owner model.Type, reference string, kind Kind, has func(
 		if imported.Static || !imported.Wildcard {
 			continue
 		}
-		if candidate := imported.Name + "." + reference; has(candidate) {
+		if candidate := imported.WildcardTarget(reference); candidate != "" && has(candidate) {
 			return candidate, true
 		}
 	}
@@ -792,7 +792,7 @@ func build(types, known []model.Type, explain bool, resolve func(model.Type, str
 				Member: field.Name, Type: field.Type, Source: field.Source, Line: field.Line, Inferred: field.Inferred,
 			})
 		}
-		for _, method := range t.Methods {
+		for method := range t.MethodSignatures {
 			methodOwner := t
 			methodOwner.TypeParameterNames = method.TypeParameterNames
 			var member string

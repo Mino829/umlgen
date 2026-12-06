@@ -71,6 +71,24 @@ type Import struct {
 	// local reference and Name the declaration's qualified name; an external
 	// binding has an empty Path, the specifier as Name and Symbol as above.
 	Path string `json:"-"`
+	// PythonStar holds the linked bindings of a wildcard import from an analysed module.
+	PythonStar *PythonStarImport `json:"-"`
+}
+
+type PythonStarImport struct {
+	Bindings map[string]string
+}
+
+// WildcardTarget returns the qualified reference bound by this wildcard import.
+func (i Import) WildcardTarget(reference string) string {
+	if i.PythonStar == nil {
+		return i.Name + "." + reference
+	}
+	head, _, _ := strings.Cut(reference, ".")
+	if target := i.PythonStar.Bindings[head]; target != "" {
+		return target + reference[len(head):]
+	}
+	return ""
 }
 
 // AliasedImportName expands an explicit import alias at the head of a name.
@@ -169,6 +187,20 @@ func (t Type) QualifiedName() string {
 	return name
 }
 
+// MethodSignatures visits displayed methods and the overload signatures that contribute relations.
+func (t Type) MethodSignatures(yield func(Method) bool) {
+	for _, method := range t.Methods {
+		if !yield(method) {
+			return
+		}
+		for _, overload := range method.Overloads {
+			if !yield(overload) {
+				return
+			}
+		}
+	}
+}
+
 func (t Type) DisplayName() string {
 	parts := append([]string{}, t.Enclosing...)
 	parts = append(parts, t.Name)
@@ -203,9 +235,9 @@ type Field struct {
 	Type       string
 	Visibility Visibility
 	Static     bool
+	Abstract   bool   `json:",omitempty"`
 	Source     string `json:"-"`
 	Line       int
-	Abstract   bool   `json:",omitempty"`
 	Receiver   string `json:",omitempty"` // Extension receiver, used only for display.
 	// ConstructorCall is an untyped Kotlin property's initializer candidate.
 	// Finalization sets Type and Inferred only if this names an analysed class.
@@ -242,6 +274,8 @@ type Method struct {
 	TypeParameters string `json:",omitempty"`
 	// ReturnReferenceText overrides ReturnType only for relationship extraction.
 	ReturnReferenceText string `json:",omitempty"`
+	// Overloads carry additional relationship evidence, not displayed members.
+	Overloads []Method `json:",omitempty"`
 
 	PartialMember PartialMember `json:",omitzero"`
 }

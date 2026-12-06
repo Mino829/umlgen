@@ -46,6 +46,10 @@ type SourceUnit struct {
 	Types       []Type
 	Diagnostics []SourceDiagnostic
 	PackagePath string `json:"-"`
+
+	// PythonAll records a static __all__; nil means the exports are unknown.
+	PythonAll []string `json:",omitzero"`
+
 	// PackageContext is the transient Go module root, or the containing directory
 	// when no module exists; for C#, the project directory delimiting the
 	// file's compilation. The CLI carries Java source-root context separately.
@@ -95,9 +99,13 @@ func (u *SourceUnit) RebindPath(path string) {
 			t.Fields[j].Source = path
 		}
 		for j := range t.Methods {
-			t.Methods[j].Source = path
+			method := &t.Methods[j]
+			method.Source = path
 			if goSource {
-				t.Methods[j].GoImports = u.Imports
+				method.GoImports = u.Imports
+			}
+			for k := range method.Overloads {
+				method.Overloads[k].Source = path
 			}
 		}
 		for j := range t.Extends {

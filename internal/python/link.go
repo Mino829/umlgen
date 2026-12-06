@@ -35,7 +35,16 @@ func Link(units []*model.SourceUnit) {
 		}
 		var imports []model.Import
 		for n, imported := range unit.Imports {
-			if imported.Wildcard || imported.Name == "" || strings.HasPrefix(imported.Name, ".") {
+			if imported.Name == "" || strings.HasPrefix(imported.Name, ".") {
+				continue
+			}
+			if imported.Wildcard {
+				if source, _ := l.module(unit.PackageContext, imported.Name); source != nil {
+					if imports == nil {
+						imports = slices.Clone(unit.Imports)
+					}
+					imports[n].PythonStar = l.starBindings(source)
+				}
 				continue
 			}
 			name := l.follow(unit.PackageContext, imported.Name, 0)
@@ -75,6 +84,76 @@ type linker struct {
 	modules map[string][]*model.SourceUnit
 	// declared holds each unit's declarations by qualified name.
 	declared map[*model.SourceUnit]map[string]model.Type
+	stars    map[*model.SourceUnit]*model.PythonStarImport
+}
+
+func (l *linker) starBindings(unit *model.SourceUnit) *model.PythonStarImport {
+	if star := l.stars[unit]; star != nil {
+		return star
+	}
+	star := &model.PythonStarImport{Bindings: make(map[string]string, len(unit.PythonAll))}
+	bind := func(name string) {
+		candidate := unit.Package.Name + "." + name
+		target := l.follow(unit.PackageContext, candidate, 0)
+		if _, declared := l.declared[unit][candidate]; target != candidate || declared {
+			star.Bindings[name] = target
+		} else if _, analysed := l.module(unit.PackageContext, target); analysed {
+			star.Bindings[name] = target
+		}
+	}
+	if unit.PythonAll != nil {
+		for _, name := range unit.PythonAll {
+			bind(name)
+		}
+	} else {
+		names := make(map[string]bool)
+		l.collectExportNames(unit, names, make(map[*model.SourceUnit]bool))
+		for name := range names {
+			if exportsName(unit, name) {
+				bind(name)
+			}
+		}
+	}
+	if l.stars == nil {
+		l.stars = make(map[*model.SourceUnit]*model.PythonStarImport)
+	}
+	l.stars[unit] = star
+	return star
+}
+
+// collectExportNames gathers possible bindings; follow checks each re-export along its path.
+func (l *linker) collectExportNames(unit *model.SourceUnit, names map[string]bool, seen map[*model.SourceUnit]bool) {
+	if seen[unit] {
+		return
+	}
+	seen[unit] = true
+	if unit.PythonAll != nil {
+		for _, name := range unit.PythonAll {
+			names[name] = true
+		}
+		return
+	}
+	for _, typ := range unit.Types {
+		if len(typ.Enclosing) == 0 && exportsName(unit, typ.Name) {
+			names[typ.Name] = true
+		}
+	}
+	for _, imported := range unit.Imports {
+		if imported.Wildcard {
+			if source, _ := l.module(unit.PackageContext, imported.Name); source != nil {
+				l.collectExportNames(source, names, seen)
+			}
+		} else if name := boundName(imported); name != "" && exportsName(unit, name) {
+			names[name] = true
+		}
+	}
+}
+
+func exportsName(unit *model.SourceUnit, name string) bool {
+	if unit.PythonAll != nil {
+		return slices.Contains(unit.PythonAll, name)
+	}
+	return !strings.HasPrefix(name, "_")
 }
 
 // module returns the unit of the analysed module name, preferring context,
@@ -128,7 +207,7 @@ func (l *linker) follow(context, name string, depth int) string {
 			rest = "." + rest
 		}
 		for _, imported := range unit.Imports {
-			if imported.Wildcard || !binds(imported, head) {
+			if imported.Wildcard || boundName(imported) != head {
 				continue
 			}
 			if imported.Name == "" || strings.HasPrefix(imported.Name, ".") {
@@ -136,12 +215,12 @@ func (l *linker) follow(context, name string, depth int) string {
 			}
 			return l.follow(unit.PackageContext, imported.Name+rest, depth+1)
 		}
-		if strings.HasPrefix(head, "_") {
-			// A star import binds no private name without __all__.
-			return name
-		}
 		for _, imported := range unit.Imports {
-			if _, analysed := l.module(unit.PackageContext, imported.Name); !imported.Wildcard || !analysed {
+			if !imported.Wildcard {
+				continue
+			}
+			source, _ := l.module(unit.PackageContext, imported.Name)
+			if source == nil || !exportsName(source, head) {
 				continue
 			}
 			candidate := imported.Name + "." + member
@@ -167,13 +246,11 @@ func (l *linker) declaration(context, name string) (model.Type, bool) {
 	return model.Type{}, false
 }
 
-// binds reports whether a module-level import binds name: "from m import X"
-// and "import X" bind X, "from m import Y as X" and "import m as X" bind X.
-// The syntax model spells "import a.b" like "from a import b"; both bind b
-// here, as class relations resolve them.
-func binds(imported model.Import, name string) bool {
+// boundName returns the name bound by a non-wildcard import. The syntax model
+// spells "import a.b" like "from a import b"; both bind b here.
+func boundName(imported model.Import) string {
 	if imported.Alias != "" {
-		return imported.Alias == name
+		return imported.Alias
 	}
-	return lastSegment(imported.Name) == name
+	return lastSegment(imported.Name)
 }

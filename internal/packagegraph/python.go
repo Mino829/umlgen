@@ -126,8 +126,13 @@ func (i *resolverIndex) resolvePythonType(source Source, owner model.Type, refer
 		if !imported.Wildcard {
 			continue
 		}
-		if result, ok := i.pythonDeclaration(source, imported.Name+"."+reference); ok {
-			return result
+		if candidate := imported.WildcardTarget(reference); candidate != "" {
+			if result, ok := i.pythonDeclaration(source, candidate); ok {
+				return result
+			}
+			if imported.PythonStar != nil && !i.pythonNamespaceAnalyzed(candidate) {
+				return pythonExternal(source, candidate, candidate)
+			}
 		}
 		if i.pythonNamespaceAnalyzed(imported.Name) {
 			exhaustive = false
