@@ -213,6 +213,8 @@ type TypeReference struct {
 	Source   string `json:"-"`
 	Line     int
 	Inferred bool
+	// TypeArgumentReferenceText overrides Name for extracting type argument relationships.
+	TypeArgumentReferenceText string `json:",omitempty"`
 }
 
 // ImplementationMethod locates a method used by syntactic interface matching.

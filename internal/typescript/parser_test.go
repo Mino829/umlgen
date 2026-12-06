@@ -421,6 +421,48 @@ func TestAnnotationReferenceTextMasksBoundNames(t *testing.T) {
 	}
 }
 
+func TestMultilineTypeAnnotations(t *testing.T) {
+	unit := parse(t, "/p/types.ts", `
+interface Example {
+    load(): Promise<{
+        database: string // no explicit separator
+        nested: {
+            a: First,
+            b: Second
+            c: Third;
+        }
+        version: string
+    }>;
+    choice?:
+        | First
+        | Second;
+    callback: (
+        input: First,
+        other: Second, // trailing comma
+    ) => Third;
+    literal: "| First, )";
+}
+`)
+	example := typeNamed(t, unit, "Example")
+	if got, want := example.Methods[0].ReturnType, "Promise<{ database: string; nested: { a: First, b: Second; c: Third; }; version: string }>"; got != want {
+		t.Errorf("load return type = %q, want %q", got, want)
+	}
+	want := map[string]string{
+		"choice":   "First | Second | undefined",
+		"callback": "( input: First, other: Second ) => Third",
+		"literal":  `"| First, )"`,
+	}
+	for _, field := range example.Fields {
+		if field.Type != want[field.Name] {
+			t.Errorf("%s type = %q, want %q", field.Name, field.Type, want[field.Name])
+		}
+		delete(want, field.Name)
+	}
+	if len(want) != 0 {
+		t.Errorf("missing fields: %v", want)
+	}
+}
+
 func TestFinalizeDropsAliasesAndSorts(t *testing.T) {
 	types := []model.Type{
 		{Module: "p/b", Name: "B", Kind: model.Class},

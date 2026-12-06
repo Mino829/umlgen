@@ -101,6 +101,69 @@ export interface Events {
 	packageCLIRequireEdge(t, packageCLIRead(t, out), "app/service", "app/models", 3, 0)
 }
 
+func TestTypeScriptSupertypeArgumentMasking(t *testing.T) {
+	root := t.TempDir()
+	packageCLIWrite(t, filepath.Join(root, "package.json"), `{"name":"app"}`)
+	packageCLIWrite(t, filepath.Join(root, "types.ts"), `
+interface Base<T> {}
+class Parent<T> {}
+class Foo { x: string }
+class Actual {}
+interface A extends Base<Actual | 'Foo' | 'MissingTag'> {}
+class B extends Parent<{ Foo: Actual }> implements Base<(Foo: Actual) => Actual> {}
+interface C extends Base<Foo["x"]> {}
+`)
+	out := filepath.Join(t.TempDir(), "class.puml")
+	result := packageCLISuccess(t, "class", root, "--language", "typescript", "--no-cache", "--explain", "-o", out)
+	for _, want := range []string{
+		`A -> app/types.Base [inheritance]`,
+		`A -> app/types.Actual [supertype-argument, label="Base"`,
+		`B -> app/types.Parent [inheritance]`,
+		`B -> app/types.Base [implementation]`,
+		`B -> app/types.Actual [supertype-argument, label="Parent"`,
+		`B -> app/types.Actual [supertype-argument, label="Base"`,
+		`C -> app/types.Base [inheritance]`,
+	} {
+		if !strings.Contains(result.stdout, want) {
+			t.Errorf("explanation lacks %q:\n%s", want, result.stdout)
+		}
+	}
+	for _, unwanted := range []string{" -> app/types.Foo [supertype-argument", "[supertype-argument, unresolved]"} {
+		if strings.Contains(result.stdout, unwanted) {
+			t.Errorf("unexpected %q:\n%s", unwanted, result.stdout)
+		}
+	}
+}
+
+func TestTypeScriptTypeQueryOperandIsNotAReference(t *testing.T) {
+	root := t.TempDir()
+	packageCLIWrite(t, filepath.Join(root, "package.json"), `{"name":"app"}`)
+	packageCLIWrite(t, filepath.Join(root, "types.ts"), `
+class Actual {}
+class Factory {}
+declare function makeThing(): Actual;
+declare const factory: { make: () => Actual };
+interface Uses {
+    app: ReturnType<typeof makeThing>;
+    qualified: typeof factory.make | Actual;
+    sameName: typeof Factory;
+}
+`)
+	out := filepath.Join(t.TempDir(), "class.puml")
+	result := packageCLISuccess(t, "class", root, "--language", "typescript", "--no-cache", "--explain", "-o", out)
+	if want := `Uses -> app/types.Actual [field, label="qualified"`; !strings.Contains(result.stdout, want) {
+		t.Errorf("explanation lacks %q:\n%s", want, result.stdout)
+	}
+	for _, unwanted := range []string{"Uses -> app/types.Factory", "Uses [field, unresolved]"} {
+		if strings.Contains(result.stdout, unwanted) {
+			t.Errorf("unexpected %q:\n%s", unwanted, result.stdout)
+		}
+	}
+	if diagram := packageCLIRead(t, out); !strings.Contains(diagram, "+sameName: typeof Factory") {
+		t.Errorf("diagram lost the type query:\n%s", diagram)
+	}
+}
+
 func TestTypeScriptClassDiagramMemberSignatures(t *testing.T) {
 	root := t.TempDir()
 	packageCLIWrite(t, filepath.Join(root, "package.json"), `{"name":"app"}`)
