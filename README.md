@@ -1176,7 +1176,10 @@ TypeScriptの宣言構文はTree-sitterのTypeScript／TSX文法（`.ts`／`.tsx
 - default／named／namespace import、`import x = require()`、`export { X } from`・`export * from`・`export * as ns from`（`export type * from`・`export type * as ns from`を含む）による再export（barrel）、`export default`、`export { A as B }`をたどって参照先の宣言を特定する。複数の`export *`が同名を公開する曖昧な場合は解決しない。exportした`namespace`（`export namespace NS`、`export { NS }`）はimport先で`NS.Inner`・`NS.Deep.D`のようなドット付き参照も解決する。enumの値の型（`ActionType.Add`）はそのenumへの関係にする
 - 型名は内側のnamespaceから外側へ、各段の宣言・aliasをimportより先に探して解決する
 - `type X = Y`（`Y`が型名だけの単純なalias）は`Y`へ解決する。aliasそのものとobject型・union型などのaliasは図に出さない。object型・union型などのaliasへの参照は、`--explain`では未解決ではなく「Type alias references」に分けて表示し、package図ではaliasを宣言したpackageへの依存として数える
-- 型注釈のないプロパティは型なしで表示し、初期値から型を推論しない
+- プロパティ自体に型注釈がなく、初期値がアロー関数または関数式なら、可視性・`static`・`readonly`を引き継いでメソッドとして表示する。引数と戻り値には明示された型注釈だけを使い、注釈のない引数は名前だけを表示し、注釈のない戻り値は省略する。その他の型注釈のないプロパティは型なしで表示し、初期値から型を推論しない
+- `readonly`のメンバー（プロパティ、パラメータプロパティ、indexシグネチャ、メソッドとして表示する関数値のプロパティ）は`readonly`を前に付けて表示する
+- classとinterfaceのindexシグネチャ（`[k: string]: Foo`）は多重度`*`の`field`関係にする。interfaceのcall・constructシグネチャ（`(x: number): Bar`、`new(s: string): Baz`）はメソッドと同様に`parameter`・`return`関係にする
+- 型の表示からコメントを除く。省略可能な関数型は`((x: T) => U) | undefined`と表示し、戻り値ではなくメンバー自体が省略可能であることを示す。`Props["kind"]`などのインデックスアクセス型は表示するが、評価せず、型の関係や宣言型に基づくpackage依存も作らない
 
 現在、次の要素はTypeScriptの解析対象外です。
 

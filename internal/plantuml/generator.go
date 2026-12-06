@@ -207,7 +207,7 @@ func writeType(b *strings.Builder, t model.Type, alias, indent string, opts Opti
 			if visible(f.Visibility, opts) {
 				// PlantUML renders a member containing "(" as a method. Escaped
 				// text never does, so a Go function-typed field stays a field.
-				fmt.Fprintf(b, "%s  %s%s%s%s\n", indent, memberModifier(f.Static, f.Abstract), visibilitySymbol(f.Visibility), memberName(f.Receiver, f.Name), typeSuffix(f.Type))
+				fmt.Fprintf(b, "%s  %s%s%s%s%s\n", indent, memberModifier(f.Static, f.Abstract), visibilitySymbol(f.Visibility), readonlyPrefix(f.Readonly), memberName(f.Receiver, f.Name), typeSuffix(f.Type))
 			}
 		}
 	}
@@ -225,7 +225,7 @@ func writeType(b *strings.Builder, t model.Type, alias, indent string, opts Opti
 				}
 			}
 			showAbstract := m.Abstract && t.Kind != model.Interface && t.Kind != model.Annotation
-			fmt.Fprintf(b, "%s  %s%s%s%s(%s)", indent, memberModifier(m.Static, showAbstract), visibilitySymbol(m.Visibility), memberName(m.Receiver, m.Name), packageText(m.TypeParameters), strings.Join(params, ", "))
+			fmt.Fprintf(b, "%s  %s%s%s%s%s(%s)", indent, memberModifier(m.Static, showAbstract), visibilitySymbol(m.Visibility), readonlyPrefix(m.Readonly), memberName(m.Receiver, m.Name), packageText(m.TypeParameters), strings.Join(params, ", "))
 			if !m.Constructor && m.ReturnType != "" {
 				b.WriteString(typeSuffix(m.ReturnType))
 			}
@@ -242,8 +242,16 @@ func memberName(receiver, name string) string {
 	return packageText(name)
 }
 
-// typeSuffix renders a member's ": type"; a member without a type shows its
-// name alone.
+func readonlyPrefix(readonly bool) string {
+	if readonly {
+		return "readonly "
+	}
+	return ""
+}
+
+// typeSuffix renders a member's ": type". A member without a type, such as an
+// unannotated TypeScript or Python member or a Kotlin property whose type is
+// inferred from its initializer, shows its name alone.
 func typeSuffix(typeText string) string {
 	if typeText == "" {
 		return ""

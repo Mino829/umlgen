@@ -788,7 +788,12 @@ func build(types, known []model.Type, explain bool, resolve func(model.Type, str
 			})
 		}
 		for _, field := range t.Fields {
-			add(t, language, field.TypeReferenceText, Field, field.Name, "", false, Evidence{
+			forced := ""
+			if field.IndexSignature {
+				// An index signature maps any number of keys to its value type.
+				forced = "*"
+			}
+			add(t, language, field.TypeReferenceText, Field, field.Name, forced, false, Evidence{
 				Member: field.Name, Type: field.Type, Source: field.Source, Line: field.Line, Inferred: field.Inferred,
 			})
 		}
