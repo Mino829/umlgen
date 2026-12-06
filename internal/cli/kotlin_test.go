@@ -255,6 +255,7 @@ sealed class Host {
         get() = true
     fun configure(block: suspend Holder.() -> Unit) {}
     fun configureAnnotated(block: @Ann suspend () -> Unit) {}
+    fun configureAnnotatedReceiver(block: @Ann suspend Holder.() -> Unit) {}
 }
 `)
 	output := filepath.Join(root, "class.puml")
@@ -267,6 +268,7 @@ sealed class Host {
 		`+Item<U+002E>ext(x: Int): Int`, `+Item<U+002E>enabled: Boolean`,
 		`+configure(block: suspend Holder<U+002E><U+0028><U+0029> <U+002D><U+003E> Unit)`,
 		`+configureAnnotated(block: suspend <U+0028><U+0029> <U+002D><U+003E> Unit)`,
+		`+configureAnnotatedReceiver(block: suspend Holder<U+002E><U+0028><U+0029> <U+002D><U+003E> Unit)`,
 		`T_sample_Host ..> "1" T_sample_Holder : parameter configure<U+0028>block<U+0029>`,
 	} {
 		if !strings.Contains(diagram, want) {
