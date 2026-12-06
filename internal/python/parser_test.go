@@ -85,7 +85,11 @@ class Color(Enum):
     def label(self) -> str: ...
 
 @final
-class Box[U](Base):
+class Box[
+    U: Base,  # payload
+    *Ts,
+    **P,
+](Base):
     item: U
 
 class Plain(object): pass
@@ -111,7 +115,7 @@ class Plain(object): pass
 		t.Errorf("Color = %+v", color)
 	}
 	box := typeNamed(t, unit, "Box")
-	if !box.Final || box.TypeParameters != "[U]" || !reflect.DeepEqual(box.TypeParameterNames, []string{"T", "U"}) {
+	if !box.Final || box.TypeParameters != "[U: Base, *Ts, **P]" || !reflect.DeepEqual(box.TypeParameterNames, []string{"T", "U", "Ts", "P"}) {
 		t.Errorf("Box = %+v", box)
 	}
 	if got := typeNamed(t, unit, "Plain"); len(got.Extends) != 0 {
