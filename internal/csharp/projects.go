@@ -250,6 +250,8 @@ func NewProjects(root string, paths []string, read func(string) ([]byte, error))
 			compilation.Imports = implicitImports(project.sdks)
 		}
 		compilation.Imports = applyUsings(compilation.Imports, inputs)
+		// referenced indexes p.references[path], keeping its dedup linear.
+		referenced := make(map[string]bool)
 		for _, file := range inputs {
 			for _, include := range file.includes {
 				// MSBuild relative item paths are relative to the project,
@@ -276,7 +278,8 @@ func NewProjects(root string, paths []string, read func(string) ([]byte, error))
 				if !filepath.IsAbs(reference) {
 					reference = filepath.Join(directory, reference)
 				}
-				if strings.HasSuffix(reference, projectExtension) && !slices.Contains(p.references[path], reference) {
+				if strings.HasSuffix(reference, projectExtension) && !referenced[reference] {
+					referenced[reference] = true
 					p.references[path] = append(p.references[path], reference)
 				}
 			}

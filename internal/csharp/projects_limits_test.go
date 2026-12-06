@@ -56,3 +56,28 @@ func TestManyUsingItemsStayLinear(t *testing.T) {
 		t.Fatalf("imports = %v, want %v", got, want)
 	}
 }
+
+// ProjectReference items are deduplicated in linear time: a project of many
+// distinct references, each repeated, must not take quadratic time.
+func TestManyProjectReferencesStayLinear(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "App", "App.csproj")
+	var project strings.Builder
+	project.WriteString("<Project><ItemGroup>")
+	const references = 100_000
+	for range 2 {
+		for i := range references {
+			fmt.Fprintf(&project, `<ProjectReference Include="../P%d/P.csproj" />`, i)
+		}
+	}
+	project.WriteString("</ItemGroup></Project>")
+	start := time.Now()
+	projects := NewProjects(root, []string{path}, func(string) ([]byte, error) { return []byte(project.String()), nil })
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("%d ProjectReference items took %v", 2*references, elapsed)
+	}
+	got := projects.references[path]
+	if len(got) != references || got[0] != filepath.Join(root, "P0", "P.csproj") {
+		t.Fatalf("%d references, first %q", len(got), got[0])
+	}
+}
