@@ -117,6 +117,7 @@ func TestParseCommonModernDeclarations(t *testing.T) {
 	source := `package sample;
 
 public @interface Configuration {
+    int MAX = 3;
     String value() default "";
     Class<?> target();
 }
@@ -156,6 +157,10 @@ enum Status {
 		annotation.Methods[1].ReturnType != "Class<?>" {
 		t.Fatalf("annotation = %#v", annotation)
 	}
+	if len(annotation.Fields) != 1 || annotation.Fields[0].Name != "MAX" || annotation.Fields[0].Type != "int" ||
+		annotation.Fields[0].Visibility != model.Public || !annotation.Fields[0].Static {
+		t.Fatalf("annotation constant = %#v, want public static int MAX", annotation.Fields)
+	}
 	base := byName["sample.Base"]
 	if !base.Abstract || !base.Sealed || base.TypeParameters != "<T extends Entity & Comparable<T>>" {
 		t.Fatalf("base modifiers/type parameters = %#v", base)
@@ -169,6 +174,9 @@ enum Status {
 	status := byName["sample.Status"]
 	if strings.Join(status.EnumValues, ",") != "ACTIVE,INACTIVE" || len(status.Fields) != 1 || len(status.Methods) != 1 {
 		t.Fatalf("status = %#v", status)
+	}
+	if ctor := status.Methods[0]; !ctor.Constructor || ctor.Visibility != model.Private {
+		t.Fatalf("enum constructor = %#v, want private", ctor)
 	}
 	if _, ok := byName["sample.Status.Metadata"]; !ok {
 		t.Fatalf("nested enum type was not parsed: %#v", byName)

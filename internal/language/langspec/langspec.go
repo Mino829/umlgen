@@ -102,9 +102,8 @@ type Spec struct {
 	Members []*Spec
 }
 
-// Java and Go have always shared one builtin and multiplicity table, so each
-// treats the other's names as builtin or collections too. Splitting the tables
-// changes existing diagrams; a new language declares its own.
+// Java and Go retain their shared legacy type names for diagram compatibility.
+// Additional collection types are declared per language.
 var (
 	javaGoBuiltinTypes = set(
 		"byte", "short", "int", "long", "float", "double", "boolean", "char", "void",
@@ -195,9 +194,11 @@ var (
 		PackageSeparator:    ".",
 		InheritsMemberTypes: true,
 		BuiltinTypes:        javaGoBuiltinTypes,
-		CollectionTypes:     javaGoCollectionTypes,
-		OptionalTypes:       javaGoOptionalTypes,
-		ImplicitImports:     []string{"java.lang"},
+		CollectionTypes: union(javaGoCollectionTypes, set(
+			"AbstractMap", "AbstractList", "AbstractSet", "AbstractCollection", "AbstractQueue", "AbstractSequentialList",
+		)),
+		OptionalTypes:   javaGoOptionalTypes,
+		ImplicitImports: []string{"java.lang"},
 	}
 	Go = &Spec{
 		Name:                      "go",
