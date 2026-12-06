@@ -6,7 +6,9 @@
 
 - Windowsのネイティブ配布検証（Scoop）で、ローカルPlantUMLの描画がまれに時間切れになる（再実行で成功）。継続して起きる場合は描画期限を見直す。
 
-## 未リリースの変更（v0.10.0 予定）
+## v0.10.0公開安定版
+
+[v0.10.0 Release](https://github.com/Mino829/umlgen/releases/tag/v0.10.0)、公開ソース `04e18aef315c502a07ae0e0e9f0c2cbf4b56d9c7`。[タグのRelease workflow](https://github.com/Mino829/umlgen/actions/runs/47659906290)で4環境のネイティブ配布物を検証し、公開後に全アーカイブのSHA-256とbuild provenanceを照合しました。JavaとKotlinの混在解析、C#とTypeScriptの静的シーケンス図、6言語のクラス図の精度改善を含む版です（#359）。
 
 - **#314：解析精度の回帰検知** — 固定したOSSの解析結果を基準値と照合し、悪化を検出する週次・手動実行のworkflowを追加しました。
 - **#315：JavaとKotlinの混在解析** — `--language jvm`で両言語をまとめて解析し、class／package／component図に言語間の依存を表示します。
