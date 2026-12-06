@@ -152,8 +152,8 @@ PKG_15 --> PKG_14 : types=0; imports=1
 PKG_15 --> PKG_18 : types=0; imports=1
 PKG_15 --> PKG_20 : types=0; imports=1
 PKG_15 --> PKG_27 : types=0; imports=1
-PKG_16 --> PKG_20 : types=0; imports=1
-PKG_16 --> PKG_25 : types=0; imports=1
+PKG_16 --> PKG_20 : types=0; imports=2
+PKG_16 --> PKG_25 : types=0; imports=2
 PKG_16 --> PKG_27 : types=0; imports=1
 PKG_17 --> PKG_5 : types=0; imports=1
 PKG_17 --> PKG_13 : types=0; imports=1
