@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 // renderWithRecordingHelper renders name from inside its directory and returns
@@ -30,7 +29,7 @@ func renderWithRecordingHelper(t *testing.T, kind Type, name string) (args []str
 	if err := os.WriteFile(name, []byte("@startuml\nclass A\n@enduml\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	out, err := Render("svg", name, Config{Type: kind, Timeout: 10 * time.Second})
+	out, err := Render("svg", name, Config{Type: kind, Timeout: generousTimeout})
 	if err != nil || out != outputPath(name, "svg") {
 		t.Fatalf("Render(%q) = %q, %v", name, out, err)
 	}
