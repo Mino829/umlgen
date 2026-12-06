@@ -133,9 +133,15 @@ func isEntry(name string) bool {
 	return err == nil
 }
 
+// RootDir returns UMLGEN_CACHE_DIR, which must be absolute, or umlgen in the
+// user cache directory. A relative path would resolve against the working
+// directory, which may be an untrusted checkout that supplies its own entries.
 func RootDir() (string, error) {
 	if configured := os.Getenv(cacheDirectoryEnv); configured != "" {
-		return filepath.Abs(configured)
+		if !filepath.IsAbs(configured) {
+			return "", fmt.Errorf("%s must be an absolute path: %s", cacheDirectoryEnv, configured)
+		}
+		return filepath.Clean(configured), nil
 	}
 	base, err := os.UserCacheDir()
 	if err != nil {
@@ -239,7 +245,8 @@ func (c *Cache) ParseFile(path string) (Result, error) {
 // ParseSource uses the caller's captured bytes for both parsing and caching.
 func (c *Cache) ParseSource(path string, source []byte) (Result, error) {
 	cachePath := filepath.Join(c.dir, c.key(path, source)+entrySuffix)
-	cached, cacheErr := c.load(cachePath, path)
+	sum := sha256.Sum256(source)
+	cached, cacheErr := c.load(cachePath, path, hex.EncodeToString(sum[:]))
 	if cacheErr == nil && cached != nil {
 		return Result{Unit: cached, Hit: true}, nil
 	}
@@ -265,7 +272,7 @@ func (c *Cache) key(path string, source []byte) string {
 	return hex.EncodeToString(hash.Sum(nil))
 }
 
-func (c *Cache) load(path, sourcePath string) (*model.SourceUnit, error) {
+func (c *Cache) load(path, sourcePath, contentHash string) (*model.SourceUnit, error) {
 	file, err := os.Open(path)
 	if os.IsNotExist(err) {
 		return nil, nil
@@ -283,8 +290,9 @@ func (c *Cache) load(path, sourcePath string) (*model.SourceUnit, error) {
 	if err := json.Unmarshal(data, &cached); err != nil {
 		return nil, fmt.Errorf("discard invalid cache entry: %w", err)
 	}
-	if cached.Language == "" || cached.ContentHash == "" {
-		return nil, fmt.Errorf("discard invalid cache entry: missing source unit metadata")
+	// An entry is only ever the parse of these exact source bytes.
+	if cached.Language == "" || cached.ContentHash != contentHash {
+		return nil, fmt.Errorf("discard invalid cache entry: source unit metadata does not match the source")
 	}
 	cached.RebindPath(sourcePath)
 	// Record the use so pruning keeps entries that are still being hit.
