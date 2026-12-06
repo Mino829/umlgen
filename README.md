@@ -619,7 +619,7 @@ components:
     provides: [Storage]
 ```
 
-- 各selectorは必須`language: go|java|csharp|typescript|kotlin|python`と、1つ以上の制約を持ちます。行内はAND、同じcomponent内の複数行はOR。`package_prefix`はGo・TypeScriptの`/`・Java／C#／Kotlin／Pythonの`.`の区切り単位で一致し、`api`は`api2`を含みません。glob・正規表現ではありません。C#の`package_prefix`はnamespaceの接頭辞です。TypeScriptのpackage名は`shop/src/domain`のようなディレクトリpackageです（[TypeScript](#typescript)）。
+- 各selectorは必須`language: go|java|csharp|typescript|kotlin|python|jvm`と、1つ以上の制約を持ちます。行内はAND、同じcomponent内の複数行はOR。`package_prefix`はGo・TypeScriptの`/`・Java／C#／Kotlin／Pythonの`.`の区切り単位で一致し、`api`は`api2`を含みません。glob・正規表現ではありません。C#の`package_prefix`はnamespaceの接頭辞です。TypeScriptのpackage名は`shop/src/domain`のようなディレクトリpackageです（[TypeScript](#typescript)）。
 - `go_module`は取得した`go.mod`のmoduleパスとの完全一致で、Go専用です。Java module・Maven／Gradle・`go.work`・依存ライブラリ一覧は解析しません。
 - `source_root`は境界YAMLからの相対パスまたは絶対パスで、**解析文脈の物理rootとの完全一致**です。Goはmodule root（moduleなしはpackage directory）、Java／C#／Kotlinは選択targetのroot（単一ファイルなら親directory）。任意のサブdirectory配下を選ぶ条件ではありません。symlink・同一filesystem上の大小文字aliasを同じ物理rootとして扱い、空白・角括弧等は文字どおりのパスです。存在しない通常の将来rootは未使用診断になります。
 - 複数componentに所属するpackageは終了コード2で旧図を保持します。境界YAMLの欠落・読み込み失敗は終了コード1、内容の不正は2です。先勝ち・最長prefix優先はありません。同じcomponentの複数selectorに一致することは許容します。未割当packageは文脈別の独立ノード、未使用境界は空ノードと診断で残します。外部packageをcomponentへ所属させません。
@@ -877,7 +877,7 @@ jobs:
       source: src/main/java
 ```
 
-`language`には`java`（既定）、`go`、`csharp`、`typescript`、`kotlin`、`python`を指定できます。`main`のworkflowの既定CLI v0.9.0は全6言語に対応します。`@v0.9.0`でworkflowを固定する場合は、そのタグ内の既定CLIが旧版なので`umlgen-version: v0.9.0`も指定してください。既定以外のCLIを使うときは`umlgen-sha256`でLinuxアーカイブのSHA-256も固定できます。本運用ではワークフローの`@main`を完全なcommit SHAなどに固定してください。
+`language`には`java`（既定）、`go`、`csharp`、`typescript`、`kotlin`、`python`、およびJavaとKotlinを一緒に解析する`jvm`（umlgen v0.9.0より新しいCLIが必要）を指定できます。`main`のworkflowの既定CLI v0.9.0は全6言語に対応します。`@v0.9.0`でworkflowを固定する場合は、そのタグ内の既定CLIが旧版なので`umlgen-version: v0.9.0`も指定してください。既定以外のCLIを使うときは`umlgen-sha256`でLinuxアーカイブのSHA-256も固定できます。本運用ではワークフローの`@main`を完全なcommit SHAなどに固定してください。
 
 導入方法、入力、Fork Pull Requestのセキュリティ上の注意は[`docs/github-actions.md`](docs/github-actions.md)を参照してください。
 
@@ -972,7 +972,7 @@ diagrams:
     mapping_config: ""
 ```
 
-`language`は`auto`、`java`、`go`、`csharp`、`typescript`、`kotlin`、`python`から選択できます。`auto`は対象ファイルと`go.mod`、`pom.xml`、Gradle設定、`*.csproj`／`*.sln`／`*.slnx`、`tsconfig.json`、`package.json`、`pyproject.toml`／`setup.py`／`setup.cfg`から判定します。複数の言語が混在して判定できない場合は、`--language`または設定ファイルで明示してください。
+`language`は`auto`、`java`、`go`、`csharp`、`typescript`、`kotlin`、`python`、`jvm`（JavaとKotlinを一緒に解析）から選択できます。`auto`は対象ファイルと`go.mod`、`pom.xml`、Gradle設定、`*.csproj`／`*.sln`／`*.slnx`、`tsconfig.json`、`package.json`、`pyproject.toml`／`setup.py`／`setup.cfg`から判定します。複数の言語が混在して判定できない場合は、`--language`または設定ファイルで明示してください。
 
 優先順位は、コマンドライン、設定ファイル、デフォルト値の順です。設定ファイルはカレントディレクトリの`.umlgen.yaml`で、`--config`を指定した場合はそのファイルだけを読みます（`.umlgen.yaml`とは併用しません）。`--config`で指定したファイルが存在しない場合はエラーです。コマンドラインで明示した値は空文字でも設定より優先します（例: `--language ""`は`auto`）。`--format`、`--language`、`--renderer`は前後の空白と大文字・小文字を区別しません。全コマンドとwatchで同じ規則と同じエラー文を使います。
 
@@ -1194,7 +1194,7 @@ Kotlinの宣言構文は[fwcd/tree-sitter-kotlin](https://github.com/fwcd/tree-s
 - 入れ子のclassは外側の型パラメーターを引き継がず、`inner class`だけが引き継ぎます
 - トップレベルの関数・プロパティ・`typealias`は図へ出さず、診断にもしません。`typealias`を使った参照は未解決になる場合があります
 
-JavaとKotlinが混在するリポジトリでも、1回の実行で解析する言語は1つです（自動判定は両方を見つけると`--language`の指定を求めます）。Kotlinから参照したJavaの型は未解決参照として扱い、推測で関係線を作りません。言語をまたぐ型解決は行いません。
+JavaとKotlinが混在するリポジトリは、`--language java`／`--language kotlin`では片方だけを解析し、もう一方の型は未解決参照として扱って推測で関係線を作りません。両方を1回の実行で解析するには`--language jvm`を使います（[JavaとKotlinの混在](#javaとkotlinの混在--language-jvm)）。
 
 現在、次の要素はKotlinの意味解析対象外です。
 
@@ -1205,6 +1205,24 @@ JavaとKotlinが混在するリポジトリでも、1回の実行で解析する
 - 関数本体からの依存関係推論
 
 互換性は、Gradleで一般的な`src/main/kotlin`構成を模した複数モジュールfixtureと、生成PlantUML（class図・package図）のgolden testで継続的に確認します。
+
+### JavaとKotlinの混在（`--language jvm`）
+
+`--language jvm`（表示名`Java and Kotlin`）は`.java`と`.kt`を1回の実行で解析し、両言語の間の関係線（KotlinのclassがJavaのinterfaceを実装、Javaのclassが`open class`のKotlin型を継承、言語をまたぐフィールド・引数・戻り値）とpackage依存を出力します。
+
+```bash
+umlgen class . --language jvm
+umlgen package . --language jvm --dependency-source both
+```
+
+- **対応コマンド**: `class`・`package`・`component`と、その`diff`（class、`--diagram package`、`--report relationships`）・`watch`（class／package）。`.umlgen.yaml`の`language: jvm`、componentのselector（`java`／`kotlin`のselectorは`jvm`のpackageにも一致し、`jvm`のselectorは両方に一致）、PR workflowの`language`入力でも使えます（umlgen v0.9.0より新しいCLIが必要）
+- **指定方法**: `jvm`は1つのトークンです。`--language java,kotlin`のような列挙は`jvm`を案内するエラーになります。`auto`は従来どおり1つの言語だけを選びます（両方あればJava）
+- **名前解決**: 両言語はドット区切りのpackageとimportの規則が共通なので、型の索引とpackageグラフを1つで共有します。各ファイルは自身の言語の規則で解決します（Kotlinの既定importとJavaの`java.lang`、`import a.B as C`、Kotlinのメンバー・トップレベルimport（Javaの型・packageにも結び付きます））。継承した入れ子型も言語をまたいで解決します
+- **多重度・組み込み型**: 参照を書いたファイルの言語で決めます。Javaの`Optional<X>`とKotlinの`X?`は`0..1`、Kotlinの`MutableList<X>`は`*`、Javaの`MutableList<X>`はコレクションではありません
+- **同名の型**: 両言語が同じ修飾名を宣言した場合は、同一言語内の重複と同じに扱います（文脈が異なれば`ambiguous`のpackage診断、関係レポートでは`ambiguous type`エラー）
+- **出力**: class図に言語の印は付けません。`--explain`は根拠ごとの言語（`Kotlin class inheritance: ...`、`Java class inheritance: ...`）と`Language: Java and Kotlin`を表示します。packageとcomponentのノードは`jvm / <文脈>`と表示するため、同じリポジトリの`java`実行と`jvm`実行のpackage出力は比較できません
+- **キャッシュ**: 各ファイルは`java`／`kotlin`のキャッシュエントリーを使い、単一言語の実行と共有します
+- **対象外**: sequence／activity／stateは未対応で、`--language jvm`を指定すると終了コード2の引数エラー（`... diagrams do not support Java and Kotlin sources; supported languages: java and go`）になります。Kotlinのファイルファサード（`FooKt`）、`@JvmName`、`@JvmStatic`、Javaから使うKotlinの`typealias`、`java.util.List`と`kotlin.collections.List`の同一視は扱わず、ファサードをJavaからimportした参照は未解決のままです
 
 ### Python
 

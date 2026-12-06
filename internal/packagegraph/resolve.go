@@ -144,7 +144,7 @@ func packageID(source Source) PackageID {
 	if language := langspec.ByName(source.Unit.Language); language != nil && language.ModulePackages() {
 		name = source.Unit.PackagePath
 	}
-	return PackageID{Language: source.Unit.Language, Context: source.Context, Name: name}
+	return PackageID{Language: source.packageLanguage(), Context: source.Context, Name: name}
 }
 
 func newResolverIndex(sources []Source) *resolverIndex {
@@ -152,12 +152,17 @@ func newResolverIndex(sources []Source) *resolverIndex {
 		types: make(map[qualifiedName][]Target), packages: make(map[qualifiedName][]PackageID),
 		packageNames: make(map[PackageID][]string),
 	}
+	// Record every declaration's kind when some source's supertypes are
+	// classified, so a Kotlin supertype can bind to a Java interface.
+	classifies := slices.ContainsFunc(sources, func(source Source) bool {
+		return resolvers[source.Unit.Language].prepareTypes != nil
+	})
 	for _, source := range sources {
 		if !hasPackage(source.Unit) {
 			continue
 		}
 		id := packageID(source)
-		spec := langspec.ByName(id.Language)
+		spec := langspec.ByName(source.Unit.Language)
 		namespaces := spec != nil && spec.Namespaces
 		if namespaces {
 			if index.namespacePrefixes == nil {
@@ -212,7 +217,7 @@ func newResolverIndex(sources []Source) *resolverIndex {
 				}
 				index.declarations[target] = append(index.declarations[target], declaration{source: source, typ: typ})
 			}
-			if resolvers[id.Language].prepareTypes != nil {
+			if classifies {
 				if index.kinds == nil {
 					index.kinds = make(map[Target]model.TypeKind)
 				}
@@ -249,7 +254,7 @@ func hasPackage(unit *model.SourceUnit) bool {
 
 func (i *resolverIndex) localTypes(source Source, name string) []Target {
 	var targets []Target
-	for _, target := range i.types[qualifiedName{Language: source.Unit.Language, Name: name}] {
+	for _, target := range i.types[qualifiedName{Language: source.packageLanguage(), Name: name}] {
 		if target.Package.Context == source.Context {
 			targets = append(targets, target)
 		}

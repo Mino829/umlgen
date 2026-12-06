@@ -164,7 +164,7 @@ func runPackageMode(args []string, inherited commonOptions, stdout, stderr io.Wr
 			}
 		}
 		if result.Unit != nil {
-			sources = append(sources, packagegraph.Source{Context: context, Unit: result.Unit})
+			sources = append(sources, packagegraph.Source{Context: context, Unit: result.Unit, Language: backend.Name()})
 		} else {
 			readFailures = append(readFailures, packagegraph.Diagnostic{From: packagegraph.PackageID{Language: backend.Name(), Context: context}, Status: packagegraph.Unresolved, Code: "source-read-error", File: packagegraph.File{Path: file}})
 		}
@@ -527,7 +527,7 @@ Flags:
       --relations string          comma-separated type relation kinds (not with imports-only)
       --include string            include package prefix
       --exclude string            replace configured excludes (repeatable)
-      --language string           `+languageChoices()+`
+      --language string           `+languageChoices()+languageGroupNote()+`
       --no-cache                  bypass parse cache reads and writes
       --explain                   explain package evidence, snapshots and analysis limits
   -o, --output string             output path (default package-diagram.puml)

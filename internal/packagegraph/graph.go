@@ -45,6 +45,18 @@ const (
 type Source struct {
 	Context string
 	Unit    *model.SourceUnit
+	// Language is the package namespace of the analysis: PackageID.Language
+	// and the type and package index keys. Empty means Unit.Language. It
+	// differs only in a language group's run (jvm), whose units keep their
+	// own language for resolution rules.
+	Language string
+}
+
+func (s Source) packageLanguage() string {
+	if s.Language != "" {
+		return s.Language
+	}
+	return s.Unit.Language
 }
 
 type File struct {

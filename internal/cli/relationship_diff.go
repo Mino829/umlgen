@@ -254,7 +254,7 @@ func relationshipFailureOutside(snapshot gitsnapshot.Snapshot, file gitsnapshot.
 	if name == "" {
 		return false
 	}
-	unit := model.SourceUnit{Language: parser.Name(), Path: file.Path, Package: model.PackageDeclaration{Name: name}}
+	unit := model.SourceUnit{Language: language.ForPath(parser, file.Path).Name(), Path: file.Path, Package: model.PackageDeclaration{Name: name}}
 	snapshot.BindContext(&unit)
 	return !includePackage(unit.PackagePath, include) || excludePackage(unit.PackagePath, excludes)
 }

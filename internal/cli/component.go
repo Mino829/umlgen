@@ -147,7 +147,7 @@ func runComponent(args []string, inherited commonOptions, stdout, stderr io.Writ
 			contexts[context] = physical
 		}
 		context = physical
-		sources = append(sources, packagegraph.Source{Context: context, Unit: result.Unit})
+		sources = append(sources, packagegraph.Source{Context: context, Unit: result.Unit, Language: backend.Name()})
 	}
 	analysis.reportCache()
 	linkSources(sources, backend)
@@ -236,7 +236,7 @@ Flags:
       --boundary-config string   strict version: 1 boundary YAML (required)
       --dependency-source string declared-types, imports, or both (default both)
       --external string          hide or show external package identities (default hide)
-      --language string          `+languageChoices()+`
+      --language string          `+languageChoices()+languageGroupNote()+`
       --exclude string           replace configured file/path excludes (repeatable)
       --no-cache                 disable syntax cache, not boundary validation
       --explain                  boundary ownership, original package/type/import evidence

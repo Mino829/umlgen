@@ -73,6 +73,13 @@ func TestOpenForCachesGoSource(t *testing.T) {
 	}
 }
 
+func TestOpenForRejectsLanguageGroups(t *testing.T) {
+	t.Setenv(cacheDirectoryEnv, filepath.Join(t.TempDir(), "cache"))
+	if _, err := OpenFor("1.0.0", "jvm", "schema", java.ParseSource); err == nil {
+		t.Fatal("a language group opened a cache")
+	}
+}
+
 func TestCacheInvalidatesVersionAndSchema(t *testing.T) {
 	t.Setenv(cacheDirectoryEnv, filepath.Join(t.TempDir(), "cache"))
 	source := filepath.Join(t.TempDir(), "Type.java")

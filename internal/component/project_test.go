@@ -104,6 +104,34 @@ func TestProjectUsesLanguageSpecificDelimitedPrefixes(t *testing.T) {
 	}
 }
 
+func TestProjectMatchesLanguageGroupPackages(t *testing.T) {
+	source := packagegraph.Graph{Packages: []packagegraph.Package{
+		projectionPackage("jvm", "/src", "com.acme.a"),
+		projectionPackage("jvm", "/src", "com.acme.b"),
+		projectionPackage("jvm", "/src", "com.acme.c"),
+	}}
+	definition := projectionDefinition(
+		projectionBoundary("A", "java", "com.acme.a"),
+		projectionBoundary("B", "kotlin", "com.acme.b"),
+		projectionBoundary("C", "jvm", "com.acme.c"),
+	)
+	if err := definition.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	graph, err := Project(source, definition, nil, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"A", "B", "C"} {
+		if node := projectionNode(t, graph, ID{Kind: "component", Name: name}); len(node.Packages) != 1 {
+			t.Errorf("component %s packages = %#v", name, node.Packages)
+		}
+	}
+	if projectionDiagnosticCount(graph, "unassigned-package") != 0 {
+		t.Errorf("diagnostics = %#v", graph.Diagnostics)
+	}
+}
+
 func TestProjectKeepsLanguageAndExactRootIdentity(t *testing.T) {
 	packages := []packagegraph.Package{
 		projectionPackage("go", "/root/one", "shared"),

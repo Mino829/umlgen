@@ -341,6 +341,20 @@ func TestWorkflowFilterKotlinPackagePrefix(t *testing.T) {
 	}
 }
 
+func TestWorkflowFilterJVMPackagePrefix(t *testing.T) {
+	h := loadWorkflow(t)
+	h.language = "jvm"
+	const include = "com.example.order"
+	body := fenced("--include " + include)
+	requireSuccess(t, h.run(t, prEvent(body), "1", "both", ""), body, "pr-body", 1, "both", text(include), nil)
+
+	for _, value := range []string{"com..order", "com/example", "com.example.*"} {
+		t.Run(value, func(t *testing.T) {
+			requireFailure(t, h.run(t, prEvent(fenced("--include "+value)), "1", "both", ""))
+		})
+	}
+}
+
 func TestWorkflowFilterRejectedSyntax(t *testing.T) {
 	h := loadWorkflow(t)
 	cases := []struct {

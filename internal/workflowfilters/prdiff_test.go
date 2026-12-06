@@ -526,7 +526,8 @@ func TestPRDiffLanguageRowsMatchLangspec(t *testing.T) {
 	for _, match := range regexp.MustCompile(`(?m)^ *([a-z]+)\)`).FindAllStringSubmatch(step.Run, -1) {
 		rows = append(rows, match[1])
 	}
-	for _, spec := range langspec.All() {
+	specs := slices.Concat(langspec.All(), langspec.Groups())
+	for _, spec := range specs {
 		names = append(names, spec.Name)
 	}
 	if !slices.Equal(rows, names) {
@@ -535,7 +536,7 @@ func TestPRDiffLanguageRowsMatchLangspec(t *testing.T) {
 
 	filters := loadWorkflow(t)
 	r := newStepRunner(t)
-	for _, spec := range langspec.All() {
+	for _, spec := range specs {
 		t.Run(spec.Name, func(t *testing.T) {
 			r.inputs = map[string]string{"language": spec.Name, "umlgen-version": "v999.0.0"}
 			if result := r.run(t, step); result.err != nil {
@@ -597,6 +598,21 @@ func TestPRDiffNamesTheReleaseANewLanguageNeeds(t *testing.T) {
 				t.Errorf("a rejected language produced outputs: %v", r.outputs["language"])
 			}
 		})
+	}
+}
+
+func TestPRDiffJVMNeedsARecentRelease(t *testing.T) {
+	workflow := readWorkflow(t, "umlgen-pr-diff.yml")
+	step := workflow.step(t, "generate", "language")
+	r := newStepRunner(t)
+	r.inputs = map[string]string{"language": "jvm", "umlgen-version": "v0.9.0"}
+	result := r.run(t, step)
+	if result.err == nil || !strings.Contains(result.stdout, "newer than v0.9.0") {
+		t.Fatalf("v0.9.0 was accepted for jvm: %v\n%s", result.err, result.stdout)
+	}
+	r.inputs = map[string]string{"language": "jvm", "umlgen-version": "v0.9.1"}
+	if result := r.run(t, step); result.err != nil {
+		t.Fatalf("v0.9.1 was rejected for jvm: %v\n%s", result.err, result.stdout)
 	}
 }
 

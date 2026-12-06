@@ -459,11 +459,12 @@ func (i *Index) TypeFrom(owner model.Type, name string) (model.Type, bool) {
 }
 
 // collection reports whether reference, written in owner, names an analysed
-// type that derives from a collection type of language, such as
-// ObservableCollectionEx<T> : ObservableCollection<T>. Supertypes are
+// type that derives from a collection type, such as
+// ObservableCollectionEx<T> : ObservableCollection<T>. A declaration's
+// supertypes are judged by the language of its own source file. Supertypes are
 // followed through analysed declarations only; seen memoizes declarations
 // and stops cycles.
-func (i *Index) collection(owner model.Type, language *langspec.Spec, reference string, seen map[string]bool) bool {
+func (i *Index) collection(owner model.Type, reference string, seen map[string]bool) bool {
 	name, ok := i.Resolve(owner, reference, Field)
 	if !ok {
 		return false
@@ -476,12 +477,13 @@ func (i *Index) collection(owner model.Type, language *langspec.Spec, reference 
 	if !ok {
 		return false
 	}
+	language := langspec.ForExtension(declaration.Source)
 	for _, parent := range slices.Concat(declaration.Extends, declaration.Implements) {
 		base := bare(LookupName(language, parent.Name))
 		if dot := strings.LastIndex(base, "."); dot >= 0 {
 			base = base[dot+1:]
 		}
-		if language.IsCollectionType(base) || i.collection(declaration, language, parent.Name, seen) {
+		if language.IsCollectionType(base) || i.collection(declaration, parent.Name, seen) {
 			seen[name] = true
 			return true
 		}
@@ -644,7 +646,7 @@ func build(types, known []model.Type, explain bool, resolve func(model.Type, str
 		// its type arguments; the spelling cannot show that, and the
 		// relation to the container itself stays single.
 		elements := multiplicity
-		if multiplicity == "1" && len(refs) > 1 && aliases != nil && aliases.collection(owner, language, evidence.Type, collections) {
+		if multiplicity == "1" && len(refs) > 1 && aliases != nil && aliases.collection(owner, evidence.Type, collections) {
 			elements = "*"
 		}
 		for n, ref := range refs {

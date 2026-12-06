@@ -80,7 +80,7 @@ func (i *resolverIndex) resolveCSharpImport(source Source, imported model.Import
 			// A using namespace directive names a namespace; one outside the
 			// analysed sources is an external package.
 			return resolutionResult{Status: External, Target: Target{Package: PackageID{
-				Language: source.Unit.Language, Context: source.Context, Name: name,
+				Language: source.packageLanguage(), Context: source.Context, Name: name,
 			}}, Exhaustive: true}
 		}
 	} else {

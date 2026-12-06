@@ -1,0 +1,31 @@
+version: 1
+components:
+  - name: Web
+    match:
+      - language: java
+        package_prefix: com.acme.web
+    provides: [Web]
+    requires: [Services, Domain]
+  - name: Services
+    match:
+      - language: jvm
+        package_prefix: com.acme.service
+    provides: [Services]
+    requires: [Domain]
+  - name: Domain
+    match:
+      - language: jvm
+        package_prefix: com.acme.domain
+    provides: [Domain]
+    requires: [Catalog]
+  - name: Catalog
+    match:
+      - language: kotlin
+        package_prefix: com.acme.catalog
+    provides: [Catalog]
+  - name: Persistence
+    match:
+      - language: jvm
+        package_prefix: com.acme.persistence
+    provides: [Persistence]
+    requires: [Services, Domain]
