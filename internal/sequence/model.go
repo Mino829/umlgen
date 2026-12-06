@@ -35,11 +35,14 @@ type Program struct {
 }
 
 // IDs include source context; Selector is the qualified name plus parameter
-// types, while Name and Qualified support unambiguous short entry selection.
+// types, while Name, Local (the path inside the file or module, such as
+// "Checkout.placeOrder"; empty for backends without module paths) and
+// Qualified support unambiguous short entry selection.
 type Callable struct {
 	ID          string           `json:"id"`
 	Selector    string           `json:"selector"`
 	Qualified   string           `json:"qualified"`
+	Local       string           `json:"local,omitempty"`
 	Name        string           `json:"name"`
 	Participant string           `json:"participant"`
 	Returns     string           `json:"returns"`

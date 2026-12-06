@@ -48,11 +48,20 @@ func GenerateSequence(view sequence.View, opts SequenceOptions) (string, error) 
 	if view.Program.Language == "csharp" {
 		out.WriteString("C#: await marks a possible suspension, not a guaranteed yield, thread or completion order\nC#: binding is Tree-sitter source analysis, not Roslyn; unproven overloads, delegates, events, LINQ and reflection stay unexpanded\n")
 	}
+	if view.Program.Language == "typescript" {
+		out.WriteString("TypeScript: await marks a possible suspension, not a guaranteed yield or completion order\nTypeScript: binding is Tree-sitter source analysis, not tsc; overridable/interface methods, function values, computed members, JSX rendering and Promise callbacks stay unexpanded\n")
+	}
 	for _, diagnostic := range view.Program.Diagnostics {
 		fmt.Fprintf(&out, "Diagnostic %s: %s [%s]\n", packageText(diagnostic.Code), packageText(diagnostic.Message), packageText(sequenceLocation(diagnostic.File, diagnostic.Span.Start.Line, diagnostic.Span.Start.Column, renderer.paths)))
 	}
 	out.WriteString("endlegend\n@enduml\n")
 	return out.String(), nil
+}
+
+// awaitAware reports whether the language's async calls are awaited tasks
+// rather than detached launches.
+func awaitAware(language string) bool {
+	return language == "csharp" || language == "typescript"
 }
 
 type sequenceRenderer struct {
@@ -108,9 +117,9 @@ func (r *sequenceRenderer) steps(steps []sequence.Step) error {
 			case sequence.Async:
 				arrow = "->>"
 				switch {
-				case r.language == "csharp" && event.Await:
+				case awaitAware(r.language) && event.Await:
 					safe = "async call; awaited, may suspend: " + safe
-				case r.language == "csharp":
+				case awaitAware(r.language):
 					safe = "async call: " + safe
 				default:
 					safe = "async launch; no join: " + safe

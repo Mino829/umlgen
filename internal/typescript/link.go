@@ -51,6 +51,21 @@ type linker struct {
 // get no binding; nothing is guessed from same-directory declarations.
 // Modules that re-export each other in a cycle export the names of the cycle.
 func Link(units []*model.SourceUnit) {
+	l := newLinker(units)
+	for _, unit := range units {
+		if unit == nil || unit.Language != langspec.TypeScript.Name {
+			continue
+		}
+		bindings := l.bindings(unit)
+		for i := range unit.Types {
+			unit.Types[i].Imports = bindings
+		}
+	}
+}
+
+// newLinker indexes the TypeScript units by path and computes their module
+// exports.
+func newLinker(units []*model.SourceUnit) *linker {
 	l := &linker{
 		files:   make(map[string]*model.SourceUnit, len(units)),
 		exports: make(map[*model.SourceUnit]map[string]binding, len(units)),
@@ -61,15 +76,7 @@ func Link(units []*model.SourceUnit) {
 		}
 	}
 	l.resolveExports(units)
-	for _, unit := range units {
-		if unit == nil || unit.Language != langspec.TypeScript.Name {
-			continue
-		}
-		bindings := l.bindings(unit)
-		for i := range unit.Types {
-			unit.Types[i].Imports = bindings
-		}
-	}
+	return l
 }
 
 // Lookup returns the unit among files that path names; an extensionless path

@@ -31,6 +31,9 @@ func FormatSequence(report SequenceReport) string {
 	if view.Program.Language == "csharp" {
 		fmt.Fprintln(&out, "C# binding uses selected sources with Tree-sitter, not Roslyn or MSBuild. An await marks a possible suspension, not a guaranteed yield, thread or completion order. Unproven overloads, delegates, events, LINQ and reflection stay unexpanded.")
 	}
+	if view.Program.Language == "typescript" {
+		fmt.Fprintln(&out, "TypeScript binding uses selected sources with Tree-sitter, not tsc, Node or npm. An await marks a possible suspension, not a guaranteed yield or completion order. Interface and overridable methods, function values, computed members, JSX components and Promise callbacks stay unexpanded.")
+	}
 	if view.Program.Language == "go" {
 		fmt.Fprintln(&out, "Go ordering covers lexical calls/receives only, not non-call operand evaluation order.")
 	}

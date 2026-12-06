@@ -12,6 +12,7 @@ import (
 	"github.com/Mino829/umlgen/internal/sequencego"
 	"github.com/Mino829/umlgen/internal/sequencejava"
 	"github.com/Mino829/umlgen/internal/state"
+	"github.com/Mino829/umlgen/internal/typescript"
 )
 
 // semanticBackend holds one language's behavioural analyses. release is the
@@ -55,6 +56,12 @@ var semanticBackends = map[string]semanticBackend{
 	langspec.CSharp.Name: {
 		sequence: func(ctx context.Context, sources []sequence.Source, _ int) (sequence.Program, error) {
 			return csharp.AnalyzeSequence(ctx, sources)
+		},
+	},
+	// TypeScript has a sequence analysis only; activity and state stay unsupported.
+	langspec.TypeScript.Name: {
+		sequence: func(ctx context.Context, sources []sequence.Source, _ int) (sequence.Program, error) {
+			return typescript.AnalyzeSequence(ctx, sources)
 		},
 	},
 }

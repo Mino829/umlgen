@@ -273,7 +273,7 @@ Flags:
       --max-participants int      participant cap including entry (default 30)
       --max-messages int          call/async/defer/channel message cap (default 200)
       --java-release int          Java source release >=17 (default 17); Java only
-      --analysis-timeout duration  analysis deadline (default 30s; cooperative for Go and C#)
+      --analysis-timeout duration  analysis deadline (default 30s; cooperative for Go, C# and TypeScript)
       --exclude string            replace configured path excludes (repeatable)
       --explain                   source positions/snippets, candidates, diagnostics and omissions
   -o, --output string             output file (default sequence-diagram.puml)
@@ -289,6 +289,10 @@ Flags:
 Go uses go/types with selected local sources only: no go command, downloads, drivers or cgo.
 C# reads selected .cs sources with Tree-sitter only: no dotnet, MSBuild, restore, NuGet, analyzers or
 source generators. Calls it cannot prove are shown unexpanded; await marks a possible suspension.
+TypeScript reads selected .ts/.tsx sources with Tree-sitter only: no tsc, Node or npm, and no
+downloads. Imports resolve as in class diagrams (relative, index, tsconfig paths, workspace packages).
+Interface, overridable and function-value calls, computed members, JSX and Promise callbacks stay
+unexpanded; await marks a possible suspension.
 Java requires JDK>=17 and runs only the trusted embedded javac analysis helper with
 annotation processing, implicit source loading, project classpath and code generation disabled.
 Dynamic calls are alternatives; go/defer are not synchronous execution. Values and loop

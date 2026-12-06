@@ -9,7 +9,8 @@
 | Java | Tree-sitter | JDK 17以上 | JDK 17以上 |
 | Go | 標準AST | `go/types` | `go/types` |
 | C# | Tree-sitter | Tree-sitter（.NET SDK不要） | — |
-| TypeScript・Kotlin・Python | Tree-sitter | — | — |
+| TypeScript | Tree-sitter | Tree-sitter（`tsc`・Node不要） | — |
+| Kotlin・Python | Tree-sitter | — | — |
 | `jvm`（JavaとKotlinの混在） | Tree-sitter | — | — |
 
 配置図はソース言語によらず、Compose／Kubernetesのmanifestを入力とする。
@@ -29,7 +30,7 @@ flowchart TD
     Package --> View["SCC・関係選択・focus → View"]
     View --> PackageOut["package PlantUML・差分"]
     View --> Component["component.Project → Graph → PlantUML"]
-    CLI --> Semantic["取得済みソース → go/types／JavacTask／C# Tree-sitter（sequenceのみ）"]
+    CLI --> Semantic["取得済みソース → go/types／JavacTask／C#・TypeScript Tree-sitter（sequenceのみ）"]
     Semantic --> Behavior["sequence.Program／activity.Graph／state.Analysis"]
     Behavior --> BehaviorOut["図別投影 → PlantUML・説明"]
     CLI --> Manifest["Compose／Kubernetes宣言"]
@@ -43,7 +44,7 @@ flowchart TD
 
 ### 構文・宣言の共通部分
 
-- [language.Parser](../internal/language/language.go)は全言語とも`*model.SourceUnit`を返す。Java・C#・TypeScript・Kotlin・PythonはTree-sitter、Goは標準`go/parser`を使い、構文エラー時はそのファイルを失敗として扱う。クラス図・package図ではプロジェクトをコンパイルしない。Kotlinのpackage／import解決はJavaの解決器を言語ごとの索引で共用し、sequence／activity／stateのbackendは持たない。
+- [language.Parser](../internal/language/language.go)は全言語とも`*model.SourceUnit`を返す。Java・C#・TypeScript・Kotlin・PythonはTree-sitter、Goは標準`go/parser`を使い、構文エラー時はそのファイルを失敗として扱う。クラス図・package図ではプロジェクトをコンパイルしない。Kotlinのpackage／import解決はJavaの解決器を言語ごとの索引で共用し、sequence／activity／stateのbackendは持たない。C#とTypeScriptはsequenceのbackendだけを持つ。
 - [langspec.Spec](../internal/language/langspec/langspec.go)は言語ごとの静的な事実（名前、表示名、拡張子と除外接尾辞、project marker、module file、package区切り、構造的なinterface実装の有無、C#型namespaceの有無、多重度`0..1`を表すnullable接尾辞、ファイル単位の名前空間（`FileScopedNames`）、親型の入れ子型が型本体から見えるか（`InheritsMemberTypes`）、組み込み型と多重度・null許容unionの型名、暗黙のon-demand import）を持つ。parserを持たない関係解析・package graph・component・PlantUML・Git／watchの入力選択・設定は、言語名や拡張子を直接比較せずこれを参照する。JavaとGoは互換性のため組み込み型と多重度の表を共有している。
 - TypeScriptはファイルがmoduleで、packageはディレクトリ。型の完全名は`Type.Module`（ファイル）を含み、同じディレクトリの同名型を区別する。`BindContext`がimport指定子を解析対象のファイルパス（`Import.Path`）へ束縛し、`Parser.Link`が同じsnapshotの全unitを使って再export・default export・namespace import・単純aliasをたどった名前の束縛を各型の`Imports`へ置く。クラスresolverとpackage graphはこの束縛と自ファイルの宣言だけを使い、同じディレクトリの宣言を暗黙に参照しない。
 - [model.SourceUnit](../internal/model/source.go)は言語、内容SHA-256、ファイル範囲、package節、ファイルごとのimport、型、構文上の診断を保持する。型0件のファイルも残る。AST・ソース本文は保存しない。`SourceSpan`は物理UTF-8バイト位置の半開区間で、行・byte列は1始まり。型・メンバーは開始ファイル／行が中心で、完全な宣言終端spanはまだない。
@@ -82,7 +83,7 @@ flowchart TD
 | クラスメソッド | 宣言配列、引数型を含む説明用signature、元位置 | 独立した永続symbol IDはない。overloadの証拠はsignature・位置で区別するが、任意の構造差分用IDとして流用しない |
 | 型関係 | from／to／kind／label／multiplicityの組 | 同じ辺の根拠を別配列で保持する。辺数・根拠数・import宣言数は異なる。位置を辺IDへ混ぜない |
 | package | `PackageID{Language, Context, Name}` | ContextはGoのmodule／root、Javaの解析source root。物理rootの移動や別snapshotではcallerによる文脈の対応付けが必要 |
-| callable | backendが作る`context::selector`。selectorは完全名と引数型を含む | Goはpackage context、JavaとC#はsource root。overloadを区別するが、ソースの移動やシグネチャ変更をまたぐ永続IDではない。重複宣言には診断がある |
+| callable | backendが作る`context::selector`。selectorは完全名と引数型を含む | Goはpackage context、Java・C#・TypeScriptはsource root。overloadを区別するが、ソースの移動やシグネチャ変更をまたぐ永続IDではない。重複宣言には診断がある |
 | activity | 選択callable＋そのgraph内の整数node ID | 別graph／編集前後でのnode ID一致を保証しない |
 | component | 明示boundary名、または文脈付きPackageID | 所有関係は設定で定義する。ソースだけから実行時サービスを推定しない |
 | deployment | kind／namespace／nameと宣言出典 | manifestの宣言上の同一性で、稼働中の実体や到達性の証明ではない |
@@ -102,6 +103,7 @@ PlantUML aliasは出力時の局所名。クラスは安全化した完全名の
 - **package / component:** `packagegraph.Build`は文脈付き`SourceUnit`から型関係とimport宣言を別々に集約し、診断・元ファイルhash・根拠を保持する。`View`は解析範囲と表示を区別する。componentは元のpackage依存を`Originals`に保持して設定境界へ集約し、非表示の外部依存も失わない。この境界をクラス用モデルへ置き換えない。
 - **sequence / activity / state:** Goの`sequencego`は選択されたバイト列を`go/parser + go/types`で解析する。Javaの`sequencejava`は埋込みの信頼済み`CompilerBridge.java`をJDK 17以上で起動し、`JavacTask`で選択ソースとプラットフォーム型だけを束縛する。プロジェクトのbuild tool・annotation processor・アプリを実行しない。依存ソースの自動取得や任意classpathのロードはしない。
 - **C# sequence:** `csharp.AnalyzeSequence`は選択ソースをTree-sitterで解析し、別プロジェクトの型を外部として扱う。`.csproj`は境界の目印にだけ使い、MSBuild設定・参照は評価しない。activity／stateのbackendは持たない。
+- **TypeScript sequence:** `typescript.AnalyzeSequence`は選択ソースをTree-sitterで読み、`tsc`・Node・npmを実行しない。関数値を種別なしの宣言として私的なunitへ加え、クラス図と同じ`BindContext`とリンカーで名前を束縛する（unitはfinalize・キャッシュしない）。呼び出し先が1つに決まる場合だけ`direct`とし、それ以外は`virtual`／`interface`／`function-value`等の候補で示す。activity／stateのbackendは持たない。
 - **図別モデル:** `sequence.Program / View`は順序・分岐・非同期・省略、`activity.Graph`は単一関数の制御フローと未対応の終端barrier、`state.Analysis`は明示状態定義と候補代入・関数CFGを保持する。代入から元状態や遷移を推測しない。単一の汎用辺へ潰すと順序・制御領域・状態定義の意味が失われるため、そのまま維持する。
 - **deployment:** Compose／Kubernetesの対応subsetを宣言graphへ変換する別入口。ソースの型やpackageを偽装して使わない。宣言出典・非対応診断・不完全性を保持する。
 - **renderer:** モデルに依存せずPlantUMLファイルを画像へ変換する。local／JAR／明示server、timeout、cancel、応答サイズ制限を維持する。`auto`はlocal→JARで、serverへ勝手に送らない。serverに送るのは生成PlantUMLであり、型名等も機密情報になり得る。新しいIR直描画エンジンは不要。

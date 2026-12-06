@@ -64,6 +64,36 @@ func TestGenerateSequenceRendersSourceRegionsAndExplicitUncertainty(t *testing.T
 	}
 }
 
+func TestGenerateSequenceAwaitLabelsFollowLanguage(t *testing.T) {
+	for _, tc := range []struct {
+		language string
+		await    bool
+		want     string
+		legend   string
+	}{
+		{"typescript", true, "async call; awaited, may suspend: save", "TypeScript: await marks a possible suspension"},
+		{"typescript", false, "async call: save", "TypeScript: binding is Tree-sitter source analysis, not tsc"},
+		{"csharp", true, "async call; awaited, may suspend: save", "C#: await marks a possible suspension"},
+		{"go", true, "async launch; no join: save", "Go: lexical call/receive ordering only"},
+	} {
+		view := sequenceDiagramFixture()
+		view.Program.Language = tc.language
+		step := diagramStep(sequence.Async, "save")
+		step.Event.Await = tc.await
+		view.Steps = []sequence.Step{step}
+		text, err := GenerateSequence(view, SequenceOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(text, tc.want) || !strings.Contains(text, tc.legend) {
+			t.Errorf("%s: want %q and %q in:\n%s", tc.language, tc.want, tc.legend, text)
+		}
+		if tc.language != "typescript" && strings.Contains(text, "TypeScript:") {
+			t.Errorf("%s: the TypeScript legend must not leak:\n%s", tc.language, text)
+		}
+	}
+}
+
 func TestGenerateSequenceEscapesEveryUntrustedSurfaceAndIsPure(t *testing.T) {
 	payload := "\"\n@enduml\n!include https://invalid.example/x\n@startuml\n[[evil]] <img:evil> { } # red"
 	view := sequenceDiagramFixture()

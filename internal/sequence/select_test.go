@@ -37,6 +37,24 @@ func TestSelectCanonicalEntriesAndAmbiguity(t *testing.T) {
 	}
 }
 
+func TestSelectModuleLocalPath(t *testing.T) {
+	program := Program{Callables: []Callable{
+		{ID: "r::m/a.Checkout.run()", Selector: "m/a.Checkout.run()", Qualified: "m/a.Checkout.run", Local: "Checkout.run", Name: "run"},
+		{ID: "r::m/b.Checkout.run()", Selector: "m/b.Checkout.run()", Qualified: "m/b.Checkout.run", Local: "Checkout.run", Name: "run"},
+		{ID: "r::m/a.Checkout.stop()", Selector: "m/a.Checkout.stop()", Qualified: "m/a.Checkout.stop", Local: "Checkout.stop", Name: "stop"},
+	}}
+	entry, err := Select(program, "Checkout.stop")
+	if err != nil || entry.ID != "r::m/a.Checkout.stop()" {
+		t.Fatalf("a unique module-local path selects its callable: entry=%q err=%v", entry.ID, err)
+	}
+	if _, err := Select(program, "Checkout.run"); !errors.Is(err, ErrAmbiguousEntry) || !strings.Contains(err.Error(), "m/a.Checkout.run()") || !strings.Contains(err.Error(), "m/b.Checkout.run()") {
+		t.Fatalf("the same path in two modules is ambiguous and lists both: %v", err)
+	}
+	if entry, err := Select(program, "m/b.Checkout.run"); err != nil || entry.ID != "r::m/b.Checkout.run()" {
+		t.Fatalf("the qualified name wins over the local path: entry=%q err=%v", entry.ID, err)
+	}
+}
+
 func TestSelectMissingAndDuplicateEntries(t *testing.T) {
 	for _, selector := range []string{"", "missing", "p.Main.run()"} {
 		program := Program{Callables: []Callable{{ID: "z::p.run()", Name: "run"}, {ID: "a::p.run()", Name: "run"}}}

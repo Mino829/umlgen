@@ -4,7 +4,7 @@
 
 **Java／Go／C#／TypeScript／Kotlin／Pythonのソースコードから各種UML図、Compose／Kubernetesの宣言から配置図を生成するCLIツール**
 
-umlgenは、Java・Go・C#・TypeScript・Kotlin・Pythonのソースコードや対応する配置manifestを解析して、編集可能なPlantUMLを生成します。クラス図・パッケージ依存図・コンポーネント図は全6言語と`--language jvm`（JavaとKotlinの混在）に対応します。シーケンス図はJava・Go・C#、アクティビティ図・状態遷移図はJava・Goに対応します。解析はローカルで行い、対象コードをimport・ビルド・実行しません。明示的にserverレンダラーを選んだ場合のみ、生成済みPlantUMLを外部送信します。配置図は環境変数・Secret／ConfigMapの値を取り込みません。
+umlgenは、Java・Go・C#・TypeScript・Kotlin・Pythonのソースコードや対応する配置manifestを解析して、編集可能なPlantUMLを生成します。クラス図・パッケージ依存図・コンポーネント図は全6言語と`--language jvm`（JavaとKotlinの混在）に対応します。シーケンス図はJava・Go・C#・TypeScript、アクティビティ図・状態遷移図はJava・Goに対応します。解析はローカルで行い、対象コードをimport・ビルド・実行しません。明示的にserverレンダラーを選んだ場合のみ、生成済みPlantUMLを外部送信します。配置図は環境変数・Secret／ConfigMapの値を取り込みません。
 
 最新安定版は[v0.9.0](https://github.com/Mino829/umlgen/releases/tag/v0.9.0)です。6言語のclass／package図の解析精度を実在のOSSで測り、見つかった解決漏れと多重度の誤りを修正しました（[計測結果](docs/accuracy.md)）。v0.7.2以前を使っている場合は更新し、未レビューのソースから作った`.puml`は更新後に再生成してください。
 
@@ -103,7 +103,7 @@ umlgen class ./src --include com.example.service
 - **Java**: class／package／componentはTree-sitter、sequence／activity／stateはJDKコンパイラーによる意味解析
 - **Go**: class／package／componentは標準AST、sequence／activity／stateは選択済みローカルソースの`go/types`による意味解析
 - **C#**: class／package／component／sequenceはTree-sitterを使用（.NET SDK不要）。activity／stateは未対応
-- **TypeScript**: class／package／componentはTree-sitterのTypeScript／TSX文法。import・barrel・`tsconfig.json`の`paths`をたどってファイル単位で型を解決。sequence／activity／stateは未対応
+- **TypeScript**: class／package／component／sequenceはTree-sitterのTypeScript／TSX文法（`tsc`・Node不要）。import・barrel・`tsconfig.json`の`paths`をたどってファイル単位で型を解決。activity／stateは未対応
 - **Kotlin**: class／package／componentはTree-sitter（`.kt`のみ。`*.kts`のビルドスクリプトは対象外）。sequence／activity／stateは未対応
 - **Python**: class／package／componentはTree-sitter。型注釈から関係を作り、対象コードをimport・実行しない。sequence／activity／stateは未対応
 - **`jvm`（JavaとKotlinの混在）**: class／package／componentで両言語をまとめて解析。sequence／activity／stateは未対応
@@ -495,6 +495,7 @@ umlgen sequence testdata/sequence/go --language go --entry PlaceOrder --explain
 umlgen sequence testdata/sequence/java --language java --entry PlaceOrder \
   --format svg --renderer local -o sequence.svg
 umlgen sequence testdata/sequence/csharp --language csharp --entry Shop.Checkout.PlaceOrder --explain
+umlgen sequence testdata/sequence/typescript --language typescript --entry Checkout.placeOrder --explain
 
 # entry直下だけ表示し、参加者数・メッセージ数にも上限を設ける
 umlgen sequence ./src --entry 'sample.Checkout.PlaceOrder(boolean,sample.Repository,java.lang.Runnable)' \
@@ -506,11 +507,12 @@ umlgen sequence ./src --entry 'sample.Checkout.PlaceOrder(boolean,sample.Reposit
 - Goは選択済みローカルpackageと`unsafe`だけを解決し、goコマンド・driver・download・cgo・外部ソース読み込みを行いません。標準ライブラリも`unsafe`以外はロードせず、不足する型情報を診断します。
 - Java sequence／activity／stateのみ**JDK 17以上**が必要です（既定`--java-release 17`）。組込みの信頼済みhelperでparse／analyzeのみを行い、対象コード・annotation processor・build・pluginを実行しません。project classpath／sourcepathは使わず、外部依存不足は診断します。既存Java class／packageにJDKは不要です。
 - C# sequenceは選択した`.cs`をTree-sitterで読み、`dotnet`・MSBuild・restore・NuGet・analyzer・source generatorは使いません（.NET SDK不要）。entryの書式とプロジェクト境界は[C#の解析範囲](#c)を参照してください。型・オーバーロードを証明できない呼び出し、interface／virtual／delegate／event／LINQ／reflectionは本体を展開しません。`await`は中断し得る点の印で、完了順序を表しません。
-- `--analysis-timeout`は既定30秒。Java helperを期限付きで終了し、GoとC#は協調的に期限を確認します。Goの型検査中やC#の1ファイルのTree-sitter解析中は強制中断しません。
+- TypeScript sequenceは選択した`.ts`／`.tsx`をTree-sitterで読むだけで、`tsc`・Node・npmは使わず、依存もdownloadしません。import・barrel・`tsconfig.json`の`paths`・workspace packageはクラス図と同じ規則で解決し、`node_modules`は読みません。entryは単純名（`placeOrder`）、モジュール内パス（`Checkout.placeOrder`・`NS.f`・`Derived.constructor`・`Base.total.get`／`.set`・入れ子関数は`Checkout.placeOrder/local`）、完全名（`seqshop/checkout.Checkout.placeOrder`）、引数型付きsignature、`context::signature`、default exportは`seqshop/defaults.default`（名前付きなら宣言名）。呼び出し先が1つに決まるときだけ展開します（module／namespaceの関数、`const`の関数値、入れ子関数、クラス名経由の`static`、`this`上の`private`／`#private`、`super`、`new`で作った値への呼び出し）。overrideされ得るメソッド・interface・abstract・関数値・`obj[key]()`・`import()`・Promiseの`then`／`catch`・JSXコンポーネントは展開せず、候補または未展開で示します。`await`は中断し得る点の印で、完了順序を表しません。
+- `--analysis-timeout`は既定30秒。Java helperを期限付きで終了し、Go・C#・TypeScriptは協調的に期限を確認します。Goの型検査中やC#・TypeScriptの1ファイルのTree-sitter解析中は強制中断しません。
 - 構文／型エラーがあってもentryが利用可能なら診断付きの図を出し終了コード3。entryが利用不能なら既存図を保持します。非対応構文は位置付きの警告・barrier・省略で示します。
 - 既定出力は`sequence-diagram.puml`。共有output／renderer／相対パス規約は従来どおり。`diagrams.sequence`にentry・上限・Java release・解析期限を設定できます。class／package専用flag・layout・`--no-cache`・sequence差分は対応していません。
 
-Java・Go・C#の実行例、YAML、動的呼び出し・例外・channelの読み方は[シーケンス図の利用例](examples/sequence/README.md)を参照してください。全フラグは`umlgen sequence --help`で確認できます。
+Java・Go・C#・TypeScriptの実行例、YAML、動的呼び出し・例外・channelの読み方は[シーケンス図の利用例](examples/sequence/README.md)を参照してください。全フラグは`umlgen sequence --help`で確認できます。
 
 ## 単一関数アクティビティ図
 
@@ -1187,9 +1189,10 @@ TypeScriptの宣言構文はTree-sitterのTypeScript／TSX文法（`.ts`／`.tsx
 - classとinterfaceのindexシグネチャ（`[k: string]: Foo`）は多重度`*`の`field`関係にする。interfaceのcall・constructシグネチャ（`(x: number): Bar`、`new(s: string): Baz`）はメソッドと同様に`parameter`・`return`関係にする
 - 型の表示からコメントを除く。省略可能な関数型は`((x: T) => U) | undefined`と表示し、戻り値ではなくメンバー自体が省略可能であることを示す。`Props["kind"]`などのインデックスアクセス型は表示するが、評価せず、型の関係や宣言型に基づくpackage依存も作らない
 
-現在、次の要素はTypeScriptの解析対象外です。
+TypeScriptの`sequence`では、`--entry Checkout.placeOrder`のようにモジュール内のパスを指定できます。完全名は`seqshop/checkout.Checkout.placeOrder`のようにpackageのディレクトリとファイル名を前に付け、引数型付きのsignature（`'seqshop/checkout.Checkout.placeOrder(Order,boolean)'`）も指定できます。書式と解析境界は[静的シーケンス図](#静的シーケンス図)を参照してください。`activity`／`state`はTypeScriptに未対応です（終了コード2）。
 
-- シーケンス図・アクティビティ図・状態遷移図（`--language typescript`は引数エラー）
+class／package／componentの宣言解析では、次の要素は対象外です。
+
 - 型推論、条件型・mapped型などの型演算の評価、関数・変数・class式・mixinの関係
 - `declare module 'x'`／`declare global`による拡張（診断として記録）、名前のない`export default class`
 - import先が解析対象外・存在しないファイル、CSSなどのasset import（package図では未解決importとして説明に残す）
@@ -1243,7 +1246,7 @@ umlgen package . --language jvm --dependency-source both
 - **同名の型**: 両言語が同じ修飾名を宣言した場合は、同一言語内の重複と同じに扱います（文脈が異なれば`ambiguous`のpackage診断、関係レポートでは`ambiguous type`エラー）
 - **出力**: class図に言語の印は付けません。`--explain`は根拠ごとの言語（`Kotlin class inheritance: ...`、`Java class inheritance: ...`）と`Language: Java and Kotlin`を表示します。packageとcomponentのノードは`jvm / <文脈>`と表示するため、同じリポジトリの`java`実行と`jvm`実行のpackage出力は比較できません
 - **キャッシュ**: 各ファイルは`java`／`kotlin`のキャッシュエントリーを使い、単一言語の実行と共有します
-- **対象外**: sequence／activity／stateは未対応で、`--language jvm`を指定すると終了コード2になります。sequenceのエラーは `sequence diagrams do not support Java and Kotlin sources; supported languages: java, go, and csharp` です。activity／stateのエラーに表示される対応言語は `java and go` です。Kotlinのファイルファサード（`FooKt`）、`@JvmName`、`@JvmStatic`、Javaから使うKotlinの`typealias`、`java.util.List`と`kotlin.collections.List`の同一視は扱わず、ファサードをJavaからimportした参照は未解決のままです
+- **対象外**: sequence／activity／stateは未対応で、`--language jvm`を指定すると終了コード2になります。sequenceのエラーは `sequence diagrams do not support Java and Kotlin sources; supported languages: java, go, csharp, and typescript` です。activity／stateのエラーに表示される対応言語は `java and go` です。Kotlinのファイルファサード（`FooKt`）、`@JvmName`、`@JvmStatic`、Javaから使うKotlinの`typealias`、`java.util.List`と`kotlin.collections.List`の同一視は扱わず、ファサードをJavaからimportした参照は未解決のままです
 
 ### Python
 

@@ -472,13 +472,12 @@ func TestTypeScriptWorkspacePackages(t *testing.T) {
 	}
 }
 
-func TestTypeScriptSemanticDiagramsAreUnsupported(t *testing.T) {
+func TestTypeScriptActivityAndStateAreUnsupported(t *testing.T) {
 	root := t.TempDir()
 	packageCLIWrite(t, filepath.Join(root, "flow.ts"), "export function run() {}")
 	definition := filepath.Join(root, "machine.yaml")
 	packageCLIWrite(t, definition, "version: 1\ntype: Connection\nfield: phase\ninitial: closed\nstates:\n  - name: closed\n    value: CLOSED\n  - name: open\n    value: OPEN\ntransitions:\n  - from: closed\n    to: open\n    event: Connect\n")
 	for _, args := range [][]string{
-		{"sequence", root, "--entry=run"},
 		{"activity", root, "--function=run"},
 		{"state", root, "--state-config", definition},
 	} {
