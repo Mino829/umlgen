@@ -13,7 +13,7 @@ import (
 )
 
 // SchemaVersion identifies the persisted Java source-unit syntax model.
-const SchemaVersion = "java-tree-sitter-v5"
+const SchemaVersion = "java-tree-sitter-v6"
 
 // ParseFile parses Java source with the official Tree-sitter Java grammar and
 // converts declaration nodes into umlgen's language-neutral model.
@@ -167,12 +167,14 @@ func parseType(node *sitter.Node, source []byte, pkg, path string, imports []mod
 		}
 	}
 
+	var recordComponents []model.Parameter
 	if t.Kind == model.Record {
-		for _, p := range parseParameters(node.ChildByFieldName("parameters"), source) {
+		recordComponents = parseParameters(node.ChildByFieldName("parameters"), source)
+		for _, p := range recordComponents {
 			t.Fields = append(t.Fields, model.Field{Name: p.Name, Type: p.Type, Visibility: model.Private, Source: path, Line: p.Line})
 		}
 	}
-	parseBody(&t, bodyNode, source)
+	parseBody(&t, bodyNode, source, recordComponents)
 	result := []model.Type{t}
 	nextEnclosing := append(append([]string(nil), enclosing...), t.Name)
 	for _, child := range nestedTypeDeclarations(bodyNode) {
@@ -191,7 +193,7 @@ func parseType(node *sitter.Node, source []byte, pkg, path string, imports []mod
 	return result, nil
 }
 
-func parseBody(t *model.Type, body *sitter.Node, source []byte) {
+func parseBody(t *model.Type, body *sitter.Node, source []byte, recordComponents []model.Parameter) {
 	for i := uint(0); i < body.NamedChildCount(); i++ {
 		child := body.NamedChild(i)
 		switch child.Kind() {
@@ -205,10 +207,14 @@ func parseBody(t *model.Type, body *sitter.Node, source []byte) {
 			t.Methods = append(t.Methods, parseMethod(t, child, source, false))
 		case "annotation_type_element_declaration":
 			t.Methods = append(t.Methods, parseAnnotationElement(t, child, source))
-		case "constructor_declaration", "compact_constructor_declaration":
+		case "constructor_declaration":
 			t.Methods = append(t.Methods, parseMethod(t, child, source, true))
+		case "compact_constructor_declaration":
+			constructor := parseMethod(t, child, source, true)
+			constructor.Parameters = recordComponents
+			t.Methods = append(t.Methods, constructor)
 		case "enum_body_declarations":
-			parseBody(t, child, source)
+			parseBody(t, child, source, recordComponents)
 		}
 	}
 }

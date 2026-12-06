@@ -86,6 +86,22 @@ func (Consumer) Use(value Root) {}
 	}
 }
 
+func TestClassJavaRecordCompactConstructor(t *testing.T) {
+	root := t.TempDir()
+	packageCLIWrite(t, filepath.Join(root, "P.java"), `public record P(int x, String y) {
+    private static final int DEFAULT_X = 0;
+    public P { y = y.trim(); }
+    public P(String label) { this(DEFAULT_X, label); }
+}`)
+	output := filepath.Join(t.TempDir(), "diagram.puml")
+	packageCLISuccess(t, "class", root, "--language", "java", "--no-cache", "--quiet", "-o", output)
+	diagram := packageCLIRead(t, output)
+	requireContains(t, diagram, "+P(x: int, y: String)\n", "+P(label: String)\n")
+	if strings.Contains(diagram, "+P()") {
+		t.Fatalf("compact constructor lost its parameters:\n%s", diagram)
+	}
+}
+
 func TestClassFollowsSymlinkedTargetDirectory(t *testing.T) {
 	root := t.TempDir()
 	t.Chdir(root)
