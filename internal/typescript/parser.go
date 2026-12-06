@@ -36,18 +36,30 @@ func ParseFile(path string) (*model.SourceUnit, error) {
 // result depends only on source and the .tsx extension of path; BindContext
 // adds packages, modules and import paths.
 func ParseSource(path string, source []byte) (*model.SourceUnit, error) {
+	unit, tree, err := parseUnit(path, source)
+	if tree != nil {
+		tree.Close()
+	}
+	return unit, err
+}
+
+// parseUnit parses source and reads its declarations. A successful result
+// returns the open syntax tree, which the caller closes. Its node offsets are
+// valid in source, since unknownSyntax only overwrites bytes in place. A
+// syntax error returns no tree.
+func parseUnit(path string, source []byte) (*model.SourceUnit, *sitter.Tree, error) {
 	unit := model.NewSourceUnit(langspec.TypeScript.Name, path, source)
 	p := &fileParser{written: source, path: path, unit: unit}
 	tree, parsed, err := p.parseTree(source)
 	if err != nil {
-		return unit, err
+		return unit, nil, err
 	}
-	defer tree.Close()
 	root := tree.RootNode()
 	if root.HasError() {
 		span, err := syntaxError(root, parsed)
 		unit.Diagnostics = append(unit.Diagnostics, model.SourceDiagnostic{Code: "syntax-error", Span: span})
-		return unit, err
+		tree.Close()
+		return unit, nil, err
 	}
 	p.source = parsed
 	p.statements(root, nil, true)
@@ -56,7 +68,7 @@ func ParseSource(path string, source []byte) (*model.SourceUnit, error) {
 	}
 	SortTypes(p.types)
 	unit.Types = p.types
-	return unit, nil
+	return unit, tree, nil
 }
 
 // parseTree parses source and returns the tree with the text it was parsed

@@ -46,5 +46,5 @@ func Select(program Program, selector string) (Callable, error) {
 func entryMatches(c *Callable, selector string, tier int) bool {
 	return selector != "" && ((tier == 0 && c.ID == selector) ||
 		(tier == 1 && (c.Selector == selector || c.Qualified == selector)) ||
-		(tier == 2 && c.Name == selector))
+		(tier == 2 && (c.Name == selector || c.Local != "" && c.Local == selector)))
 }

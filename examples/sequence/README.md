@@ -1,6 +1,6 @@
 # 静的シーケンス図
 
-Java・Go・C#の指定entryから、ソース上の呼び出しと構造化制御領域を描く。実行trace・完全なCall Graph・実ビルドの検証ではない。Java／Goはv0.6.0以降、C#はv0.10.0予定の開発版で利用できる。
+Java・Go・C#・TypeScriptの指定entryから、ソース上の呼び出しと構造化制御領域を描く。実行trace・完全なCall Graph・実ビルドの検証ではない。Java／Goはv0.6.0以降、C#・TypeScriptはv0.10.0予定の開発版で利用できる。
 
 ## 代表ソースを実行する
 
@@ -63,6 +63,43 @@ Go `PlaceOrder`の`defer Cleanup()`は登録、`go Worker()`は非同期起動�
 entryは`Namespace.Type.Method`、オーバーロードは`--entry 'Shop.Checkout.Overloaded(int)'`のように引数型まで指定する。ジェネリック型名は型パラメーター数を付ける（例: ``--entry 'Shop.Box`1.Get'``）。コンストラクターは`Shop.Derived.ctor`、プロパティのアクセサーは`Shop.Order.Total.get`／`Shop.Order.Total.set`のように指定する。曖昧なら候補を表示して終了コード2。
 
 ソースルートまでの最も近い`.csproj`を目印にして、別プロジェクトの型は選択ソースに含まれていても呼び出し解決では外部として扱う。`.csproj`の内容やプロジェクト参照は評価しない。`--analysis-timeout`は協調的に確認し、1ファイルのTree-sitter解析中は強制中断しない。
+
+## TypeScript
+
+```bash
+/tmp/umlgen-sequence-demo sequence testdata/sequence/typescript \
+  --language typescript --entry Checkout.placeOrder --explain \
+  -o /tmp/umlgen-typescript-sequence.puml
+```
+
+入力は[`testdata/sequence/typescript`](../../testdata/sequence/typescript)。選択した`.ts`／`.tsx`をTree-sitterで読むだけで、`tsc`・Node・npmは実行せず、依存もdownloadしない。import・barrel（`export *`）・`tsconfig.json`の`paths`・workspace packageはクラス図と同じ規則で解決し、`node_modules`は読まない。
+
+| entry | 読み取れること／断定しないこと |
+| --- | --- |
+| `Checkout.placeOrder` | 引数中の`this.input()`→barrel経由の`total`→`discount`、`&&`右辺の条件付き呼び出し、if/else・for...of、interfaceの`repository.save`は実装クラスの候補（`MemoryRepository`／`SqlRepository`）、`const callback = () => ...`は作成時に実行せず`callback()`は`function-value`で未展開、`await this.saveAsync(...)`は「awaited, may suspend」、入れ子関数`local`と`paths`経由の`now`を展開 |
+| `Checkout.exceptional` | try/catch/finallyを未対応barrierの領域として表示。後続の`cleanup()`を無条件呼び出しとして描かない |
+| `Checkout.dynamic` | `handlers[key]()`は`dynamic`、public メソッド`this.extension()`は`virtual`（サブクラスのoverrideがあり得る）で本体を展開しない |
+| `recur` | 再帰を省略として明示 |
+| `Derived.constructor`／`Derived.hook` | `super(...)`・`super.hook()`を直接展開。`this.prepare()`などprivateは直接 |
+| `Derived.useAccessors` | getter／setterの呼び出し。overrideされ得るので`virtual` |
+| `Tools.helper` | namespace内の関数 |
+| `View`（`view.tsx`） | 属性・子の式の後にJSXコンポーネント`<Panel>`を`jsx-component`として表示（候補のみ）。`<div>`などの小文字タグは呼び出しにしない |
+| `seqshop/defaults.default` | `export default function () {}`。名前付きなら宣言名 |
+
+entry書式: 単純名（`placeOrder`）、モジュール内パス（`Checkout.placeOrder`・`NS.f`・`Derived.constructor`・`Base.total.get`／`.set`・入れ子関数は`Checkout.placeOrder/local`）、完全名（`seqshop/checkout.Checkout.placeOrder`。モジュールはpackageのディレクトリ＋ファイル名）、signature（`'seqshop/checkout.Checkout.placeOrder(Order,boolean)'`）、`<root>::<signature>`。同名が複数あれば候補を表示して終了コード2。
+
+解析境界: 呼び出し先が1つに決まる場合（module／namespaceの関数、`const`の関数値、入れ子関数、クラス名経由の`static`、`this`上の`private`／`#private`、`super`、`new`で作った値・`private readonly`フィールドへの呼び出し）だけ展開する。`let`／`var`の関数値、引数の関数、overrideされ得るメソッド、interface／abstractメンバー、`obj[key]()`、IIFE、generator、`import()`、外部package、Promiseの`then`／`catch`、JSXコンポーネントは展開せず、候補または未展開で示す。フィールド初期化・decorator・引数の既定値・static blockの暗黙の実行は推定しない。`--analysis-timeout`は協調的に確認し、1ファイルのTree-sitter解析中は強制中断しない。
+
+### 実コードでの確認
+
+メンテナーが固定コミットの各コーパスでcanonical entry候補から均等に400件を抽出し、各entryに対してCLIの`sequence --language typescript --entry <selector> --explain`を実行した。PlantUMLの構造は、`@startuml`と`@enduml`が各1個あり、`alt`／`opt`／`loop`／`group`／`par`／`critical`／`break`と`end`が対応することを確認した。
+
+| コーパス | 成功／実行 | panic | エラー | timeout | 構造不正 | 最長実行時間 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| typeorm `a68efbacdfce`（`packages/typeorm/src`） | 400／400 | 0 | 0 | 0 | 0 | 0.88秒 |
+| excalidraw `597a2c8fcbfb`（`packages`） | 400／400 | 0 | 0 | 0 | 0 | 1.19秒 |
+
+手元のチェックアウトは `UMLGEN_SEQUENCE_CORPUS=typescript:<dir>,... go test ./internal/cli -run TestSequenceCorpus -v` でも検証できる。このテストはfragmentの対応に加えて`else`の位置・参加者の宣言・legendも検査する。同梱の`testdata/typescript`と`testdata/sequence/typescript`は通常の`go test`でも検証する。
 
 ## entryと上限
 entryは一意な単純名、完全名、引数型を含むsignature、または`context::signature`。同名別root・overloadを最初の一致で選ばず、候補を表示して終了コード2にする。
