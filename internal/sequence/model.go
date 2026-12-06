@@ -11,6 +11,11 @@ type Source struct {
 	Content []byte
 	// Compilation optionally partitions binding within Root without changing selectors.
 	Compilation string
+	// References are the compilations whose declarations Compilation can bind,
+	// such as transitively referenced projects.
+	References []string
+	// Imports are global imports Compilation receives from project metadata.
+	Imports []model.Import
 }
 
 type File struct {

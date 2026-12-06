@@ -37,6 +37,7 @@ func AnalyzeSequence(ctx context.Context, sources []sequence.Source) (sequence.P
 		}
 		a.addFile(source)
 	}
+	a.linkProjects()
 	a.pairPartials()
 	a.assignIdentities()
 	if err := a.lowerAll(); err != nil {
@@ -53,7 +54,9 @@ type seqAnalysis struct {
 	order   []*seqComp
 	methods []*seqMethod
 	ids     map[string]int
-	err     error
+	// typeComps counts the compilations declaring each qualified type name.
+	typeComps map[string]int
+	err       error
 }
 
 type seqCompKey struct {
@@ -62,12 +65,71 @@ type seqCompKey struct {
 
 // seqComp is one selected-source binding partition within a source root.
 type seqComp struct {
-	root    string
-	types   map[string]*seqType
-	list    []*seqType
-	globals []seqUsing
+	root, compilation string
+	types             map[string]*seqType
+	list              []*seqType
+	globals           []seqUsing
 	// namespaces declare at least one selected top-level type.
 	namespaces map[string]bool
+	// references name the compilations it binds; visible is itself followed
+	// by the selected ones of them.
+	references []string
+	visible    []*seqComp
+}
+
+// ambiguousType stands for a name that several referenced compilations declare.
+var ambiguousType = &seqType{dup: true}
+
+// typeNamed returns the declaration a qualified key names for c: its own,
+// else the one declared by a referenced compilation.
+func (c *seqComp) typeNamed(key string) *seqType {
+	if t := c.types[key]; t != nil {
+		return t
+	}
+	var found *seqType
+	for _, r := range c.visible[1:] {
+		if t := r.types[key]; t != nil {
+			if found != nil {
+				return ambiguousType
+			}
+			found = t
+		}
+	}
+	return found
+}
+
+func (c *seqComp) declaresNamespace(ns string) bool {
+	return slices.ContainsFunc(c.visible, func(r *seqComp) bool { return r.namespaces[ns] })
+}
+
+// participant names the lifeline of t. A name that several compilations
+// declare is qualified by t's compilation, so their lifelines stay apart.
+func (a *seqAnalysis) participant(t *seqType) string {
+	if a.typeComps[t.key] < 2 {
+		return t.key
+	}
+	context := t.comp.compilation
+	if context == "" {
+		context = t.comp.root
+	}
+	return context + "::" + t.key
+}
+
+// linkProjects makes the declarations of referenced compilations visible.
+func (a *seqAnalysis) linkProjects() {
+	a.typeComps = map[string]int{}
+	for _, c := range a.order {
+		for key := range c.types {
+			a.typeComps[key]++
+		}
+		for _, d := range a.order {
+			// Sources of one project selected through several roots bind
+			// together, as do those of referenced projects.
+			if d != c && c.compilation != "" && (d.compilation == c.compilation || slices.Contains(c.references, d.compilation)) {
+				c.visible = append(c.visible, d)
+			}
+		}
+	}
 }
 
 type seqUsing struct {
@@ -186,7 +248,8 @@ func (a *seqAnalysis) diagnose(code, message, file string, span model.SourceSpan
 func (a *seqAnalysis) comp(key seqCompKey) *seqComp {
 	c := a.comps[key]
 	if c == nil {
-		c = &seqComp{root: key.root, types: map[string]*seqType{}, namespaces: map[string]bool{}}
+		c = &seqComp{root: key.root, compilation: key.compilation, types: map[string]*seqType{}, namespaces: map[string]bool{}}
+		c.visible = []*seqComp{c}
 		a.comps[key] = c
 		a.order = append(a.order, c)
 	}
@@ -212,6 +275,16 @@ func (a *seqAnalysis) addFile(source sequence.Source) {
 		a.diagnose(d.Code, "the first branch of a preprocessor conditional was assumed; callables of this file are candidates, not proven targets", source.Path, d.Span, false)
 	}
 	comp := a.comp(seqCompKey{root: source.Root, compilation: source.Compilation})
+	for _, reference := range source.References {
+		if reference != source.Compilation && !slices.Contains(comp.references, reference) {
+			comp.references = append(comp.references, reference)
+		}
+	}
+	for _, imp := range source.Imports {
+		if u := (seqUsing{name: imp.Name, alias: imp.Alias, static: imp.Static}); !slices.Contains(comp.globals, u) {
+			comp.globals = append(comp.globals, u)
+		}
+	}
 	scope := &seqScope{file: f, comp: comp}
 	a.declarations(f, root, 0, scope)
 }

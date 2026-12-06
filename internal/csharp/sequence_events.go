@@ -1,6 +1,7 @@
 package csharp
 
 import (
+	"cmp"
 	"slices"
 	"sort"
 	"strings"
@@ -63,7 +64,7 @@ func (a *seqAnalysis) lowerCallable(m *seqMethod, parent *walker) {
 	}
 	w.pop()
 	a.program.Callables = append(a.program.Callables, sequence.Callable{
-		ID: m.id, Selector: m.selector, Qualified: m.qualified, Name: m.name, Participant: m.owner.key,
+		ID: m.id, Selector: m.selector, Qualified: m.qualified, Name: m.name, Participant: a.participant(m.owner),
 		Returns: m.returns, File: f.path, Span: nodeSpan(m.node), Body: body,
 	})
 }
@@ -549,7 +550,7 @@ func (w *walker) declaration(n *sitter.Node) []sequence.Event {
 				t = w.typeOf(init)
 			}
 		}
-		if !w.declareDeclarator(d, typeInfo{decl: t.decl, text: t.text}) {
+		if !w.declareDeclarator(d, typeInfo{decl: t.decl, text: t.text, at: t.at}) {
 			events = append(events, w.unsupported(d, "variable declarator without a name or deconstruction pattern"))
 		}
 	}
@@ -786,6 +787,10 @@ func (w *walker) eventFor(n *sitter.Node, label string, b binding) sequence.Even
 	e.Dispatch, e.Evidence = b.dispatch, b.evidence
 	if e.Dispatch == "" {
 		e.Dispatch = "unresolved"
+	}
+	// A bound declaration names its project even when its body cannot expand.
+	if decl := cmp.Or(b.chosen, b.target); decl != nil && decl.owner.comp.compilation != w.m.scope.comp.compilation {
+		e.Evidence += "; declared in referenced project " + decl.owner.comp.compilation
 	}
 	if t := b.target; t != nil && t.id != "" && b.dispatch == "direct" {
 		e.Target = t.id
@@ -1095,15 +1100,21 @@ func (w *walker) memberType(member *seqMember, holder *seqType) typeInfo {
 	if member.typ == "" || member.typ == "var" {
 		return typeInfo{}
 	}
-	return typeInfo{decl: w.a.lookupType(member.typ, member.scope, holder, nil), text: member.typ}
+	at := typeContext{scope: member.scope, owner: holder}
+	return typeInfo{decl: w.a.lookupType(member.typ, at.scope, at.owner, nil), text: member.typ, at: at}
 }
 
-// unwrapTask is the result type of awaiting a task of type t.
+// unwrapTask is the result type of awaiting a task of type t, resolved where
+// t is spelled.
 func (w *walker) unwrapTask(t typeInfo) typeInfo {
 	text := strings.TrimSpace(t.text)
 	for _, prefix := range []string{"Task<", "ValueTask<", "System.Threading.Tasks.Task<", "System.Threading.Tasks.ValueTask<"} {
 		if strings.HasPrefix(text, prefix) && strings.HasSuffix(text, ">") {
-			return w.typeFromText(text[len(prefix) : len(text)-1])
+			inner := strings.TrimSpace(text[len(prefix) : len(text)-1])
+			if t.at.scope == nil {
+				return w.typeFromText(inner)
+			}
+			return typeInfo{decl: w.a.lookupType(inner, t.at.scope, t.at.owner, t.at.method), text: inner, at: t.at}
 		}
 	}
 	if text == "Task" || text == "ValueTask" {
@@ -1169,7 +1180,8 @@ func (w *walker) typeOf(n *sitter.Node) typeInfo {
 		}
 	case "invocation_expression":
 		if chosen := w.resolveCall(n).b.chosen; chosen != nil {
-			return typeInfo{decl: w.a.lookupType(chosen.returns, chosen.scope, chosen.owner, chosen), text: chosen.returns}
+			at := typeContext{scope: chosen.scope, owner: chosen.owner, method: chosen}
+			return typeInfo{decl: w.a.lookupType(chosen.returns, at.scope, at.owner, at.method), text: chosen.returns, at: at}
 		}
 	case "member_access_expression":
 		recv := w.typeOf(n.ChildByFieldName("expression"))
@@ -1178,7 +1190,7 @@ func (w *walker) typeOf(n *sitter.Node) typeInfo {
 			return t
 		}
 		if recv.static && recv.decl != nil {
-			if nested := w.a.lookupType(recv.decl.key+"."+name, w.m.scope, nil, nil); nested != nil {
+			if nested := w.a.nestedType(recv.decl, name); nested != nil {
 				return typeInfo{decl: nested, text: nested.key, static: true}
 			}
 		}

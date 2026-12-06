@@ -2,6 +2,7 @@ package csharp
 
 import (
 	"encoding/binary"
+	"os"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -44,6 +45,57 @@ func TestProjectSDKImplicitNamespaces(t *testing.T) {
 				t.Errorf("linked namespaces = %v, want %v", got, want)
 			}
 		})
+	}
+}
+
+func TestProjectReferencesAreTransitiveAndLiteral(t *testing.T) {
+	root := t.TempDir()
+	web := filepath.Join(root, "Web", "Web.csproj")
+	app := filepath.Join(root, "App", "App.csproj")
+	domain := filepath.Join(root, "Domain", "Domain.csproj")
+	other := filepath.Join(root, "Other", "Other.csproj")
+	for path, content := range map[string]string{
+		web: `<Project><ItemGroup><ProjectReference Include="..\App\App.csproj" /><ProjectReference Include="../Other/Other.csproj" Condition="'$(X)' == ''" /><ProjectReference Include="$(Root)/Other/Other.csproj" /><ProjectReference Include="../Other/Other.csproj" ReferenceOutputAssembly="False" /></ItemGroup></Project>`,
+		// App has no selected source; its skipped reference is still reported.
+		app:    `<Project><ItemGroup><ProjectReference Include="../Domain/Domain.csproj;../Missing/Missing.csproj" /><ProjectReference Include="../Other/Other.csproj" Condition="'$(Y)' == ''" /></ItemGroup></Project>`,
+		domain: `<Project><ItemGroup><ProjectReference Include="../Web/Web.csproj" /></ItemGroup></Project>`,
+		other:  `<Project />`,
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Each project is a separate source root outside Git.
+	var projects WorkingProjects
+	for _, project := range []string{app, domain, other, web} {
+		projects.Index(filepath.Dir(project))
+	}
+	unit := parse(t, filepath.Join(root, "Web", "Main.cs"), "class Main {}")
+	projects.Bind(unit, filepath.Join(root, "Web"))
+	if len(unit.Compilations) != 1 || unit.Compilations[0].Path != web {
+		t.Fatalf("compilations = %v", unit.Compilations)
+	}
+	messages := func(warnings []model.CompilationWarning) []string {
+		var result []string
+		for _, warning := range warnings {
+			result = append(result, filepath.Base(warning.Path)+": "+warning.Message)
+		}
+		return result
+	}
+	if got, want := messages(unit.ProjectWarnings), []string{"Web.csproj: ignored MSBuild ProjectReference (Condition is not evaluated)", "Web.csproj: ignored MSBuild ProjectReference (property references are not expanded)"}; !slices.Equal(got, want) {
+		t.Errorf("warnings = %q, want %q", got, want)
+	}
+	// The cycle back to Web is cut; Other is behind a Condition, a property,
+	// and a build-only reference.
+	references, warnings := projects.References(web)
+	if want := []string{app, domain}; !slices.Equal(references, want) {
+		t.Errorf("references = %q, want %q", references, want)
+	}
+	if got, want := messages(warnings), []string{"App.csproj: ignored MSBuild ProjectReference (Condition is not evaluated)"}; !slices.Equal(got, want) {
+		t.Errorf("visited warnings = %q, want %q", got, want)
 	}
 }
 

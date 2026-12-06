@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -31,7 +32,10 @@ func IsProjectMetadata(name string) bool {
 
 // ProjectBoundary bounds both project discovery and Directory.Build lookup.
 func ProjectBoundary(path, root string) string {
-	directory := filepath.Dir(path)
+	return directoryBoundary(filepath.Dir(path), root)
+}
+
+func directoryBoundary(directory, root string) string {
 	if boundary, ok := scanner.GitRoot(directory); ok {
 		return boundary
 	}
@@ -70,10 +74,39 @@ func ProjectMetadataPaths(root string) []string {
 // in the content-addressed source syntax cache.
 type WorkingProjects struct {
 	boundaries map[string]*Projects
+	// outside holds referenced project files outside every boundary.
+	outside map[string]*Projects
 }
 
 func (w *WorkingProjects) Bind(unit *model.SourceUnit, root string) {
-	boundary := ProjectBoundary(unit.Path, root)
+	w.load(ProjectBoundary(unit.Path, root)).Bind(unit)
+}
+
+// Link adds to a bound unit the projects of other loaded boundaries that
+// compile it through a literal <Compile Include>, so a source selected
+// through a separate root keeps the membership its project declares.
+func (w *WorkingProjects) Link(unit *model.SourceUnit) {
+	for _, boundary := range slices.Sorted(maps.Keys(w.boundaries)) {
+		p := w.boundaries[boundary]
+		for _, project := range p.linked[unit.Path] {
+			if len(unit.Compilations) == 0 {
+				unit.Compilations = looseCompilations
+			}
+			if !slices.Contains(unit.Compilations, project) {
+				unit.Compilations = append(slices.Clip(unit.Compilations), project)
+				unit.ProjectWarnings = append(slices.Clip(unit.ProjectWarnings), p.warnings[project]...)
+			}
+		}
+	}
+}
+
+// Index reads the metadata of a selected source root even when none of its
+// sources is bound, so that references resolve across selected roots.
+func (w *WorkingProjects) Index(root string) {
+	w.load(directoryBoundary(root, root))
+}
+
+func (w *WorkingProjects) load(boundary string) *Projects {
 	projects := w.boundaries[boundary]
 	if projects == nil {
 		projects = NewProjects(boundary, ProjectMetadataPaths(boundary), scanner.ReadSource)
@@ -82,15 +115,81 @@ func (w *WorkingProjects) Bind(unit *model.SourceUnit, root string) {
 		}
 		w.boundaries[boundary] = projects
 	}
-	projects.Bind(unit)
+	return projects
+}
+
+// References returns the sorted indexed project files that project reaches
+// through literal <ProjectReference> items, transitively across every loaded
+// boundary and through unindexed intermediate projects, with the warnings of the projects visited on the way, so that a
+// skipped reference is reported even in a project without selected sources.
+func (w *WorkingProjects) References(project string) ([]string, []model.CompilationWarning) {
+	boundaries := slices.Sorted(maps.Keys(w.boundaries))
+	find := func(path string) (*Projects, *model.Compilation, bool) {
+		for _, boundary := range boundaries {
+			if p := w.boundaries[boundary]; p.compilations[path] != nil {
+				return p, p.compilations[path], true
+			}
+		}
+		p := w.unindexed(path)
+		return p, p.compilations[path], false
+	}
+	p, _, indexed := find(project)
+	if !indexed {
+		return nil, nil
+	}
+	var references []string
+	var warnings []model.CompilationWarning
+	seen := map[string]bool{project: true}
+	pending := slices.Clone(p.references[project])
+	for len(pending) > 0 {
+		reference := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		if seen[reference] {
+			continue
+		}
+		seen[reference] = true
+		if p, compilation, indexed := find(reference); compilation != nil {
+			if indexed {
+				references = append(references, reference)
+			}
+			warnings = append(warnings, p.warnings[compilation]...)
+			pending = append(pending, p.references[reference]...)
+		}
+	}
+	slices.Sort(references)
+	return references, warnings
+}
+
+// unindexed reads a referenced project file outside every loaded boundary on
+// its own, so that a transitive reference passes through a project whose
+// sources are not selected. Only the project file itself is read.
+func (w *WorkingProjects) unindexed(path string) *Projects {
+	p := w.outside[path]
+	if p == nil {
+		p = &Projects{}
+		if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() {
+			p = NewProjects(filepath.Dir(path), []string{path}, scanner.ReadSource)
+		}
+		if w.outside == nil {
+			w.outside = make(map[string]*Projects)
+		}
+		w.outside[path] = p
+	}
+	return p
 }
 
 // Projects indexes compilation membership within one immutable project view.
 type Projects struct {
-	root        string
-	directories map[string][]*model.Compilation
-	includes    map[string][]*model.Compilation
-	warnings    map[*model.Compilation][]model.CompilationWarning
+	root         string
+	directories  map[string][]*model.Compilation
+	includes     map[string][]*model.Compilation
+	warnings     map[*model.Compilation][]model.CompilationWarning
+	compilations map[string]*model.Compilation
+	// linked holds literal <Compile Include> sources outside root.
+	linked map[string][]*model.Compilation
+	// references are the literal <ProjectReference> project files of each
+	// project file, whether or not they are indexed.
+	references map[string][]string
 }
 
 var looseCompilations = []*model.Compilation{{}}
@@ -103,6 +202,8 @@ func NewProjects(root string, paths []string, read func(string) ([]byte, error))
 		return p
 	}
 	p.directories = make(map[string][]*model.Compilation)
+	p.compilations = make(map[string]*model.Compilation)
+	p.references = make(map[string][]string)
 	files := make(map[string]projectFile, len(paths))
 	for _, path := range paths {
 		data, err := read(path)
@@ -172,15 +273,32 @@ func NewProjects(root string, paths []string, read func(string) ([]byte, error))
 				if !filepath.IsAbs(include) {
 					include = filepath.Join(directory, include)
 				}
-				if within(root, include) && !slices.Contains(p.includes[include], compilation) {
+				switch {
+				case !within(root, include):
+					if !slices.Contains(p.linked[include], compilation) {
+						if p.linked == nil {
+							p.linked = make(map[string][]*model.Compilation)
+						}
+						p.linked[include] = append(p.linked[include], compilation)
+					}
+				case !slices.Contains(p.includes[include], compilation):
 					if p.includes == nil {
 						p.includes = make(map[string][]*model.Compilation)
 					}
 					p.includes[include] = append(p.includes[include], compilation)
 				}
 			}
+			for _, reference := range file.references {
+				if !filepath.IsAbs(reference) {
+					reference = filepath.Join(directory, reference)
+				}
+				if strings.HasSuffix(reference, projectExtension) && !slices.Contains(p.references[path], reference) {
+					p.references[path] = append(p.references[path], reference)
+				}
+			}
 		}
 		p.directories[directory] = append(p.directories[directory], compilation)
+		p.compilations[path] = compilation
 	}
 	return p
 }
@@ -234,6 +352,7 @@ type usingItem struct {
 
 type projectFile struct {
 	sdks, includes []string
+	references     []string
 	implicit       string
 	usings         []usingItem
 	warnings       []model.CompilationWarning
@@ -364,18 +483,73 @@ func readProject(path string, data []byte) (projectFile, error) {
 					}
 				}
 			case parent == "ItemGroup" && name == "Compile":
-				include, _ := xmlAttribute(element, "Include")
-				if literal(include) {
-					for item := range strings.SplitSeq(include, ";") {
-						if item = strings.TrimSpace(item); item != "" && !strings.ContainsAny(item, "*?") {
-							file.includes = append(file.includes, filepath.Clean(filepath.FromSlash(strings.ReplaceAll(item, `\`, "/"))))
-						}
-					}
+				file.includes = appendItems(file.includes, element, literal)
+			case parent == "ItemGroup" && name == "ProjectReference":
+				compiled, err := compileReference(decoder, element, literal, warn)
+				if err != nil {
+					return projectFile{}, err
 				}
+				if compiled {
+					file.references = appendItems(file.references, element, literal)
+				}
+				continue
 			}
 			if err := decoder.Skip(); err != nil {
 				return projectFile{}, err
 			}
+		}
+	}
+}
+
+// appendItems appends the literal, wildcard-free paths of an item's Include.
+func appendItems(items []string, element xml.StartElement, literal func(...string) bool) []string {
+	include, _ := xmlAttribute(element, "Include")
+	if literal(include) {
+		for item := range strings.SplitSeq(include, ";") {
+			if item = strings.TrimSpace(item); item != "" && !strings.ContainsAny(item, "*?") {
+				items = append(items, filepath.Clean(filepath.FromSlash(strings.ReplaceAll(item, `\`, "/"))))
+			}
+		}
+	}
+	return items
+}
+
+// compileReference consumes a ProjectReference's metadata and reports whether
+// its output reaches the compiler. ReferenceOutputAssembly false makes it a
+// build-only reference; a conditional or non-literal value is not evaluated,
+// so the reference is not proven visible.
+func compileReference(decoder *xml.Decoder, element xml.StartElement, literal func(...string) bool, warn func(string)) (bool, error) {
+	output, ok := xmlAttribute(element, "ReferenceOutputAssembly")
+	compiled := !ok || literal(output) && !strings.EqualFold(output, "false")
+	for {
+		token, err := decoder.Token()
+		if err != nil {
+			return false, err
+		}
+		switch child := token.(type) {
+		case xml.EndElement:
+			return compiled, nil
+		case xml.StartElement:
+			if child.Name.Local != "ReferenceOutputAssembly" {
+				if err := decoder.Skip(); err != nil {
+					return false, err
+				}
+				continue
+			}
+			if _, conditional := xmlAttribute(child, "Condition"); conditional {
+				warn("ReferenceOutputAssembly Condition is not evaluated")
+				compiled = false
+				if err := decoder.Skip(); err != nil {
+					return false, err
+				}
+				continue
+			}
+			var value string
+			if err := decoder.DecodeElement(&value, &child); err != nil {
+				return false, err
+			}
+			value = strings.TrimSpace(value)
+			compiled = literal(value) && !strings.EqualFold(value, "false")
 		}
 	}
 }
@@ -387,7 +561,7 @@ func skipConditional(decoder *xml.Decoder, parent string, element xml.StartEleme
 	switch {
 	case parent == "Project" && name == "Sdk", parent == "PropertyGroup" && name == "ImplicitUsings", parent == "ItemGroup" && name == "Using":
 		return true, decoder.Skip()
-	case parent == "ItemGroup" && name == "Compile":
+	case parent == "ItemGroup" && (name == "Compile" || name == "ProjectReference"):
 		_, include := xmlAttribute(element, "Include")
 		return include, decoder.Skip()
 	case parent == "" && name == "Project", parent == "Project" && (name == "PropertyGroup" || name == "ItemGroup"):

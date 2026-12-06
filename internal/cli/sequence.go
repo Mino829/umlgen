@@ -12,9 +12,11 @@ import (
 	"time"
 
 	"github.com/Mino829/umlgen/internal/config"
+	"github.com/Mino829/umlgen/internal/csharp"
 	"github.com/Mino829/umlgen/internal/explain"
 	"github.com/Mino829/umlgen/internal/language"
 	"github.com/Mino829/umlgen/internal/language/langspec"
+	"github.com/Mino829/umlgen/internal/model"
 	"github.com/Mino829/umlgen/internal/plantuml"
 	"github.com/Mino829/umlgen/internal/scanner"
 	"github.com/Mino829/umlgen/internal/sequence"
@@ -144,7 +146,9 @@ type selectedSources struct {
 	files    []string
 	sources  []sequence.Source
 	failures []sequence.Diagnostic
-	captured map[string]explain.Source
+	// projectWarnings report project metadata that was not evaluated.
+	projectWarnings []sequence.Diagnostic
+	captured        map[string]explain.Source
 }
 
 // readSelectedSources selects the parser and semantic backend and reads every
@@ -180,8 +184,25 @@ func readSelectedSources(kind string, cfg config.Config, positional []string, ja
 		s.captured = make(map[string]explain.Source, len(files))
 	}
 	var projects map[string]int
+	var metadata *csharp.WorkingProjects
+	var warned map[model.CompilationWarning]bool
+	warn := func(warnings []model.CompilationWarning) {
+		for _, warning := range warnings {
+			if !warned[warning] {
+				warned[warning] = true
+				s.projectWarnings = append(s.projectWarnings, sequence.Diagnostic{Code: "project-metadata", Message: warning.Message, File: warning.Path, Span: model.SourceSpan{Start: model.SourcePosition{Line: warning.Line}}})
+			}
+		}
+	}
+	// projectFiles holds the project file of each source's compilation.
+	var projectFiles []string
 	if backend.Name() == langspec.CSharp.Name {
 		projects = make(map[string]int)
+		metadata = &csharp.WorkingProjects{}
+		for _, root := range roots {
+			metadata.Index(root)
+		}
+		warned = make(map[model.CompilationWarning]bool)
 	}
 	for _, path := range files {
 		if verbose {
@@ -202,11 +223,47 @@ func readSelectedSources(kind string, cfg config.Config, positional []string, ja
 		source := sequence.Source{Path: path, Root: packageSourceContext(path, roots), Content: content}
 		if projects != nil {
 			source.Compilation = csharpCompilation(path, source.Root, projects)
+			unit := model.SourceUnit{Path: path}
+			metadata.Bind(&unit, source.Root)
+			metadata.Link(&unit)
+			// A source outside every project directory that exactly one
+			// project links with <Compile Include>, from any selected root,
+			// belongs to that project;
+			// other memberships keep the marker-only compilation.
+			if len(unit.Compilations) == 2 && unit.Compilations[0].Path == "" {
+				source.Compilation = filepath.Dir(unit.Compilations[1].Path)
+			}
+			var projectFile string
+			for _, project := range unit.Compilations {
+				if project.Path != "" && filepath.Dir(project.Path) == source.Compilation {
+					source.Imports = project.Imports
+					projectFile = project.Path
+				}
+			}
+			projectFiles = append(projectFiles, projectFile)
+			warn(unit.ProjectWarnings)
 		}
 		s.sources = append(s.sources, source)
 		if capture {
 			s.captured[path] = explain.Source{Content: content, Origin: "working tree"}
 		}
+	}
+	// References resolve once every bound source has loaded its metadata.
+	closures := make(map[string][]string)
+	for i, project := range projectFiles {
+		if project == "" {
+			continue
+		}
+		references, done := closures[project]
+		if !done {
+			files, warnings := metadata.References(project)
+			for _, file := range files {
+				references = append(references, filepath.Dir(file))
+			}
+			closures[project] = references
+			warn(warnings)
+		}
+		s.sources[i].References = references
 	}
 	return s, exitOK, nil
 }
@@ -248,6 +305,7 @@ func csharpCompilation(path, root string, projects map[string]int) string {
 // report appends read failures to an analysis result's diagnostics and files,
 // prints every diagnostic as a warning and reports whether any is an error.
 func (s selectedSources) report(diagnostics *[]sequence.Diagnostic, files *[]sequence.File, stderr io.Writer) bool {
+	*diagnostics = append(*diagnostics, s.projectWarnings...)
 	*diagnostics = append(*diagnostics, s.failures...)
 	for _, failure := range s.failures {
 		*files = append(*files, sequence.File{Path: failure.File})

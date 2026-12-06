@@ -3,9 +3,11 @@ package csharp
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/Mino829/umlgen/internal/model"
 	"github.com/Mino829/umlgen/internal/plantuml"
 	"github.com/Mino829/umlgen/internal/sequence"
 )
@@ -102,6 +104,138 @@ class OpaqueUsing { void Run() { Helper.Go(); } }`)
 	body := selectSequenceTest(t, p, "Shop.Orders.FileScoped.Run").Body
 	if len(body) != 2 || body[1].Target != selectSequenceTest(t, p, "Shop.Extensions.Submit").ID {
 		t.Fatalf("expected extension from enclosing namespace: %+v", body)
+	}
+}
+
+func TestAnalyzeSequenceReferencedProjects(t *testing.T) {
+	source := func(compilation, path, text string, references ...string) sequence.Source {
+		return sequence.Source{Root: "src", Compilation: compilation, References: references, Path: "src/" + path, Content: []byte(text)}
+	}
+	p, err := AnalyzeSequence(context.Background(), []sequence.Source{
+		source("src/A", "A/Helper.cs", `namespace Lib { public class Helper { public static void Go() {} } public interface IRepo { void Save(); } }`),
+		source("src/B", "B/Helper.cs", `namespace Lib { public class Helper { public static void Go() {} } }`),
+		source("src/C", "C/Main.cs", `using Lib; class Both { void Run() { Helper.Go(); } }`, "src/A", "src/B"),
+		source("src/D", "D/Main.cs", `using Lib; namespace Lib { class Helper { public static void Go() {} } } class Own { void Run(IRepo repo) { Helper.Go(); repo.Save(); } }`, "src/A"),
+		source("src/E", "E/Repo.cs", `using Lib; class Repo : IRepo { public void Save() {} }`, "src/A"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body := selectSequenceTest(t, p, "Both.Run").Body; len(body) != 1 || body[0].Target != "" {
+		t.Fatalf("a type declared by two referenced projects must stay unbound: %+v", body)
+	}
+	body := selectSequenceTest(t, p, "Own.Run").Body
+	var own string
+	for _, c := range p.Callables {
+		if c.Selector == "Lib.Helper.Go()" && strings.HasPrefix(c.File, "src/D/") {
+			own = c.ID
+		}
+	}
+	if len(body) != 2 || own == "" || body[0].Target != own || strings.Contains(body[0].Evidence, "referenced project") {
+		t.Fatalf("the compilation's own declaration must win: %+v", body)
+	}
+	if len(body[1].Candidates) != 1 || body[1].Candidates[0] != selectSequenceTest(t, p, "Repo.Save").ID {
+		t.Fatalf("an implementation in a referencing project is a dispatch candidate: %+v", body[1])
+	}
+	if body[1].Target != "" || body[1].Dispatch != "interface" || !strings.Contains(body[1].Evidence, "declared in referenced project src/A") {
+		t.Fatalf("an interface call names the project of its declaration without expanding: %+v", body[1])
+	}
+}
+
+func TestAnalyzeSequenceAwaitedReturnKeepsDeclarationProject(t *testing.T) {
+	p, err := AnalyzeSequence(context.Background(), []sequence.Source{
+		{Root: "src", Compilation: "src/Dom", Path: "src/Dom/Order.cs", Content: []byte(`namespace Dom { public class Order { public void Submit() {} } }`)},
+		// App names Order through its project's global using.
+		{Root: "src", Compilation: "src/App", Path: "src/App/Factory.cs", References: []string{"src/Dom"}, Imports: []model.Import{{Name: "Dom", Wildcard: true, Global: true}},
+			Content: []byte(`using System.Threading.Tasks; namespace App { public class Factory { public Task<Order> GetAsync() { return null; } } }`)},
+		{Root: "src", Compilation: "src/Web", Path: "src/Web/Controller.cs", References: []string{"src/App", "src/Dom"},
+			Content: []byte(`namespace Web { public class Order { public void Submit() {} } class Controller { async System.Threading.Tasks.Task Run(App.Factory factory) { (await factory.GetAsync()).Submit(); } } }`)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := selectSequenceTest(t, p, "Dom.Order.Submit").ID
+	var targets []string
+	for _, e := range selectSequenceTest(t, p, "Web.Controller.Run").Body {
+		if strings.Contains(e.Label, "Submit") {
+			targets = append(targets, e.Target)
+		}
+	}
+	if len(targets) != 1 || targets[0] != want {
+		t.Fatalf("awaited Task<Order> must resolve Order in App's project: targets %q, want %q", targets, want)
+	}
+}
+
+func TestAnalyzeSequenceCrossProjectOverrideMatchesResolvedParameters(t *testing.T) {
+	p, err := AnalyzeSequence(context.Background(), []sequence.Source{
+		{Root: "src", Compilation: "src/Dom", Path: "src/Dom/Order.cs", Content: []byte(`namespace Domain { public class Order {} }`)},
+		{Root: "src", Compilation: "src/App", Path: "src/App/Handler.cs", References: []string{"src/Dom"},
+			Content: []byte(`using Domain; namespace App { public class Handler { public virtual void Handle(Order order) {} } }`)},
+		{Root: "src", Compilation: "src/Web", Path: "src/Web/Main.cs", References: []string{"src/App", "src/Dom"},
+			Content: []byte(`namespace Web { sealed class Special : App.Handler { public override void Handle(Domain.Order order) {} } class Main { void Run(Special special, Domain.Order order) { special.Handle(order); } } }`)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := selectSequenceTest(t, p, "Web.Special.Handle").ID
+	if body := selectSequenceTest(t, p, "Web.Main.Run").Body; len(body) != 1 || body[0].Target != want {
+		t.Fatalf("the sealed override must be the target, want %q: %+v", want, body)
+	}
+}
+
+func TestAnalyzeSequenceNestedTypeStaysInEnclosingDeclaration(t *testing.T) {
+	p, err := AnalyzeSequence(context.Background(), []sequence.Source{
+		{Root: "src", Compilation: "src/A", Path: "src/A/Main.cs", References: []string{"src/B"},
+			Content: []byte(`namespace Lib { public class Base { public class Inner { public static void Run() {} public void Step() {} } } public class Container : Base {} class Main { void Go(Container.Inner inner) { Container.Inner.Run(); inner.Step(); new Container.Inner().Step(); } } }`)},
+		{Root: "src", Compilation: "src/B", Path: "src/B/Container.cs",
+			Content: []byte(`namespace Lib { public class Container { public class Inner { public static void Run() {} public void Step() {} } } }`)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{selectSequenceTest(t, p, "Lib.Base.Inner.Run").ID, selectSequenceTest(t, p, "Lib.Base.Inner.Step").ID, selectSequenceTest(t, p, "Lib.Base.Inner.Step").ID}
+	var targets []string
+	for _, e := range selectSequenceTest(t, p, "Lib.Main.Go").Body {
+		if strings.Contains(e.Label, "Run") || strings.Contains(e.Label, "Step") {
+			targets = append(targets, e.Target)
+		}
+	}
+	if !slices.Equal(targets, want) {
+		t.Fatalf("Container.Inner is inherited from Base in expressions and type spellings: targets %q, want %q", targets, want)
+	}
+}
+
+func TestAnalyzeSequenceOverrideKeepsNullableValueSlot(t *testing.T) {
+	p := analyzeSequenceTest(t, `class A { public virtual void M(int? x) {} }
+class B : A { public virtual void M(int x) {} }
+sealed class C : B { public override void M(int? x) {} }
+class Main { void Run(C c) { c.M(1); } }`)
+	want := selectSequenceTest(t, p, "B.M").ID
+	if body := selectSequenceTest(t, p, "Main.Run").Body; len(body) != 1 || body[0].Target != want {
+		t.Fatalf("C.M(int?) overrides A.M(int?), not B.M(int); want %q: %+v", want, body)
+	}
+}
+
+func TestAnalyzeSequenceSameNamedTypesKeepSeparateLifelines(t *testing.T) {
+	p, err := AnalyzeSequence(context.Background(), []sequence.Source{
+		{Root: "src", Compilation: "src/A", Path: "src/A/Worker.cs", References: []string{"src/B"}, Content: []byte(`namespace Lib { public class Worker { public void Run() { Api.Call(); } } }`)},
+		{Root: "src", Compilation: "src/B", Path: "src/B/Api.cs", Content: []byte(`namespace Lib { public static class Api { public static void Call() { new Worker().Run(); } } public class Worker { public void Run() {} } }`)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var entry sequence.Callable
+	for _, c := range p.Callables {
+		if c.Selector == "Lib.Worker.Run()" && strings.HasPrefix(c.File, "src/A/") {
+			entry = c
+		}
+	}
+	view, err := sequence.Project(p, entry, sequence.Limits{MaxCallDepth: 3, MaxParticipants: 5, MaxMessages: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.Messages != 2 || len(view.Participants) != 3 || view.Participants[0].Label != "src/A::Lib.Worker" || view.Participants[2].Label != "src/B::Lib.Worker" {
+		t.Fatalf("both Lib.Worker bodies need their own lifeline: messages=%d %+v", view.Messages, view.Participants)
 	}
 }
 

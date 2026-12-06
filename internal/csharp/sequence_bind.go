@@ -1,6 +1,7 @@
 package csharp
 
 import (
+	"cmp"
 	"slices"
 	"sort"
 	"strconv"
@@ -13,6 +14,16 @@ type typeInfo struct {
 	decl   *seqType
 	text   string
 	static bool // the expression names the type itself
+	// at resolves names inside text, such as a task's result type, where
+	// text is spelled; zero means the walker's own callable.
+	at typeContext
+}
+
+// typeContext is where a type spelling is resolved.
+type typeContext struct {
+	scope  *seqScope
+	owner  *seqType
+	method *seqMethod
 }
 
 func (t typeInfo) known() bool { return t.decl != nil || t.text != "" }
@@ -112,7 +123,7 @@ func (a *seqAnalysis) lookupType(text string, scope *seqScope, owner *seqType, m
 	}
 	joined := strings.Join(segments, ".")
 	pick := func(key string) (*seqType, bool) {
-		t := scope.comp.types[key]
+		t := a.typeKey(scope.comp, key)
 		return t, t != nil
 	}
 	for o := owner; o != nil; o = o.outer {
@@ -124,9 +135,9 @@ func (a *seqAnalysis) lookupType(text string, scope *seqScope, owner *seqType, m
 		if t, ok := pick(qualify(level.ns, joined)); ok {
 			return validType(t)
 		}
-		found, ambiguous := importedType(level.usings, segments, joined, scope.comp)
+		found, ambiguous := a.importedType(level.usings, segments, joined, scope.comp)
 		if level.outer == nil {
-			global, conflict := importedType(scope.comp.globals, segments, joined, scope.comp)
+			global, conflict := a.importedType(scope.comp.globals, segments, joined, scope.comp)
 			ambiguous = ambiguous || conflict || (found != nil && global != nil && found != global)
 			if found == nil {
 				found = global
@@ -155,15 +166,15 @@ func opaqueImport(usings []seqUsing, name string, comp *seqComp) bool {
 		case u.alias != "":
 			return u.alias == name
 		case u.static:
-			return comp.types[u.name] == nil
+			return comp.typeNamed(u.name) == nil
 		}
-		return !comp.namespaces[u.name]
+		return !comp.declaresNamespace(u.name)
 	})
 }
 
 // importedType finds a type through using directives; using static imports
 // the nested types of its type.
-func importedType(usings []seqUsing, segments []string, joined string, comp *seqComp) (*seqType, bool) {
+func (a *seqAnalysis) importedType(usings []seqUsing, segments []string, joined string, comp *seqComp) (*seqType, bool) {
 	var found *seqType
 	for _, u := range usings {
 		var key string
@@ -176,7 +187,7 @@ func importedType(usings []seqUsing, segments []string, joined string, comp *seq
 		default:
 			key = u.name + "." + joined
 		}
-		if t := comp.types[key]; t != nil {
+		if t := a.typeKey(comp, key); t != nil {
 			if found != nil && found != t {
 				return nil, true
 			}
@@ -184,6 +195,46 @@ func importedType(usings []seqUsing, segments []string, joined string, comp *seq
 		}
 	}
 	return found, false
+}
+
+// nestedType finds the type name nested in t or inherited from its base
+// classes, each looked up in its declaring compilation, so a same-named
+// enclosing type of another project never supplies it.
+func (a *seqAnalysis) nestedType(t *seqType, name string) *seqType {
+	segments, ok := typeSegments(name)
+	if !ok || len(segments) != 1 {
+		return nil
+	}
+	return validType(a.inheritedNested(t, segments[0]))
+}
+
+// inheritedNested is the declaration of the nested key segment in t or its
+// base classes, duplicates included.
+func (a *seqAnalysis) inheritedNested(t *seqType, segment string) *seqType {
+	seen := map[*seqType]bool{}
+	for cur := t; cur != nil && !seen[cur]; cur = a.baseClass(cur) {
+		seen[cur] = true
+		if nested := cur.comp.types[cur.key+"."+segment]; nested != nil {
+			return nested
+		}
+		if cur.openBase {
+			return nil
+		}
+	}
+	return nil
+}
+
+// typeKey returns the declaration a qualified key names for comp. A key whose
+// prefix names a declaration is looked up in that declaration and its base
+// classes, so a same-named enclosing type of another project never supplies
+// the nested type.
+func (a *seqAnalysis) typeKey(comp *seqComp, key string) *seqType {
+	if i := strings.LastIndexByte(key, '.'); i >= 0 {
+		if outer := a.typeKey(comp, key[:i]); outer != nil && !outer.dup {
+			return a.inheritedNested(outer, key[i+1:])
+		}
+	}
+	return comp.typeNamed(key)
 }
 
 func validType(t *seqType) *seqType {
@@ -423,11 +474,21 @@ func (a *seqAnalysis) selectMemberOverload(recv *seqType, name string, typeArgs 
 		b := selectOverload(methods, args, typeArgs, 0)
 		if b.chosen != nil {
 			for derived := recv; derived != t; derived = a.baseClass(derived) {
+				var unproven []*seqMethod
 				for _, m := range derived.methods[name] {
-					if m.mods["override"] && rawSignature(m) == rawSignature(b.chosen) {
+					if !m.mods["override"] {
+						continue
+					}
+					switch same, proven := overridesSlot(m, b.chosen); {
+					case same:
 						b.chosen = m
 						return b
+					case !proven:
+						unproven = append(unproven, m)
 					}
+				}
+				if len(unproven) != 0 {
+					return binding{dispatch: "unresolved", candidates: append(unproven, b.chosen), evidence: "override slot is not proven: parameter types of " + derived.key + "." + name + " and " + t.key + "." + name + " are neither identical nor provably distinct"}
 				}
 			}
 			return b
@@ -438,6 +499,75 @@ func (a *seqAnalysis) selectMemberOverload(recv *seqType, name string, typeArgs 
 	}
 	return selectOverload(nil, args, typeArgs, 0)
 }
+
+// overridesSlot compares the parameters of override o and method m by the
+// identities each resolves in its own declaration's scope, so spellings from
+// different projects or usings still match. proven is false when a pair is
+// neither identical nor provably distinct.
+func overridesSlot(o, m *seqMethod) (same, proven bool) {
+	if len(o.tparams) != len(m.tparams) || len(o.params) != len(m.params) {
+		return false, true
+	}
+	proven = true
+	for i, p := range o.params {
+		q := m.params[i]
+		switch {
+		case p.mod != q.mod:
+			return false, true
+		case nullable(p.typ) != nullable(q.typ):
+			// T? is Nullable<T> for a value type, an annotation otherwise.
+			if d := cmp.Or(p.resolvedDeclaration, q.resolvedDeclaration); d != nil && (d.kind == "struct" || d.kind == "enum") || valueBuiltin(p.typ) || valueBuiltin(q.typ) {
+				return false, true
+			}
+			proven = false
+		case p.resolvedDeclaration != nil || q.resolvedDeclaration != nil:
+			switch {
+			case p.resolvedDeclaration == q.resolvedDeclaration:
+			case p.resolvedDeclaration != nil && q.resolvedDeclaration != nil, builtinType(p.typ) || builtinType(q.typ):
+				return false, true
+			default:
+				proven = false
+			}
+		case normalizeType(p.typ) == normalizeType(q.typ):
+		case slices.Index(o.tparams, strings.TrimSpace(p.typ)) >= 0 && slices.Index(o.tparams, strings.TrimSpace(p.typ)) == slices.Index(m.tparams, strings.TrimSpace(q.typ)):
+		case builtinType(p.typ) && builtinType(q.typ):
+			return false, true
+		default:
+			proven = false
+		}
+	}
+	return proven, proven
+}
+
+// builtinType reports whether a spelling names a predefined type or an array
+// of one, which no selected declaration or alias can stand for.
+func builtinType(text string) bool {
+	text = normalizeType(text)
+	for strings.HasSuffix(text, "[]") {
+		text = normalizeType(strings.TrimSuffix(text, "[]"))
+	}
+	_, ok := builtinNames[text]
+	return ok
+}
+
+func nullable(text string) bool {
+	return strings.HasSuffix(strings.TrimSpace(text), "?")
+}
+
+// valueBuiltin reports whether a spelling, without a nullable suffix, names
+// a predefined value type.
+func valueBuiltin(text string) bool {
+	text = normalizeType(text)
+	return text != "string" && text != "object" && !strings.Contains(text, "[") && builtinType(text)
+}
+
+var builtinNames = func() map[string]struct{} {
+	names := map[string]struct{}{}
+	for _, name := range predefinedTypes {
+		names[name] = struct{}{}
+	}
+	return names
+}()
 
 // bindMethod binds a call of name on a receiver whose type is a selected
 // declaration. base is an explicit base.M() call.
@@ -541,13 +671,19 @@ func (a *seqAnalysis) dispatchCandidates(recv *seqType, m *seqMethod) []*seqMeth
 		}
 	}
 	add(m)
-	for _, t := range recv.comp.list {
-		if t == recv || !a.derives(t, recv, map[*seqType]bool{}) {
+	// Derived types live in the receiver's compilation or one referencing it.
+	for _, comp := range a.order {
+		if !slices.Contains(comp.visible, recv.comp) {
 			continue
 		}
-		for _, c := range t.methods[m.name] {
-			if !distinctParams(c.params, m.params) && (c.explicit == "" || a.lookupType(c.explicit, c.scope, c.owner, nil) == m.owner) {
-				add(c)
+		for _, t := range comp.list {
+			if t == recv || !a.derives(t, recv, map[*seqType]bool{}) {
+				continue
+			}
+			for _, c := range t.methods[m.name] {
+				if !distinctParams(c.params, m.params) && (c.explicit == "" || a.lookupType(c.explicit, c.scope, c.owner, nil) == m.owner) {
+					add(c)
+				}
 			}
 		}
 	}
@@ -613,20 +749,22 @@ func (s *seqScope) seesExtensionNamespace(ns string) bool {
 // nothing applicable, when its namespace is visible and exactly one applies.
 func (a *seqAnalysis) bindExtension(recv typeInfo, name string, typeArgs int, args []argInfo, scope *seqScope) (binding, bool) {
 	var list []*seqMethod
-	for _, t := range scope.comp.list {
-		if !t.mods["static"] || t.outer != nil || t.dup {
-			continue
-		}
-		if !scope.seesExtensionNamespace(a.nsOf(t)) {
-			continue
-		}
-		for _, m := range t.methods[name] {
-			if len(m.params) == 0 || !m.params[0].this {
+	for _, comp := range scope.comp.visible {
+		for _, t := range comp.list {
+			if !t.mods["static"] || t.outer != nil || t.dup {
 				continue
 			}
-			first := m.params[0]
-			if first.resolvedDeclaration != nil && first.resolvedDeclaration == recv.decl || first.resolvedDeclaration == nil && recv.decl == nil && normalizeType(first.typ) == normalizeType(recv.text) {
-				list = append(list, m)
+			if !scope.seesExtensionNamespace(a.nsOf(t)) {
+				continue
+			}
+			for _, m := range t.methods[name] {
+				if len(m.params) == 0 || !m.params[0].this {
+					continue
+				}
+				first := m.params[0]
+				if first.resolvedDeclaration != nil && first.resolvedDeclaration == recv.decl || first.resolvedDeclaration == nil && recv.decl == nil && normalizeType(first.typ) == normalizeType(recv.text) {
+					list = append(list, m)
+				}
 			}
 		}
 	}
