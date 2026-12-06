@@ -38,10 +38,10 @@ func (fakeParser) Finalize(types []model.Type, _ bool) []model.Type {
 }
 
 // supportedSemanticLanguages is the language list of a command's rejection:
-// C# and TypeScript implement sequence only.
+// C#, TypeScript and Kotlin implement sequence only.
 func supportedSemanticLanguages(command string) string {
 	if command == "sequence" {
-		return "java, go, csharp, and typescript"
+		return "java, go, csharp, typescript, and kotlin"
 	}
 	return "java and go"
 }
@@ -74,7 +74,7 @@ func TestSemanticDiagramsRejectLanguageWithoutBackend(t *testing.T) {
 
 func TestSemanticLanguageHelp(t *testing.T) {
 	for command, want := range map[string]string{
-		"sequence": "auto, java, go, csharp, or typescript",
+		"sequence": "auto, java, go, csharp, typescript, or kotlin",
 		"activity": "auto, java, or go",
 		"state":    "auto, java, or go",
 	} {

@@ -51,6 +51,9 @@ func GenerateSequence(view sequence.View, opts SequenceOptions) (string, error) 
 	if view.Program.Language == "typescript" {
 		out.WriteString("TypeScript: await marks a possible suspension, not a guaranteed yield or completion order\nTypeScript: binding is Tree-sitter source analysis, not tsc; overridable/interface methods, function values, computed members, JSX rendering and Promise callbacks stay unexpanded\n")
 	}
+	if view.Program.Language == "kotlin" {
+		out.WriteString("Kotlin: a suspend call may suspend; launch/async start coroutines that are not joined\nKotlin: binding is Tree-sitter source analysis, not kotlinc; open/abstract/interface members, function values, delegated properties, unproven overloads and implicit receivers stay unexpanded\n")
+	}
 	for _, diagnostic := range view.Program.Diagnostics {
 		fmt.Fprintf(&out, "Diagnostic %s: %s [%s]\n", packageText(diagnostic.Code), packageText(diagnostic.Message), packageText(sequenceLocation(diagnostic.File, diagnostic.Span.Start.Line, diagnostic.Span.Start.Column, renderer.paths)))
 	}
@@ -139,7 +142,10 @@ func (r *sequenceRenderer) steps(steps []sequence.Step) error {
 				arrow = "->>"
 				safe = "receive; peer unknown: " + safe
 			}
-			if event.Kind == sequence.Call && event.Await {
+			switch {
+			case event.Kind == sequence.Call && event.Await && r.language == "kotlin":
+				safe = "suspend call; may suspend: " + safe
+			case event.Kind == sequence.Call && event.Await:
 				safe = "await " + safe
 			}
 			fmt.Fprintf(r.out, "%s %s %s : %s\n", from, arrow, to, safe)

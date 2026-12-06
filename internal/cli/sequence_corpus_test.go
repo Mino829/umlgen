@@ -23,10 +23,13 @@ import (
 // unless UMLGEN_SEQUENCE_CORPUS lists language:directory pairs, for example
 //
 //	UMLGEN_SEQUENCE_CORPUS=typescript:/work/typeorm/packages/typeorm/src,typescript:/work/excalidraw/packages
+//	UMLGEN_SEQUENCE_CORPUS=kotlin:/work/Exposed,kotlin:/work/nowinandroid UMLGEN_SEQUENCE_CORPUS_MAX=400
 //
 // UMLGEN_SEQUENCE_CORPUS_MAX caps the entries of one corpus by stride sampling
 // over the sorted canonical IDs (0 means all). A panic, a failing analysis or
-// a structurally invalid diagram fails the test and names the entry.
+// a structurally invalid diagram fails the test and names the entry. Every
+// sampled entry also runs through the sequence command with --explain, and
+// the log reports the CLI entry, panic and invalid-output counts.
 func TestSequenceCorpus(t *testing.T) {
 	spec := os.Getenv("UMLGEN_SEQUENCE_CORPUS")
 	if spec == "" {
@@ -44,7 +47,7 @@ func TestSequenceCorpus(t *testing.T) {
 		if !ok {
 			t.Fatalf("UMLGEN_SEQUENCE_CORPUS item %q is not language:directory", item)
 		}
-		t.Run(name+"/"+filepath.Base(dir), func(t *testing.T) { sweepSequenceCorpus(t, name, dir, limit) })
+		t.Run(name+"/"+filepath.Base(dir), func(t *testing.T) { sweepSequenceCorpus(t, name, dir, limit, true) })
 	}
 }
 
@@ -53,12 +56,22 @@ func TestSequenceCorpus(t *testing.T) {
 func TestSequenceSweepsBundledTypeScript(t *testing.T) {
 	for _, dir := range []string{"typescript", filepath.Join("sequence", "typescript")} {
 		t.Run(dir, func(t *testing.T) {
-			sweepSequenceCorpus(t, "typescript", filepath.Join("..", "..", "testdata", dir), 0)
+			sweepSequenceCorpus(t, "typescript", filepath.Join("..", "..", "testdata", dir), 0, false)
 		})
 	}
 }
 
-func sweepSequenceCorpus(t *testing.T, name, dir string, limit int) {
+// TestSequenceSweepsBundledKotlin runs the same sweep over the Kotlin sources
+// shipped in testdata, including a file with a syntax error.
+func TestSequenceSweepsBundledKotlin(t *testing.T) {
+	for _, dir := range []string{"kotlin", filepath.Join("sequence", "kotlin")} {
+		t.Run(dir, func(t *testing.T) {
+			sweepSequenceCorpus(t, "kotlin", filepath.Join("..", "..", "testdata", dir), 0, false)
+		})
+	}
+}
+
+func sweepSequenceCorpus(t *testing.T, name, dir string, limit int, cliAll bool) {
 	selected, _, err := readSelectedSources(context.Background(), "sequence", config.Config{Language: name}, []string{dir}, false, false, true, io.Discard)
 	if err != nil {
 		t.Fatal(err)
@@ -99,19 +112,49 @@ func sweepSequenceCorpus(t *testing.T, name, dir string, limit int) {
 	}
 	t.Logf("entries=%d panics=%d invalid=%d", len(ids), panics, invalid)
 
-	// A sample goes through the whole command, including --explain.
-	step := max(1, len(ids)/25)
+	// Every capped entry of an opt-in corpus goes through the whole command,
+	// including --explain; the bundled sweeps run a sample of 25.
+	step := 1
+	if !cliAll {
+		step = max(1, len(ids)/25)
+	}
+	runs, cliPanics, cliInvalid := 0, 0, 0
 	for i := 0; i < len(ids); i += step {
-		output := filepath.Join(t.TempDir(), "out.puml")
-		result := packageCLIRun("sequence", dir, "--language", name, "--entry", ids[i], "--explain", "-o", output)
-		if result.code != exitOK && result.code != exitParse {
-			t.Errorf("entry %q: exit %d err=%v", ids[i], result.code, result.err)
+		runs++
+		problem := sweepCLIEntry(t, name, dir, ids[i])
+		if problem == "" {
 			continue
 		}
-		if problem := validateSequenceDiagram(packageCLIRead(t, output)); problem != "" {
-			t.Errorf("entry %q: %s", ids[i], problem)
+		if strings.HasPrefix(problem, "panic") {
+			cliPanics++
+		} else {
+			cliInvalid++
+		}
+		if cliPanics+cliInvalid <= 20 {
+			t.Errorf("CLI entry %q: %s", ids[i], problem)
 		}
 	}
+	t.Logf("cli entries=%d panics=%d invalid=%d", runs, cliPanics, cliInvalid)
+}
+
+// sweepCLIEntry runs one entry through the sequence command with --explain
+// and returns a description of what went wrong, or "".
+func sweepCLIEntry(t *testing.T, name, dir, id string) (problem string) {
+	defer func() {
+		if r := recover(); r != nil {
+			problem = fmt.Sprintf("panic: %v", r)
+		}
+	}()
+	output := filepath.Join(t.TempDir(), "out.puml")
+	result := packageCLIRun("sequence", dir, "--language", name, "--entry", id, "--explain", "-o", output)
+	if result.code != exitOK && result.code != exitParse {
+		return fmt.Sprintf("exit %d err=%v", result.code, result.err)
+	}
+	text, err := os.ReadFile(output)
+	if err != nil {
+		return err.Error()
+	}
+	return validateSequenceDiagram(string(text))
 }
 
 // sweepEntry runs one entry through selection, projection and both renderers

@@ -6,6 +6,7 @@ import (
 
 	"github.com/Mino829/umlgen/internal/activity"
 	"github.com/Mino829/umlgen/internal/csharp"
+	"github.com/Mino829/umlgen/internal/kotlin"
 	"github.com/Mino829/umlgen/internal/language"
 	"github.com/Mino829/umlgen/internal/language/langspec"
 	"github.com/Mino829/umlgen/internal/sequence"
@@ -62,6 +63,13 @@ var semanticBackends = map[string]semanticBackend{
 	langspec.TypeScript.Name: {
 		sequence: func(ctx context.Context, sources []sequence.Source, _ int) (sequence.Program, error) {
 			return typescript.AnalyzeSequence(ctx, sources)
+		},
+	},
+	// Kotlin has a sequence analysis only; activity and state stay unsupported.
+	// The jvm group has no entry, so Java and Kotlin are never analysed together.
+	langspec.Kotlin.Name: {
+		sequence: func(ctx context.Context, sources []sequence.Source, _ int) (sequence.Program, error) {
+			return kotlin.AnalyzeSequence(ctx, sources)
 		},
 	},
 }

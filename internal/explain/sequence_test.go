@@ -55,6 +55,16 @@ func TestFormatSequenceUsesCapturedEvidenceAndExplainsStaticLimits(t *testing.T)
 	}
 }
 
+func TestFormatSequenceKotlinParagraphFollowsLanguage(t *testing.T) {
+	const paragraph = "Kotlin binding uses selected sources with Tree-sitter, not kotlinc"
+	for language, want := range map[string]bool{"kotlin": true, "typescript": false, "go": false} {
+		text := FormatSequence(SequenceReport{View: sequence.View{Program: sequence.Program{Language: language}, Limits: sequence.DefaultLimits()}})
+		if strings.Contains(text, paragraph) != want {
+			t.Errorf("%s: Kotlin paragraph present=%v, want %v:\n%s", language, !want, want, text)
+		}
+	}
+}
+
 func TestFormatSequenceMissingSnapshotsAndUnknownLocationsRemainExplicit(t *testing.T) {
 	report := SequenceReport{View: sequence.View{
 		Entry:  sequence.Callable{ID: "ctx::p.entry()", Selector: "p.entry()", File: "/unreadable/entry.go"},
