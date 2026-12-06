@@ -88,5 +88,6 @@ package "shop<U+002E>service<U+002E>orders" as P_5 {
   T_shop_service_orders_OrderService ..> "0..1" T_shop_ports_Notifier : parameter <U+005F><U+005F>init<U+005F><U+005F><U+0028>notifier<U+0029>
   T_shop_service_orders_OrderService ..> "1" T_shop_ports_Repository : parameter <U+005F><U+005F>init<U+005F><U+005F><U+0028>repository<U+0029>
   T_shop_service_orders_OrderService ..> "1" T_shop_ports_Repository : parameter create<U+0028>repository<U+0029>
+  T_shop_service_orders_OrderService ..> "1" T_shop_service_orders_OrderService : returns create
 
 @enduml

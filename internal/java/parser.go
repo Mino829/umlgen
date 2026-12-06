@@ -307,6 +307,7 @@ func parseMethod(t *model.Type, node *sitter.Node, source []byte, constructor bo
 	}
 	m.TypeParameterNames = t.TypeParameterNames
 	if parameters := node.ChildByFieldName("type_parameters"); parameters != nil {
+		m.TypeParameters = typeText(parameters, source)
 		m.TypeParameterNames = append(append([]string(nil), t.TypeParameterNames...), typeParameterNames(parameters, source)...)
 	}
 	if !constructor {

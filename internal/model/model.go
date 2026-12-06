@@ -108,9 +108,13 @@ type Type struct {
 	Methods        []Method
 	Extends        []TypeReference
 	Implements     []TypeReference
-	Source         string `json:"-"`
-	Line           int
-	Change         ChangeKind
+	// GenericBases lists the Python bases Generic[...] and Protocol[...]. They
+	// are neither inherited nor implemented, but their type arguments are
+	// referenced from the type like those of any other supertype.
+	GenericBases []TypeReference `json:",omitempty"`
+	Source       string          `json:"-"`
+	Line         int
+	Change       ChangeKind
 	// ImplementationMethods is derived by Go finalization only when explaining.
 	ImplementationMethods []ImplementationMethod `json:"-"`
 	// TypeParameterNames contains the declaration's in-scope type parameters,
@@ -224,6 +228,10 @@ type Method struct {
 	// TypeParameterNames is the complete parameter scope for this signature.
 	// Go receiver parameters may rename, rather than extend, the type's scope.
 	TypeParameterNames []string
+	// TypeParameters is the method's own type parameter list as declared,
+	// bounds included and delimiters in the language's spelling (<T extends
+	// Base>, [T]); it is empty for a method without any. Display only.
+	TypeParameters string `json:",omitempty"`
 	// ReturnReferenceText overrides ReturnType only for relationship extraction.
 	ReturnReferenceText string `json:",omitempty"`
 

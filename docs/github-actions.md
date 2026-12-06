@@ -82,7 +82,7 @@ review-scope.json
 | 引数 | 受理する値 |
 | --- | --- |
 | `--include` | Java／Kotlinのpackage prefix（Unicode可。Kotlinは`$`とバッククォートの識別子を除く）、Goのimport path prefix、C#のnamespace prefix（Unicode可）、またはTypeScriptのディレクトリpackage prefix（`shop/src/domain`、`@acme/web/src`など）を1つ。Goの各要素はASCII英数字・`_`・`~`で始まり、以降は`.`・`+`・`-`も可。TypeScriptは先頭の`@`を許し、各要素はUnicode英数字・`_`・`~`・`$`で始まり、以降は`.`・`+`・`-`も可（`.`／`..`の要素は不可）。UTF-8で1024 bytes以下。CSV・glob・相対パスは不可 |
-| `--relations` | `inheritance,implementation,field,parameter,return`の一意な部分集合、または`all`単独 |
+| `--relations` | `inheritance,implementation,field,parameter,return,supertype-argument`の一意な部分集合、または`all`単独 |
 | `--depth` | `0`〜`10`の整数。符号・小数・指数・先頭0は禁止。`0`は変更型のみ |
 | `--direction` | `in`／`out`／`both` |
 

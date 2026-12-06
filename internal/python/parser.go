@@ -20,7 +20,7 @@ import (
 )
 
 // SchemaVersion identifies the persisted Python source-unit syntax model.
-const SchemaVersion = "python-tree-sitter-v4"
+const SchemaVersion = "python-tree-sitter-v5"
 
 // ParseFile parses one Python file.
 func ParseFile(path string) (*model.SourceUnit, error) {
@@ -393,8 +393,10 @@ func (p *fileParser) parseClass(node *sitter.Node, decorators []*sitter.Node, en
 			case "Protocol":
 				t.Kind = model.Interface
 				generic = append(generic, arguments...)
+				t.GenericBases = append(t.GenericBases, model.TypeReference{Name: text, Source: p.path, Line: row(base)})
 			case "Generic":
 				generic = append(generic, arguments...)
+				t.GenericBases = append(t.GenericBases, model.TypeReference{Name: text, Source: p.path, Line: row(base)})
 			case "ABC":
 				t.Abstract = true
 			case "object":
@@ -635,6 +637,7 @@ func (p *fileParser) parseFunction(t *model.Type, node *sitter.Node, decorators 
 		}
 		method.TypeParameterNames = t.TypeParameterNames
 		if typeParameters := node.ChildByFieldName("type_parameters"); typeParameters != nil {
+			method.TypeParameters = strings.Join(strings.Fields(typeParameters.Utf8Text(p.source)), " ")
 			method.TypeParameterNames = append(append([]string(nil), t.TypeParameterNames...), p.typeParameterNames(typeParameters)...)
 		}
 		t.Methods = append(t.Methods, method)

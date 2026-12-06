@@ -90,7 +90,7 @@ jobs:
           }
           edge_summary = re.compile(
               r'(?:added|removed|evidence-changed|uncertain) \S+ -> \S+ '
-              r'\[(?:inheritance|implementation|field|parameter|return)\] '
+              r'\[(?:inheritance|implementation|field|parameter|return|supertype-argument)\] '
               r'\(evidence: [0-9]+ -> [0-9]+\)'
           )
           unresolved_notice = (

@@ -18,7 +18,7 @@ import (
 )
 
 // SchemaVersion identifies the persisted Kotlin source-unit syntax model.
-const SchemaVersion = "kotlin-tree-sitter-v3"
+const SchemaVersion = "kotlin-tree-sitter-v4"
 
 // ParseFile parses one Kotlin source file.
 func ParseFile(path string) (*model.SourceUnit, error) {
@@ -360,6 +360,7 @@ func (p parser) parseFunction(t *model.Type, node *sitter.Node) model.Method {
 	}
 	m.TypeParameterNames = t.TypeParameterNames
 	if parameters := firstChild(node, "type_parameters"); parameters != nil {
+		m.TypeParameters = typeText(parameters, p.source)
 		m.TypeParameterNames = append(slices.Clone(t.TypeParameterNames), p.typeParameterNames(parameters)...)
 	}
 	if returnType := typeAfterColon(node); returnType != nil {

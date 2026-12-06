@@ -155,6 +155,10 @@ class User { o: Outer }
 		`app/src/use.AddAction -> app/types/model.ActionType [field, label="type", multiplicity=1]`,
 		`app/src/use.NS.Holder -> app/src/use.NS.Item [field, label="item", multiplicity=1]`,
 		`app/src/use.NS.Holder -> app/src/use.NS.Real [field, label="r", multiplicity=1]`,
+		// keyof Svc and the predicate value is Svc name Svc itself: drawn as
+		// self-associations, while the mapped key and tuple label stay names.
+		`app/src/use.Svc -> app/src/use.Svc [field, label="keys", multiplicity=1]`,
+		`app/src/use.Svc -> app/src/use.Svc [return, label="check", multiplicity=1]`,
 		`app/src/use.Svc -> app/types/model.HttpClient [field, label="client", multiplicity=1]`,
 		`app/src/use.User -> app/src/use.NS.Item [field, label="o", multiplicity=1]`,
 	}

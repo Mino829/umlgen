@@ -163,6 +163,8 @@ func reason(relation relations.Relation, evidence relations.Evidence) string {
 		return fmt.Sprintf("Parameter %s receives a value of declared type %s, referencing %s.", member, typeName, relation.To)
 	case relations.Return:
 		return fmt.Sprintf("Method %s returns a value of declared type %s, referencing %s.", member, typeName, relation.To)
+	case relations.SupertypeArgument:
+		return fmt.Sprintf("Supertype %s of %s takes a type argument that references %s (declared supertype %s).", relation.Label, relation.From, relation.To, typeName)
 	default:
 		return fmt.Sprintf("Declaration references %s (declared type %s).", relation.To, typeName)
 	}

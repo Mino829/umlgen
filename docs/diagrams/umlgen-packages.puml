@@ -184,7 +184,7 @@ PKG_24 --> PKG_18 : types=0; imports=2
 PKG_24 --> PKG_20 : types=0; imports=3
 PKG_24 --> PKG_25 : types=0; imports=1
 PKG_24 --> PKG_27 : types=0; imports=2
-PKG_25 --> PKG_18 : types=0; imports=2
+PKG_25 --> PKG_18 : types=0; imports=3
 PKG_25 --> PKG_20 : types=0; imports=3
 PKG_26 --> PKG_9 : types=0; imports=1
 PKG_27 --> PKG_18 : types=0; imports=1

@@ -279,7 +279,7 @@ func TestWorkflowFilterAcceptedSyntax(t *testing.T) {
 		relations *string
 	}{
 		{name: "quoted Unicode prefix", body: fenced("--depth 0 --direction in --include '日本.資料.é' --relations field,return"), depth: 0, direction: "in", include: text("日本.資料.é"), relations: text("field,return")},
-		{name: "equals and all relation kinds", body: fenced("--direction=out --relations=inheritance,implementation,field,parameter,return --include=\"com.alpha\" --depth=10"), depth: 10, direction: "out", include: text("com.alpha"), relations: text("inheritance,implementation,field,parameter,return")},
+		{name: "equals and all relation kinds", body: fenced("--direction=out --relations=inheritance,implementation,field,parameter,return,supertype-argument --include=\"com.alpha\" --depth=10"), depth: 10, direction: "out", include: text("com.alpha"), relations: text("inheritance,implementation,field,parameter,return,supertype-argument")},
 		{name: "escaped prefix and flag equals", body: fenced("--include com\\.alpha --depth\\=2 --direction b\\oth"), depth: 2, direction: "both", include: text("com.alpha")},
 		{name: "backslash continuation and dollar identifier", body: fenced("--include app.\\$Model \\\n--depth 4"), depth: 4, direction: "out", include: text("app.$Model")},
 		{name: "quotes on flag and value", body: fenced("'--depth' '3' \"--direction\" \"in\""), depth: 3, direction: "in"},

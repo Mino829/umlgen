@@ -325,6 +325,7 @@ func matchingFiles(files []string, matches func(string) bool) []string {
 func parseRelationKinds(value string) (map[relations.Kind]bool, error) {
 	all := []relations.Kind{
 		relations.Inheritance, relations.Implementation, relations.Field, relations.Parameter, relations.Return,
+		relations.SupertypeArgument,
 	}
 	result := map[relations.Kind]bool{}
 	for _, item := range strings.Split(value, ",") {
@@ -345,7 +346,7 @@ func parseRelationKinds(value string) (map[relations.Kind]bool, error) {
 		}
 		if !valid {
 			return nil, fmt.Errorf(
-				"unsupported relation kind: %s\nSupported kinds: inheritance, implementation, field, parameter, return",
+				"unsupported relation kind: %s\nSupported kinds: inheritance, implementation, field, parameter, return, supertype-argument",
 				item,
 			)
 		}

@@ -15,23 +15,26 @@ import (
 )
 
 type Options struct {
-	Title              string
-	ShowFields         bool
-	ShowMethods        bool
-	ShowPrivate        bool
-	ShowPublic         bool
-	ShowProtected      bool
-	ShowPackage        bool
-	ShowRelations      bool
-	Inheritance        bool
-	Implementation     bool
-	FieldDependency    bool
-	ParamDependency    bool
-	ReturnDependency   bool
-	ShowRelationLabels bool
-	PackageGrouping    string
-	LayoutDirection    string
-	SkinParams         map[string]string
+	Title            string
+	ShowFields       bool
+	ShowMethods      bool
+	ShowPrivate      bool
+	ShowPublic       bool
+	ShowProtected    bool
+	ShowPackage      bool
+	ShowRelations    bool
+	Inheritance      bool
+	Implementation   bool
+	FieldDependency  bool
+	ParamDependency  bool
+	ReturnDependency bool
+	// SupertypeArgumentDependency selects the dependencies on types named in
+	// the type arguments of a supertype.
+	SupertypeArgumentDependency bool
+	ShowRelationLabels          bool
+	PackageGrouping             string
+	LayoutDirection             string
+	SkinParams                  map[string]string
 }
 
 func (opts Options) ValidateLayout() error {
@@ -202,7 +205,7 @@ func writeType(b *strings.Builder, t model.Type, alias, indent string, opts Opti
 				params = append(params, packageText(p.Name)+typeSuffix(p.Type))
 			}
 			showAbstract := m.Abstract && t.Kind != model.Interface && t.Kind != model.Annotation
-			fmt.Fprintf(b, "%s  %s%s%s(%s)", indent, memberModifier(m.Static, showAbstract), visibilitySymbol(m.Visibility), packageText(m.Name), strings.Join(params, ", "))
+			fmt.Fprintf(b, "%s  %s%s%s%s(%s)", indent, memberModifier(m.Static, showAbstract), visibilitySymbol(m.Visibility), packageText(m.Name), packageText(m.TypeParameters), strings.Join(params, ", "))
 			if !m.Constructor && m.ReturnType != "" {
 				b.WriteString(typeSuffix(m.ReturnType))
 			}
@@ -514,6 +517,8 @@ func relationLines(graph []relations.Relation, aliases map[string][]string, owne
 			arrow = "  %[1]s --> \"%[3]s\" %[2]s"
 		case relations.Parameter, relations.Return:
 			arrow = "  %[1]s ..> \"%[3]s\" %[2]s"
+		case relations.SupertypeArgument:
+			arrow = "  %[1]s ..> %[2]s"
 		default:
 			continue
 		}
@@ -564,6 +569,8 @@ func (opts Options) IncludesRelation(kind relations.Kind) bool {
 		return opts.ParamDependency
 	case relations.Return:
 		return opts.ReturnDependency
+	case relations.SupertypeArgument:
+		return opts.SupertypeArgumentDependency
 	default:
 		return false
 	}
