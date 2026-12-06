@@ -409,7 +409,7 @@ func (a *seqAnalysis) fieldMembers(f *seqFile, node *sitter.Node, t *seqType, sc
 		}
 		typ := renderType(declaration.ChildByFieldName("type"), f.source)
 		for j := uint(0); j < declaration.NamedChildCount(); j++ {
-			if d := declaration.NamedChild(j); d.Kind() == "variable_declarator" {
+			if d := declaration.NamedChild(j); d.Kind() == "variable_declarator" && d.ChildByFieldName("name") != nil {
 				memberKind := "field"
 				if kind == "event_field_declaration" {
 					memberKind = "event"

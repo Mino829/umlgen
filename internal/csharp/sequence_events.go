@@ -58,8 +58,8 @@ func (a *seqAnalysis) lowerCallable(m *seqMethod, parent *walker) {
 	}
 	if m.body.Kind() == "block" {
 		body = append(body, w.block(m.body)...)
-	} else if m.body.NamedChildCount() > 0 {
-		body = append(body, w.expr(m.body.NamedChild(0))...)
+	} else {
+		body = append(body, w.exprs(m.body)...)
 	}
 	w.pop()
 	a.program.Callables = append(a.program.Callables, sequence.Callable{
@@ -138,6 +138,33 @@ func (w *walker) event(kind sequence.Kind, label string, n *sitter.Node) sequenc
 	return sequence.Event{Kind: kind, Label: label, File: w.f.path, Span: nodeSpan(n)}
 }
 
+// unsupported is a located barrier for syntax the walker cannot lower; it is
+// reported as a diagnostic so that a run never drops it silently.
+func (w *walker) unsupported(n *sitter.Node, message string) sequence.Event {
+	w.a.diagnose("unsupported-syntax", message, w.f.path, nodeSpan(n), false)
+	return w.event(sequence.Unsupported, message, n)
+}
+
+// sameNode reports whether a and b are the same present node.
+func sameNode(a, b *sitter.Node) bool {
+	return a != nil && b != nil && a.Id() == b.Id()
+}
+
+// operand is the first named child that is not a comment.
+func operand(n *sitter.Node) *sitter.Node {
+	for i := uint(0); i < n.NamedChildCount(); i++ {
+		if c := n.NamedChild(i); c.Kind() != "comment" {
+			return c
+		}
+	}
+	return nil
+}
+
+// operator is the spelling of an expression's operator token.
+func (w *walker) operator(n *sitter.Node) string {
+	return strings.TrimSpace(w.text(n.ChildByFieldName("operator")))
+}
+
 func (w *walker) region(kind sequence.Kind, label string, n *sitter.Node, children, other []sequence.Event) []sequence.Event {
 	if len(children) == 0 && len(other) == 0 {
 		return nil
@@ -176,9 +203,7 @@ func (w *walker) statements(list []*sitter.Node) []sequence.Event {
 				if decl := s.NamedChild(i); decl.Kind() == "variable_declaration" {
 					for j := uint(0); j < decl.NamedChildCount(); j++ {
 						if d := decl.NamedChild(j); d.Kind() == "variable_declarator" {
-							if name := d.ChildByFieldName("name"); name != nil {
-								w.declare(w.text(name), typeInfo{})
-							}
+							w.declareDeclarator(d, typeInfo{})
 						}
 					}
 				}
@@ -375,7 +400,7 @@ func (w *walker) stmt(n *sitter.Node) []sequence.Event {
 		body := n.ChildByFieldName("body")
 		for i := uint(0); i < n.NamedChildCount(); i++ {
 			switch c := n.NamedChild(i); {
-			case c.Id() == body.Id() || c.Kind() == "comment":
+			case sameNode(c, body) || c.Kind() == "comment":
 			case c.Kind() == "variable_declaration":
 				events = append(events, w.declaration(c)...)
 			default:
@@ -400,8 +425,10 @@ func (w *walker) stmt(n *sitter.Node) []sequence.Event {
 		return []sequence.Event{w.event(sequence.Unsupported, "goto: control transfer is not modeled", n)}
 	case "preproc_if", "preproc_elif", "preproc_else":
 		e := w.event(sequence.Unsupported, "preprocessor conditional: branches are not evaluated", n)
-		for i := uint(0); i < n.NamedChildCount(); i++ {
-			e.Children = append(e.Children, w.stmt(n.NamedChild(i))...)
+		for i := uint(0); i < n.ChildCount(); i++ {
+			if c := n.Child(i); c.IsNamed() && n.FieldNameForChild(uint32(i)) != "condition" {
+				e.Children = append(e.Children, w.stmt(c)...)
+			}
 		}
 		return []sequence.Event{e}
 	case "local_function_statement", "break_statement", "continue_statement", "empty_statement", "comment", "preproc_region", "preproc_endregion", "preproc_pragma", "preproc_nullable":
@@ -483,8 +510,26 @@ func (w *walker) declareTargets(target *sitter.Node, t typeInfo) {
 	}
 }
 
+// declareDeclarator declares the name or the deconstructed tuple pattern of a
+// variable declarator; deconstructed variables have no proven type. It reports
+// whether the declarator declared anything.
+func (w *walker) declareDeclarator(d *sitter.Node, t typeInfo) bool {
+	if name := d.ChildByFieldName("name"); name != nil {
+		w.declare(w.text(name), t)
+		return true
+	}
+	for i := uint(0); i < d.NamedChildCount(); i++ {
+		if c := d.NamedChild(i); c.Kind() == "tuple_pattern" {
+			w.declareTargets(c, typeInfo{})
+			return true
+		}
+	}
+	return false
+}
+
 // declaration lowers the initializers of a variable declaration and declares
-// its variables afterwards. A var variable takes its initializer's type.
+// its variables afterwards. A var variable takes its initializer's type; a
+// deconstruction such as var (a, b) = e declares untyped variables.
 func (w *walker) declaration(n *sitter.Node) []sequence.Event {
 	declared := w.typeFromText(w.text(n.ChildByFieldName("type")))
 	var events []sequence.Event
@@ -493,10 +538,10 @@ func (w *walker) declaration(n *sitter.Node) []sequence.Event {
 		if d.Kind() != "variable_declarator" {
 			continue
 		}
-		t := declared
+		t, name := declared, d.ChildByFieldName("name")
 		for j := uint(0); j < d.NamedChildCount(); j++ {
 			init := d.NamedChild(j)
-			if init.Kind() == "comment" || init.Id() == d.ChildByFieldName("name").Id() {
+			if init.Kind() == "comment" || init.Kind() == "tuple_pattern" || sameNode(init, name) {
 				continue
 			}
 			events = append(events, w.expr(init)...)
@@ -504,7 +549,9 @@ func (w *walker) declaration(n *sitter.Node) []sequence.Event {
 				t = w.typeOf(init)
 			}
 		}
-		w.declare(w.text(d.ChildByFieldName("name")), typeInfo{decl: t.decl, text: t.text})
+		if !w.declareDeclarator(d, typeInfo{decl: t.decl, text: t.text}) {
+			events = append(events, w.unsupported(d, "variable declarator without a name or deconstruction pattern"))
+		}
 	}
 	return events
 }
@@ -553,7 +600,7 @@ func (w *walker) expr(n *sitter.Node) []sequence.Event {
 	case "binary_expression":
 		left, right := n.ChildByFieldName("left"), n.ChildByFieldName("right")
 		events := w.expr(left)
-		op := strings.TrimSpace(string(w.src[left.EndByte():right.StartByte()]))
+		op := w.operator(n)
 		rhs := w.expr(right)
 		if op == "&&" || op == "||" || op == "??" {
 			return append(events, w.region(sequence.Opt, "short-circuit "+op+" right operand", right, rhs, nil)...)
@@ -569,7 +616,7 @@ func (w *walker) expr(n *sitter.Node) []sequence.Event {
 		w.cond = append(w.cond, w.typeOf(cond))
 		var inner []sequence.Event
 		for i := uint(0); i < n.NamedChildCount(); i++ {
-			if c := n.NamedChild(i); c.Id() != cond.Id() {
+			if c := n.NamedChild(i); !sameNode(c, cond) {
 				inner = append(inner, w.expr(c)...)
 			}
 		}
@@ -579,8 +626,21 @@ func (w *walker) expr(n *sitter.Node) []sequence.Event {
 		return w.switchExpression(n)
 	case "cast_expression":
 		return w.expr(n.ChildByFieldName("value"))
-	case "is_expression", "as_expression", "is_pattern_expression":
-		return w.expr(n.NamedChild(0))
+	case "is_expression", "as_expression":
+		return w.expr(n.ChildByFieldName("left"))
+	case "is_pattern_expression":
+		return w.expr(n.ChildByFieldName("expression"))
+	case "anonymous_object_creation_expression", "with_initializer":
+		// A member name before = declares the member; it is not a read.
+		var events []sequence.Event
+		for i := uint(0); i < n.NamedChildCount(); i++ {
+			c := n.NamedChild(i)
+			if next := c.NextSibling(); c.Kind() == "identifier" && next != nil && next.Kind() == "=" {
+				continue
+			}
+			events = append(events, w.expr(c)...)
+		}
+		return events
 	case "declaration_expression":
 		if name := n.ChildByFieldName("name"); name != nil {
 			w.declare(w.text(name), w.typeFromText(w.text(n.ChildByFieldName("type"))))
@@ -614,19 +674,21 @@ func (w *walker) expr(n *sitter.Node) []sequence.Event {
 }
 
 func (w *walker) switchExpression(n *sitter.Node) []sequence.Event {
-	value := n.NamedChild(0)
+	value := operand(n)
 	events := w.expr(value)
 	e := w.event(sequence.Alt, "switch expression "+compact(w.text(value)), n)
-	for i := uint(1); i < n.NamedChildCount(); i++ {
+	for i := uint(0); i < n.NamedChildCount(); i++ {
 		arm := n.NamedChild(i)
-		if arm.Kind() != "switch_expression_arm" || arm.NamedChildCount() == 0 {
+		pattern := operand(arm)
+		if arm.Kind() != "switch_expression_arm" || pattern == nil {
 			continue
 		}
 		w.push()
-		pattern := arm.NamedChild(0)
 		var armEvents []sequence.Event
-		for j := uint(1); j < arm.NamedChildCount(); j++ {
-			armEvents = append(armEvents, w.expr(arm.NamedChild(j))...)
+		for j := uint(0); j < arm.NamedChildCount(); j++ {
+			if c := arm.NamedChild(j); !sameNode(c, pattern) {
+				armEvents = append(armEvents, w.expr(c)...)
+			}
 		}
 		w.pop()
 		if pattern.Kind() == "discard" {
@@ -642,7 +704,10 @@ func (w *walker) switchExpression(n *sitter.Node) []sequence.Event {
 
 func (w *walker) assignment(n *sitter.Node) []sequence.Event {
 	left, right := n.ChildByFieldName("left"), n.ChildByFieldName("right")
-	op := strings.TrimSpace(string(w.src[left.EndByte():right.StartByte()]))
+	if left == nil || right == nil {
+		return []sequence.Event{w.unsupported(n, "assignment without both operands")}
+	}
+	op := w.operator(n)
 	var events []sequence.Event
 	var get, set *sequence.Event
 	switch left.Kind() {
@@ -789,6 +854,9 @@ func (w *walker) argEvents(list *sitter.Node) []sequence.Event {
 
 // callTarget names the called member of a function expression.
 func (w *walker) callTarget(fn *sitter.Node) (string, int) {
+	if fn == nil {
+		return "", 0
+	}
 	switch fn.Kind() {
 	case "generic_name":
 		name := ""
@@ -810,12 +878,16 @@ func (w *walker) resolveCall(n *sitter.Node) callInfo {
 	fn := n.ChildByFieldName("function")
 	ci := callInfo{function: fn, argList: n.ChildByFieldName("arguments"), label: compact(w.text(fn))}
 	ci.args = w.argInfos(ci.argList)
+	if fn == nil {
+		ci.b = w.bindFunction(nil, ci.args)
+		return ci
+	}
 	if fn.Kind() == "conditional_access_expression" {
 		ci.condition = fn.ChildByFieldName("condition")
 		w.cond = append(w.cond, w.typeOf(ci.condition))
 		var inner *sitter.Node
 		for i := uint(0); i < fn.NamedChildCount(); i++ {
-			if c := fn.NamedChild(i); c.Id() != ci.condition.Id() {
+			if c := fn.NamedChild(i); !sameNode(c, ci.condition) && c.Kind() != "comment" {
 				inner = c
 			}
 		}
@@ -903,6 +975,9 @@ func (w *walker) bindFunction(fn *sitter.Node, args []argInfo) binding {
 
 func (w *walker) invocation(n *sitter.Node) []sequence.Event {
 	fn := n.ChildByFieldName("function")
+	if fn == nil {
+		return append(w.argEvents(n.ChildByFieldName("arguments")), w.unsupported(n, "invocation without a called expression"))
+	}
 	if fn.Kind() == "identifier" && w.text(fn) == "nameof" {
 		return nil
 	}
@@ -930,8 +1005,18 @@ func (w *walker) callLabel(ci callInfo) string {
 	return ci.label
 }
 
+// creation lowers new T(args) { init } and the target-typed new(args) { init },
+// whose argument list and initializer the grammar does not name by field.
 func (w *walker) creation(n *sitter.Node) []sequence.Event {
-	list := n.ChildByFieldName("arguments")
+	var list, init *sitter.Node
+	for i := uint(0); i < n.NamedChildCount(); i++ {
+		switch c := n.NamedChild(i); c.Kind() {
+		case "argument_list":
+			list = c
+		case "initializer_expression":
+			init = c
+		}
+	}
 	events := w.argEvents(list)
 	args := w.argInfos(list)
 	if typeNode := n.ChildByFieldName("type"); typeNode != nil {
@@ -951,7 +1036,7 @@ func (w *walker) creation(n *sitter.Node) []sequence.Event {
 	} else {
 		events = append(events, w.eventFor(n, "new(...)", binding{dispatch: "unresolved", evidence: "target-typed new: the constructed type is not proven"}))
 	}
-	return append(events, w.expr(n.ChildByFieldName("initializer"))...)
+	return append(events, w.expr(init)...)
 }
 
 // chainEvents lowers an explicit base(...) or this(...) constructor initializer.
@@ -1033,14 +1118,11 @@ func (w *walker) typeOf(n *sitter.Node) typeInfo {
 		}
 		return typeInfo{}
 	case "parenthesized_expression":
-		return w.typeOf(n.NamedChild(0))
+		return w.typeOf(operand(n))
 	case "cast_expression":
 		return w.typeFromText(w.text(n.ChildByFieldName("type")))
 	case "as_expression":
-		if t := n.ChildByFieldName("right"); t != nil {
-			return w.typeFromText(w.text(t))
-		}
-		return w.typeFromText(w.text(n.NamedChild(n.NamedChildCount() - 1)))
+		return w.typeFromText(w.text(n.ChildByFieldName("right")))
 	case "object_creation_expression":
 		return w.typeFromText(w.text(n.ChildByFieldName("type")))
 	case "string_literal", "interpolated_string_expression", "verbatim_string_literal", "raw_string_literal":
@@ -1068,7 +1150,7 @@ func (w *walker) typeOf(n *sitter.Node) typeInfo {
 	case "character_literal":
 		return typeInfo{text: "char"}
 	case "await_expression":
-		return w.unwrapTask(w.typeOf(n.NamedChild(0)))
+		return w.unwrapTask(w.typeOf(operand(n)))
 	case "declaration_expression":
 		return w.typeFromText(w.text(n.ChildByFieldName("type")))
 	case "member_binding_expression":

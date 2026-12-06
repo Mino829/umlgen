@@ -244,6 +244,46 @@ class C {
 	}
 }
 
+func TestAnalyzeSequenceDeconstructingDeclaration(t *testing.T) {
+	// The declarator of var (a, b) = e has a tuple pattern and no name field.
+	p := analyzeSequenceTest(t, `class C {
+    int Code { get { return 1; } }
+    (int, string) Pair() { return (1, ""); }
+    void Use(int code) {}
+    void Run(object e) {
+        var (Code, detail) = e switch { string s => Pair(), _ => (0, "") };
+        Use(Code);
+    }
+}`)
+	if len(p.Diagnostics) != 0 {
+		t.Fatalf("unexpected diagnostics: %+v", p.Diagnostics)
+	}
+	body := selectSequenceTest(t, p, "C.Run").Body
+	// Code is the untyped deconstructed local: no getter call, and Use stays unproven.
+	if len(body) != 2 || body[0].Kind != sequence.Alt || len(body[0].Branches) == 0 || len(body[0].Branches[0].Events) != 1 ||
+		body[0].Branches[0].Events[0].Target != selectSequenceTest(t, p, "C.Pair").ID || body[1].Label != "Use" || body[1].Target != "" {
+		t.Fatalf("expected the initializer, then Use reading the deconstructed local rather than the property: %+v", body)
+	}
+}
+
+func TestAnalyzeSequenceCreationArgumentsAndMemberInitializers(t *testing.T) {
+	p := analyzeSequenceTest(t, `record R(int Code);
+class C {
+    int Code { get { return 1; } }
+    int Make() { return 2; }
+    void Run(R r) {
+        R made = new(Make());
+        var o = new { Code = Make() };
+        var copy = r with { Code = Make() };
+    }
+}`)
+	body := selectSequenceTest(t, p, "C.Run").Body
+	makeID := selectSequenceTest(t, p, "C.Make").ID
+	if len(body) != 4 || body[0].Target != makeID || body[1].Label != "new(...)" || body[2].Target != makeID || body[3].Target != makeID {
+		t.Fatalf("expected target-typed new arguments and no reads of initialized member names: %+v", body)
+	}
+}
+
 func TestAnalyzeSequencePreCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
