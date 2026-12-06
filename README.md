@@ -1114,7 +1114,7 @@ Goの宣言構文は標準ライブラリの`go/parser`から取得します。`
 C#の宣言構文は公式Tree-sitter C#文法の構文木から取得します（`--language csharp`、拡張子`.cs`）。名前解決には後述のMSBuildのリテラル設定も使いますが、インストール済みの.NET SDK、NuGetパッケージ、参照アセンブリは読まず、ビルドも実行しません。`auto`では`.cs`ファイル、または`*.csproj`／`*.sln`／`*.slnx`からC#を判定します。
 
 - class／struct／interface／enumに加え、recordを`<<record>>`、record structを`<<record,struct>>`、static classを`<<static>>`、delegateを`Invoke`メソッドを持つ`<<delegate>>`のclassとして表示する。`sealed`は`<<sealed>>`、`abstract`は抽象classとして表示する
-- フィールドに加え、プロパティ・イベントをフィールドとして表示する。positional recordの引数はpublicプロパティ、class／structのprimary constructorの引数はコンストラクターの引数として扱う。メソッド・コンストラクター・演算子・変換演算子・インデクサー（`this`）を表示し、明示的インターフェース実装は`IDisposable.Dispose`のように表示する
+- フィールドに加え、プロパティ・イベントをフィールドとして表示する。positional record・class・structのプライマリコンストラクターを表示し、positional recordの引数はpublicプロパティとしても表示する。メソッド・コンストラクター・演算子・変換演算子・インデクサー（`this`）を表示し、明示的インターフェース実装は`IDisposable.Dispose`のように表示する
 - C# 14の`extension`ブロックのメンバーは、囲むstatic classのメンバーとして表示し、受け手（`extension(Widget w)`の`w: Widget`）を各メンバーの先頭の引数として記録する。拡張プロパティはインデクサーと同じく引数を持つメソッドとして表示する。演算子は被演算子に受け手の型を含むため、受け手を追加しない
 - アクセス修飾子のない型はnamespace直下で`internal`（`~`）、入れ子で`private`、interface内で`public`。`protected internal`／`private protected`は`protected`として表示する
 - 型・メソッドの型パラメーターは同名の実型へ解決しない。入れ子型は外側の型パラメーターを引き継ぐ。`in`／`out`の変性は型名に表示する。型パラメーターの制約（C# 13の`allows ref struct`を含む）は表示しない
@@ -1129,7 +1129,7 @@ C#の宣言構文は公式Tree-sitter C#文法の構文木から取得します�
 - `alias::Name`（エイリアス修飾名）の`alias`はusing aliasとしてだけ解決し、同名の型やnamespaceには結ばない
 - base listの先頭は基底classかinterfaceのどちらかです。解析したinterface宣言に解決した場合だけ実装関係、それ以外は継承関係として扱い、`I`接頭辞では判定しない。2番目以降はinterfaceとして実装関係、structの基底はすべて実装関係、interfaceの基底は継承関係として表示する。enumの基底型（`: byte`）は関係にしない
 - `T?`と`Nullable<T>`を多重度`0..1`、配列（`T[]`・`T[,]`）、`List<T>`・`IEnumerable<T>`・`IReadOnlyList<T>`・`Dictionary<K, V>`・`HashSet<T>`などのコレクションを多重度`*`として表示する。`List<T>?`は`*`のまま。`Task<T>`・`ValueTask<T>`は中の`T`の多重度（`Task<IEnumerable<T>>`は`*`）、EF Coreの`DbSet<T>`は`*`
-- tuple要素名と`global::`修飾は型表記から除く
+- 名前付きタプル要素は`(Count: int, Last: Item)`のように表示し、関係や多重度には影響しない。`global::`修飾は型表記から除く
 - 生成コードの`*.g.cs`・`*.g.i.cs`・`*.Designer.cs`・`*.AssemblyInfo.cs`・`*.AssemblyAttributes.cs`は既定で解析対象から除外する。`bin`・`obj`は既定の除外ディレクトリではないため、対象に含まれる場合は`--exclude bin --exclude obj`を指定する
 
 次の構文はビルド設定に依存するため適用せず、診断として残します。これらに依存する名前は未解決のままで、存在しない関係線を推測しません。

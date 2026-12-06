@@ -117,7 +117,7 @@ file class Hidden { }
 	}
 
 	point := find(t, unit.Types, "Shop.Point")
-	if point.Kind != model.Struct || point.Visibility != model.Package || point.Fields[0].Type != "(int, int)" || point.Fields[1].Type != "int[,]" {
+	if point.Kind != model.Struct || point.Visibility != model.Package || point.Fields[0].Type != "(X: int, Y: int)" || point.Fields[1].Type != "int[,]" {
 		t.Fatalf("point = %+v", point)
 	}
 	repository := find(t, unit.Types, "Shop.IRepository`1")
@@ -482,7 +482,7 @@ public static class WidgetExtensions
 	}
 }
 
-func TestTypeSpellingDropsTupleNamesAndGlobalQualifier(t *testing.T) {
+func TestTypeSpellingKeepsTupleNamesAndDropsGlobalQualifier(t *testing.T) {
 	unit := parse(t, "Types.cs", `class Types {
     global::System.Collections.Generic.List<(int Id, global::Shop.Order Order)> pairs;
     ref readonly int Peek() => ref pairs[0].Id;
@@ -492,7 +492,7 @@ func TestTypeSpellingDropsTupleNamesAndGlobalQualifier(t *testing.T) {
 	if types.Package != "" || unit.Package.Name != "" {
 		t.Fatalf("global namespace = %q", types.Package)
 	}
-	if got := types.Fields[0].Type; got != "System.Collections.Generic.List<(int, Shop.Order)>" {
+	if got := types.Fields[0].Type; got != "System.Collections.Generic.List<(Id: int, Order: Shop.Order)>" {
 		t.Fatalf("tuple field = %q", got)
 	}
 	if got := types.Methods[0].ReturnType; got != "ref readonly int" {
