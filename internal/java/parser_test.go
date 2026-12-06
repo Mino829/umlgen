@@ -286,6 +286,11 @@ class Outer
 		t.Fatalf("compact constructor = %#v", entry.Methods)
 	}
 	assertLocation("compact constructor", entry.Methods[0].Source, entry.Methods[0].Line, 23)
+	params := entry.Methods[0].Parameters
+	if len(params) != 2 || params[0] != (model.Parameter{Name: "value", Type: "Target", Line: 20}) ||
+		params[1] != (model.Parameter{Name: "other", Type: "Other", Line: 21}) {
+		t.Fatalf("compact constructor parameters = %#v", params)
+	}
 	annotation := types[2]
 	assertLocation("annotation", annotation.Source, annotation.Line, 25)
 	if len(annotation.Methods) != 1 || annotation.Methods[0].ReturnType != "Target" {
