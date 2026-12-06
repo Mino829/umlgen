@@ -86,6 +86,7 @@ func NewSourceUnit(language, path string, source []byte) *SourceUnit {
 // a content cache hit at another path. Package context is applied separately.
 func (u *SourceUnit) RebindPath(path string) {
 	u.Path = path
+	goSource := u.Language == "go"
 	for i := range u.Types {
 		t := &u.Types[i]
 		t.Source = path
@@ -95,6 +96,9 @@ func (u *SourceUnit) RebindPath(path string) {
 		}
 		for j := range t.Methods {
 			t.Methods[j].Source = path
+			if goSource {
+				t.Methods[j].GoImports = u.Imports
+			}
 		}
 		for j := range t.Extends {
 			t.Extends[j].Source = path

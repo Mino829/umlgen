@@ -123,6 +123,15 @@ func Generate(analysis relations.Analysis, opts Options) string {
 	types := append([]model.Type(nil), analysis.Project.Types...)
 	slices.SortFunc(types, compareDeclarations)
 	aliases, nameAliases := aliasesFor(types)
+	var embeddingIndex *relations.Index
+	if opts.ShowFields && visible(model.Public, opts) {
+		for _, t := range types {
+			if len(t.Extends) != 0 && t.Kind == model.Struct && langspec.ForExtension(t.Source) == langspec.Go {
+				embeddingIndex = relations.NewIndex(analysis.Project.Types)
+				break
+			}
+		}
+	}
 
 	var b strings.Builder
 	writePreamble(&b, opts.Title, opts)
@@ -132,10 +141,10 @@ func Generate(analysis relations.Analysis, opts Options) string {
 	switch opts.PackageGrouping {
 	case "none":
 		for _, t := range types {
-			writeType(&b, t, aliases[declarationKey(t)], "", opts)
+			writeType(&b, t, aliases[declarationKey(t)], "", opts, embeddingIndex)
 		}
 	case "hierarchical":
-		writeHierarchy(&b, types, aliases, opts)
+		writeHierarchy(&b, types, aliases, opts, embeddingIndex)
 	default:
 		// PlantUML splits an unaliased package name at "." into nested boxes;
 		// aliasing keeps one box per full name. P_ aliases never collide with
@@ -160,7 +169,7 @@ func Generate(analysis relations.Analysis, opts Options) string {
 			if t.Package != "" {
 				indent = "  "
 			}
-			writeType(&b, t, aliases[declarationKey(t)], indent, opts)
+			writeType(&b, t, aliases[declarationKey(t)], indent, opts, embeddingIndex)
 		}
 		if lastPackage != "\x00" && lastPackage != "" {
 			b.WriteString("}\n")
@@ -180,12 +189,19 @@ func Generate(analysis relations.Analysis, opts Options) string {
 	return b.String()
 }
 
-func writeType(b *strings.Builder, t model.Type, alias, indent string, opts Options) {
+func writeType(b *strings.Builder, t model.Type, alias, indent string, opts Options, embeddingIndex *relations.Index) {
 	declaration, stereotype := typeDeclaration(t)
 	fmt.Fprintf(b, "%s%s \"%s\" as %s%s%s {\n", indent, declaration, typeDisplayText(t), alias, stereotype, changeColor(t.Change))
 	if opts.ShowFields {
 		for _, value := range t.EnumValues {
 			fmt.Fprintf(b, "%s  %s\n", indent, packageText(value))
+		}
+		if embeddingIndex != nil && len(t.Extends) != 0 && t.Kind == model.Struct && langspec.ForExtension(t.Source) == langspec.Go {
+			for _, embedded := range t.Extends {
+				if _, ok := embeddingIndex.Resolve(t, embedded.Name, relations.Inheritance); !ok {
+					fmt.Fprintf(b, "%s  {field} %s %s\n", indent, packageText("{embedded}"), packageText(embedded.Name))
+				}
+			}
 		}
 		for _, f := range t.Fields {
 			if visible(f.Visibility, opts) {
@@ -202,7 +218,11 @@ func writeType(b *strings.Builder, t model.Type, alias, indent string, opts Opti
 			}
 			var params []string
 			for _, p := range m.Parameters {
-				params = append(params, packageText(p.Name)+typeSuffix(p.Type))
+				if p.Name == "" {
+					params = append(params, packageText(p.Type))
+				} else {
+					params = append(params, packageText(p.Name)+typeSuffix(p.Type))
+				}
 			}
 			showAbstract := m.Abstract && t.Kind != model.Interface && t.Kind != model.Annotation
 			fmt.Fprintf(b, "%s  %s%s%s%s(%s)", indent, memberModifier(m.Static, showAbstract), visibilitySymbol(m.Visibility), memberName(m.Receiver, m.Name), packageText(m.TypeParameters), strings.Join(params, ", "))
@@ -269,7 +289,7 @@ type packageNode struct {
 	children map[string]*packageNode
 }
 
-func writeHierarchy(b *strings.Builder, types []model.Type, aliases map[string]string, opts Options) {
+func writeHierarchy(b *strings.Builder, types []model.Type, aliases map[string]string, opts Options, embeddingIndex *relations.Index) {
 	root := &packageNode{}
 	for i := range types {
 		t := &types[i]
@@ -301,7 +321,7 @@ func writeHierarchy(b *strings.Builder, types []model.Type, aliases map[string]s
 	var writeNode func(*packageNode, string)
 	writeNode = func(node *packageNode, indent string) {
 		for _, i := range node.types {
-			writeType(b, types[i], aliases[declarationKey(types[i])], indent, opts)
+			writeType(b, types[i], aliases[declarationKey(types[i])], indent, opts, embeddingIndex)
 		}
 		names := make([]string, 0, len(node.children))
 		for name := range node.children {

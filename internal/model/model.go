@@ -231,6 +231,8 @@ type Method struct {
 	Receiver        string `json:",omitempty"` // Extension receiver, used only for display.
 	Source          string `json:"-"`
 	Line            int
+	// GoImports binds a Go signature to its own file, even after type parts merge.
+	GoImports []Import `json:"-"`
 	// TypeParameterNames is the complete parameter scope for this signature.
 	// Go receiver parameters may rename, rather than extend, the type's scope.
 	TypeParameterNames []string

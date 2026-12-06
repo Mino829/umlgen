@@ -50,6 +50,24 @@ func TestGenerate(t *testing.T) {
 	}
 }
 
+func TestGenerateGoExternalEmbeddingRespectsPublicVisibility(t *testing.T) {
+	analysis := relations.Analyze(relations.Input{Types: []model.Type{{
+		Package: "sample", Name: "Wrapper", Kind: model.Struct, Source: "wrapper.go",
+		Imports: []model.Import{{Name: "sync"}},
+		Extends: []model.TypeReference{{Name: "sync.Mutex"}},
+		Fields:  []model.Field{{Name: "count", Type: "int", Visibility: model.Private}},
+	}}}, false)
+	const embedded = "{field} <U+007B>embedded<U+007D> sync<U+002E>Mutex"
+	opts := Options{ShowFields: true, ShowPrivate: true, ShowPublic: true}
+	if got := Generate(analysis, opts); !strings.Contains(got, embedded) {
+		t.Fatalf("public embedding missing with public fields enabled:\n%s", got)
+	}
+	opts.ShowPublic = false
+	if got := Generate(analysis, opts); strings.Contains(got, embedded) || !strings.Contains(got, "-count: int") {
+		t.Fatalf("public embedding must be hidden while private fields remain visible:\n%s", got)
+	}
+}
+
 // PlantUML nests an unaliased "com.acme" package as com › acme, so flat
 // grouping must alias every box to keep one box per full package name.
 func TestGenerateFlatPackagesUseFullNameBoxes(t *testing.T) {
