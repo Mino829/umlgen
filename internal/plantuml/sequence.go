@@ -33,7 +33,7 @@ func GenerateSequence(view sequence.View, opts SequenceOptions) (string, error) 
 		aliases[participant.ID] = alias
 		fmt.Fprintf(&out, "participant \"%s\" as %s\n", packageText(labels[i]), alias)
 	}
-	renderer := sequenceRenderer{out: &out, aliases: aliases, paths: sequenceSourcePaths(view.Program.Files), callables: view.Program.Callables}
+	renderer := sequenceRenderer{out: &out, aliases: aliases, paths: sequenceSourcePaths(view.Program.Files), callables: view.Program.Callables, language: view.Program.Language}
 	if err := renderer.steps(view.Steps); err != nil {
 		return "", err
 	}
@@ -44,6 +44,9 @@ func GenerateSequence(view sequence.View, opts SequenceOptions) (string, error) 
 	out.WriteString("Alternatives and loops are source regions, not observed paths or iteration counts\nNo runtime values, implicit initialization, joins, or communication peers are inferred\nDynamic/external/unresolved calls are not expanded; alternatives are not sequential calls\nAsync launches are not joined; defer registers only, conditional LIFO/exit/panic execution is not simulated\nPath-end notes apply to the current source callable/region; return values are not evaluated\nAnalysis is partial, not compiler/build correctness or evidence of absent calls\n")
 	if view.Program.Language == "go" {
 		out.WriteString("Go: lexical call/receive ordering only; non-call operand order is not modeled\n")
+	}
+	if view.Program.Language == "csharp" {
+		out.WriteString("C#: await marks a possible suspension, not a guaranteed yield, thread or completion order\nC#: binding is Tree-sitter source analysis, not Roslyn; unproven overloads, delegates, events, LINQ and reflection stay unexpanded\n")
 	}
 	for _, diagnostic := range view.Program.Diagnostics {
 		fmt.Fprintf(&out, "Diagnostic %s: %s [%s]\n", packageText(diagnostic.Code), packageText(diagnostic.Message), packageText(sequenceLocation(diagnostic.File, diagnostic.Span.Start.Line, diagnostic.Span.Start.Column, renderer.paths)))
@@ -58,6 +61,7 @@ type sequenceRenderer struct {
 	paths      map[string]string
 	callables  []sequence.Callable
 	candidates map[string]string
+	language   string
 }
 
 func (r *sequenceRenderer) steps(steps []sequence.Step) error {
@@ -103,7 +107,14 @@ func (r *sequenceRenderer) steps(steps []sequence.Step) error {
 			switch event.Kind {
 			case sequence.Async:
 				arrow = "->>"
-				safe = "async launch; no join: " + safe
+				switch {
+				case r.language == "csharp" && event.Await:
+					safe = "async call; awaited, may suspend: " + safe
+				case r.language == "csharp":
+					safe = "async call: " + safe
+				default:
+					safe = "async launch; no join: " + safe
+				}
 			case sequence.Defer:
 				arrow = "-->"
 				safe = "defer registration only: " + safe
@@ -114,6 +125,9 @@ func (r *sequenceRenderer) steps(steps []sequence.Step) error {
 				from, to = to, from
 				arrow = "->>"
 				safe = "receive; peer unknown: " + safe
+			}
+			if event.Kind == sequence.Call && event.Await {
+				safe = "await " + safe
 			}
 			fmt.Fprintf(r.out, "%s %s %s : %s\n", from, arrow, to, safe)
 			if len(step.Children) > 0 {

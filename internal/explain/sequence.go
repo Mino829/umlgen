@@ -28,6 +28,9 @@ func FormatSequence(report SequenceReport) string {
 	fmt.Fprintln(&out, "Branches/loops preserve source regions, not observed paths, values, iteration counts or implicit initialization. Return/path-end markers apply to their source callable or region.")
 	fmt.Fprintln(&out, "Async launches have no inferred join. Defer registers only; conditional LIFO execution at exit/panic is not simulated. Channel peers and runtime values are not inferred.")
 	fmt.Fprintln(&out, "Selected-source semantic diagnostics and unsupported constructs can leave partial analysis; this does not establish build/compiler correctness or absent calls.")
+	if view.Program.Language == "csharp" {
+		fmt.Fprintln(&out, "C# binding uses selected sources with Tree-sitter, not Roslyn or MSBuild. An await marks a possible suspension, not a guaranteed yield, thread or completion order. Unproven overloads, delegates, events, LINQ and reflection stay unexpanded.")
+	}
 	if view.Program.Language == "go" {
 		fmt.Fprintln(&out, "Go ordering covers lexical calls/receives only, not non-call operand evaluation order.")
 	}
@@ -81,6 +84,12 @@ func (r *sequenceExplainer) steps(steps []sequence.Step, indent string) {
 		}
 		if event.Dispatch != "" {
 			textsafe.Fprintf(r.out, "%s  Binding: %s\n", indent, event.Dispatch)
+		}
+		if event.Evidence != "" {
+			textsafe.Fprintf(r.out, "%s  Binding reason: %s\n", indent, event.Evidence)
+		}
+		if event.Await {
+			textsafe.Fprintf(r.out, "%s  Awaited: possible suspension point, not a guaranteed yield or completion order\n", indent)
 		}
 		if target := r.callables[event.Target]; target != nil {
 			textsafe.Fprintf(r.out, "%s  Selected declaration: %s; declared return types: %s\n", indent, target.Selector, specified(target.Returns, "none declared"))

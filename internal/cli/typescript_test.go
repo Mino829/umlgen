@@ -484,7 +484,7 @@ func TestTypeScriptSemanticDiagramsAreUnsupported(t *testing.T) {
 	} {
 		for _, selection := range []string{"--language=typescript", "--language=auto"} {
 			result := packageCLIRun(append(args, selection, "-o", filepath.Join(t.TempDir(), "out.puml"))...)
-			want := args[0] + " diagrams do not support TypeScript sources; supported languages: java and go"
+			want := args[0] + " diagrams do not support TypeScript sources; supported languages: " + supportedSemanticLanguages(args[0])
 			if result.code != exitArgs || result.err == nil || result.err.Error() != want {
 				t.Fatalf("%s %s: code=%d err=%v, want exit %d and %q", args[0], selection, result.code, result.err, exitArgs, want)
 			}

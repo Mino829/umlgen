@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/Mino829/umlgen/internal/config"
 	"github.com/Mino829/umlgen/internal/explain"
 	"github.com/Mino829/umlgen/internal/language"
+	"github.com/Mino829/umlgen/internal/language/langspec"
 	"github.com/Mino829/umlgen/internal/plantuml"
 	"github.com/Mino829/umlgen/internal/scanner"
 	"github.com/Mino829/umlgen/internal/sequence"
@@ -177,6 +179,10 @@ func readSelectedSources(kind string, cfg config.Config, positional []string, ja
 	if capture {
 		s.captured = make(map[string]explain.Source, len(files))
 	}
+	var projects map[string]int
+	if backend.Name() == langspec.CSharp.Name {
+		projects = make(map[string]int)
+	}
 	for _, path := range files {
 		if verbose {
 			textsafe.Fprintf(stdout, "Reading %s source: %s\n", kind, path)
@@ -193,12 +199,50 @@ func readSelectedSources(kind string, cfg config.Config, positional []string, ja
 			s.failures = append(s.failures, sequence.Diagnostic{Code: "source-read-error", File: path, Message: readErr.Error(), Error: true})
 			continue
 		}
-		s.sources = append(s.sources, sequence.Source{Path: path, Root: packageSourceContext(path, roots), Content: content})
+		source := sequence.Source{Path: path, Root: packageSourceContext(path, roots), Content: content}
+		if projects != nil {
+			source.Compilation = csharpCompilation(path, source.Root, projects)
+		}
+		s.sources = append(s.sources, source)
 		if capture {
 			s.captured[path] = explain.Source{Content: content, Origin: "working tree"}
 		}
 	}
 	return s, exitOK, nil
+}
+
+// csharpCompilation uses marker names only, not MSBuild project membership.
+// With multiple nearest markers, no cross-file membership can be inferred.
+func csharpCompilation(path, root string, projects map[string]int) string {
+	rel, err := filepath.Rel(root, path)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return path
+	}
+	for dir := filepath.Dir(rel); ; dir = filepath.Dir(dir) {
+		absolute := filepath.Join(root, dir)
+		count, cached := projects[absolute]
+		if !cached {
+			entries, err := os.ReadDir(absolute)
+			if err != nil {
+				return path
+			}
+			for _, entry := range entries {
+				if !strings.EqualFold(filepath.Ext(entry.Name()), ".csproj") {
+					continue
+				}
+				if info, err := entry.Info(); err == nil && info.Mode().IsRegular() {
+					count++
+				}
+			}
+			projects[absolute] = count
+		}
+		if count > 1 {
+			return path
+		}
+		if count == 1 || dir == "." {
+			return absolute
+		}
+	}
 }
 
 // report appends read failures to an analysis result's diagnostics and files,
@@ -224,7 +268,7 @@ Usage:
 
 Flags:
       --entry string              unique simple name, qualified name/signature, or context::selector
-      --language string           `+semanticLanguageChoices()+`
+      --language string           `+semanticLanguageChoices("sequence")+`
       --max-call-depth int        direct-call expansion depth; 0 keeps entry calls only (default 3)
       --max-participants int      participant cap including entry (default 30)
       --max-messages int          call/async/defer/channel message cap (default 200)
@@ -243,6 +287,8 @@ Flags:
   -v, --verbose                   verbose source progress
 
 Go uses go/types with selected local sources only: no go command, downloads, drivers or cgo.
+C# reads selected .cs sources with Tree-sitter only: no dotnet, MSBuild, restore, NuGet, analyzers or
+source generators. Calls it cannot prove are shown unexpanded; await marks a possible suspension.
 Java requires JDK>=17 and runs only the trusted embedded javac analysis helper with
 annotation processing, implicit source loading, project classpath and code generation disabled.
 Dynamic calls are alternatives; go/defer are not synchronous execution. Values and loop

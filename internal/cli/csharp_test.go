@@ -269,14 +269,13 @@ func TestCSharpAntiConstraintsAndFileLocalTypesInDiagrams(t *testing.T) {
 	}
 }
 
-func TestCSharpSemanticDiagramsAreUnsupported(t *testing.T) {
+func TestCSharpActivityAndStateAreUnsupported(t *testing.T) {
 	root := t.TempDir()
 	packageCLIWrite(t, filepath.Join(root, "Flow.cs"), "namespace App; public class Flow { public void Run() { } }\n")
 	definition := filepath.Join(root, "machine.yaml")
 	packageCLIWrite(t, definition, "version: 1\ntype: Connection\nfield: phase\ninitial: closed\nstates:\n  - name: closed\n    value: CLOSED\n  - name: open\n    value: OPEN\ntransitions:\n  - from: closed\n    to: open\n    event: Connect\n")
 	output := filepath.Join(t.TempDir(), "out.puml")
 	for _, args := range [][]string{
-		{"sequence", root, "--entry=Run"},
 		{"activity", root, "--function=Run"},
 		{"state", root, "--state-config", definition},
 	} {

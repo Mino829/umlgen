@@ -89,8 +89,12 @@ jobs:
           "$binary" sequence testdata/sequence/java \
             --language java --entry PlaceOrder --java-release 17 --explain \
             --output "$RUNNER_TEMP/java-sequence.puml"
+          "$binary" sequence testdata/sequence/csharp \
+            --language csharp --entry Shop.Checkout.PlaceOrder --explain \
+            --output "$RUNNER_TEMP/csharp-sequence.puml"
           test -s "$RUNNER_TEMP/go-sequence.puml"
           test -s "$RUNNER_TEMP/java-sequence.puml"
+          test -s "$RUNNER_TEMP/csharp-sequence.puml"
       - name: Smoke single-function activity CLI
         shell: bash
         run: |
