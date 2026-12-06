@@ -26,7 +26,7 @@ bash "$installer"
 
 このインストーラーもMacの種類を自動判定し、GitHub Releaseの`SHA256SUMS.txt`と照合してから`~/.local/bin`へ配置します。更新・削除は導入方法を混在させず、下の対応する手順を使ってください。
 
-この通常導入の対象は公開安定版（現在[v0.9.0](https://github.com/Mino829/umlgen/releases/tag/v0.9.0)）です。Java `sequence`／`activity`／`state`にはフルJDK 17以上が別途必要です。`java -version`と`javac -version`を確認してください。Javaのclass／package／componentとclass／package watchはJDK不要です。
+この通常導入の対象は公開安定版（現在[v0.10.0](https://github.com/Mino829/umlgen/releases/tag/v0.10.0)）です。Java `sequence`／`activity`／`state`にはフルJDK 17以上が別途必要です。`java -version`と`javac -version`を確認してください。Javaのclass／package／componentとclass／package watchはJDK不要です。
 
 ## 2. インストールを確認する
 
@@ -39,7 +39,7 @@ umlgen version
 次のようにバージョンが表示されれば完了です。
 
 ```text
-umlgen version 0.9.0
+umlgen version 0.10.0
 ```
 
 ## 3. Javaプロジェクトへ移動する
@@ -172,9 +172,9 @@ umlgen class . --exclude target --exclude build
 Homebrewの`Formula/umlgen.rb`とScoopの`bucket/umlgen.json`は同じrepositoryで管理します。更新時は、再利用PR workflow（`.github/workflows/umlgen-pr-diff.yml`）の既定CLI版とLinux amd64アーカイブのSHA-256も同時に更新します。別のtap／bucket repositoryや外部認証情報は不要です。更新対象は**公開済み安定版の厳密な`X.Y.Z`／`vX.Y.Z`**だけです。`latest`、prerelease、build metadataは受け付けません。Python 3.10以上で実行します。
 
 ```bash
-python3 scripts/update-package-managers.py --version v0.9.0
+python3 scripts/update-package-managers.py --version v0.10.0
 # 書き換えずに、公開版から生成した内容と一致するかを検査
-python3 scripts/update-package-managers.py --version v0.9.0 --check
+python3 scripts/update-package-managers.py --version v0.10.0 --check
 ```
 
 次回は公開済みの実際のタグに置き換えます。Release APIのtag・draft／prerelease・asset名／URL、`SHA256SUMS.txt`の形式と重複・欠落、実際にダウンロードしたLinux／macOS／Windows archiveのSHA-256をすべて確認してから定義とworkflowを書き換えます。GitHub APIのdigestがある場合はそれも照合します。checksumは改ざん検出用で、発行者の署名ではありません。API rate limitを避ける場合は任意で`GH_TOKEN`を設定できますが、公開Releaseの取得にsecretは必須ではありません。

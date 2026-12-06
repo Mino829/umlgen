@@ -6,7 +6,7 @@ English | [日本語](README.md)
 
 umlgen is a command-line tool that analyzes source code and deployment manifests locally and writes PlantUML diagrams, optionally rendered to SVG or PNG. Class, package, and component diagrams support all six languages and `--language jvm` (mixed Java and Kotlin). Sequence diagrams support Java, Go, C#, and TypeScript; activity and state diagrams support Java and Go. Analysis never executes, imports, builds, or downloads your code. Generated PlantUML leaves your machine only if you explicitly select the `server` renderer, and deployment diagrams never read environment, Secret, or ConfigMap values. It can also diff diagrams between Git commits and publish them from a reusable GitHub Actions workflow.
 
-The latest stable release is [v0.9.0](https://github.com/Mino829/umlgen/releases/tag/v0.9.0). It measures class and package analysis of all six languages on real open-source projects and fixes the resolution and multiplicity errors found ([results](docs/accuracy.md)). Upgrade before rendering class diagrams from unreviewed sources, and regenerate any `.puml` files created from them by v0.7.2 or earlier. This English README is a concise overview; the [Japanese README](README.md) is the complete reference.
+The latest stable release is [v0.10.0](https://github.com/Mino829/umlgen/releases/tag/v0.10.0). It adds `--language jvm` for Java and Kotlin together and static sequence diagrams for C# and TypeScript, and improves class diagram accuracy in all six languages ([results](docs/accuracy.md)). Upgrade before rendering class diagrams from unreviewed sources, and regenerate any `.puml` files created from them by v0.7.2 or earlier. This English README is a concise overview; the [Japanese README](README.md) is the complete reference.
 
 ```bash
 # Class diagram of a Java project
@@ -106,7 +106,7 @@ umlgen class . --language jvm
 umlgen package . --language jvm --dependency-source both
 ```
 
-- **Commands**: `class`, `package`, and `component`, including `diff` (class, `--diagram package`, `--report relationships`) and `watch` (class and package). `language: jvm` works in `.umlgen.yaml`, in component selectors (a `java` or `kotlin` selector also matches `jvm` packages, and a `jvm` selector matches both), and as the PR workflow `language` input (needs umlgen newer than v0.9.0).
+- **Commands**: `class`, `package`, and `component`, including `diff` (class, `--diagram package`, `--report relationships`) and `watch` (class and package). `language: jvm` works in `.umlgen.yaml`, in component selectors (a `java` or `kotlin` selector also matches `jvm` packages, and a `jvm` selector matches both), and as the PR workflow `language` input (needs umlgen v0.10.0 or later).
 - **Selection**: `jvm` is a single token. A list such as `--language java,kotlin` is rejected with a hint to use `jvm`. `auto` is unchanged and still picks one language (Java when both are present).
 - **Name resolution**: both languages share the dotted package and import rules, so one type index and one package graph cover both. Each file keeps its own language's rules: Kotlin default imports versus Java's `java.lang`, `import a.B as C`, and Kotlin member and top-level imports (which also bind to Java types and packages). Inherited member types are found across languages.
 - **Multiplicity and builtin types** follow the language of the file that writes the reference: Java `Optional<X>` and Kotlin `X?` are `0..1`, Kotlin `MutableList<X>` is `*`, while `MutableList<X>` in Java is not a collection.
@@ -416,7 +416,7 @@ jobs:
       source: src/main/java
 ```
 
-The default CLI on `main` is v0.9.0 and supports `java` (default), `go`, `csharp`, `typescript`, `kotlin`, and `python`, and accepts `jvm` for Java and Kotlin together, which needs a CLI newer than v0.9.0 (set `umlgen-version`). If you pin the workflow to `@v0.9.0`, also set `umlgen-version: v0.9.0`, because the workflow at that tag still defaults to the older CLI. Set `umlgen-sha256` to pin the Linux archive when using a non-default CLI version, and prefer a full commit SHA over `@main` for the workflow itself.
+The default CLI on `main` is v0.10.0 and supports `java` (default), `go`, `csharp`, `typescript`, `kotlin`, and `python`, and accepts `jvm` for Java and Kotlin together, which needs v0.10.0 or later. If you pin the workflow to `@v0.10.0`, also set `umlgen-version: v0.10.0`, because the workflow at that tag still defaults to the older CLI. Set `umlgen-sha256` to pin the Linux archive when using a non-default CLI version, and prefer a full commit SHA over `@main` for the workflow itself.
 
 A fenced `umlgen` block in the PR description can narrow the diff with `--include`, `--relations`, `--depth`, and `--direction`. Set `body-filters: false` to ignore PR-body filters. Both diagrams use the comparison merge-base's `.umlgen.yaml`, not the PR head's. See the [GitHub Actions guide](docs/github-actions.md) (Japanese) for all inputs, outputs, and fork security notes.
 
