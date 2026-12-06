@@ -43,6 +43,16 @@ func TestMain(m *testing.M) {
 				os.Exit(13)
 			}
 		}
+		if record := os.Getenv("UMLGEN_RENDERER_HELPER_DIR"); record != "" {
+			dir, err := os.Getwd()
+			if err == nil {
+				err = os.WriteFile(record, []byte(dir), 0o644)
+			}
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(13)
+			}
+		}
 		switch mode {
 		case "failure":
 			fmt.Fprintln(os.Stderr, "Syntax error at line 3")

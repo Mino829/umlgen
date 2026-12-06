@@ -142,7 +142,7 @@ func renderAuto(ctx context.Context, format, pumlPath string, cfg Config) (strin
 local command error: %w
 To render images, choose one of:
   1. Install the plantuml command and add it to PATH.
-  2. Set PLANTUML_JAR to the path of plantuml.jar.
+  2. Set PLANTUML_JAR to the absolute path of plantuml.jar.
   3. Pass --renderer server with --server-url URL.
 The .puml file has still been generated.`, localErr)
 }
@@ -173,6 +173,11 @@ func renderJar(ctx context.Context, format, pumlPath string) (string, error) {
 	if jar == "" {
 		return "", errors.New("PLANTUML_JAR is not set")
 	}
+	// A relative path would name a JAR in the working directory, which may be
+	// an untrusted checkout; the JVM would run it with the user's privileges.
+	if !filepath.IsAbs(jar) {
+		return "", fmt.Errorf("PLANTUML_JAR must be an absolute path: %s", jar)
+	}
 	return runPlantUML(ctx, format, pumlPath, "java", "-jar", jar)
 }
 
@@ -185,6 +190,16 @@ func runPlantUML(ctx context.Context, format, pumlPath, name string, args ...str
 		return "", err
 	}
 	cmd := exec.CommandContext(ctx, name, append(args, typeFlag(format), input)...)
+	// The launcher starts in an empty private directory, never the working
+	// directory, which may be an untrusted checkout: a relative path in the
+	// user's JVM environment (a JAVA_TOOL_OPTIONS agent, CLASSPATH) cannot
+	// load code from it. PlantUML writes the image beside the absolute input.
+	work, err := os.MkdirTemp("", "umlgen-render-")
+	if err != nil {
+		return "", fmt.Errorf("failed to create rendering directory: %w", err)
+	}
+	defer os.RemoveAll(work)
+	cmd.Dir = work
 	// Generated diagrams include no files and fetch no URLs, so PlantUML runs
 	// in its most restrictive profile unless the user chose one.
 	if _, chosen := os.LookupEnv("PLANTUML_SECURITY_PROFILE"); !chosen {

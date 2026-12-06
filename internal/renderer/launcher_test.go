@@ -14,7 +14,7 @@ func renderWithRecordingHelper(t *testing.T, kind Type, name string) (args []str
 	launcher := "plantuml"
 	if kind == TypeJar {
 		launcher = "java"
-		t.Setenv("PLANTUML_JAR", "plantuml.jar")
+		t.Setenv("PLANTUML_JAR", testJar)
 	}
 	t.Setenv("PATH", installRendererHelpers(t, launcher))
 	t.Setenv("UMLGEN_RENDERER_HELPER", "1")
@@ -55,13 +55,70 @@ func TestLauncherReceivesInputAsAbsolutePath(t *testing.T) {
 				args, _ := renderWithRecordingHelper(t, kind, name)
 				want := []string{"-tsvg"}
 				if kind == TypeJar {
-					want = []string{"-jar", "plantuml.jar", "-tsvg"}
+					want = []string{"-jar", testJar, "-tsvg"}
 				}
 				if got := args[:len(args)-1]; strings.Join(got, "\n") != strings.Join(want, "\n") {
 					t.Fatalf("launcher options = %q, want %q", got, want)
 				}
 			})
 		}
+	}
+}
+
+// testJar is an absolute PLANTUML_JAR path; the recording helper never opens it.
+var testJar = filepath.Join(os.TempDir(), "umlgen-test", "plantuml.jar")
+
+// The launcher never starts in the working directory, which may be an
+// untrusted checkout where a relative JVM option would find code.
+func TestLauncherRunsOutsideWorkingDirectory(t *testing.T) {
+	for _, kind := range []Type{TypeLocal, TypeJar} {
+		t.Run(string(kind), func(t *testing.T) {
+			record := filepath.Join(t.TempDir(), "dir")
+			t.Setenv("UMLGEN_RENDERER_HELPER_DIR", record)
+			renderWithRecordingHelper(t, kind, "diagram.puml")
+			data, err := os.ReadFile(record)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cwd, err := os.Getwd()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if dir := string(data); dir == cwd || strings.HasPrefix(dir, cwd+string(filepath.Separator)) {
+				t.Fatalf("launcher ran in %s inside the working directory %s", dir, cwd)
+			}
+			if _, err := os.Stat(string(data)); !os.IsNotExist(err) {
+				t.Fatalf("rendering directory %s outlived the render: %v", data, err)
+			}
+		})
+	}
+}
+
+func TestRelativeJarIsNeverRun(t *testing.T) {
+	for _, kind := range []Type{TypeJar, TypeAuto} {
+		t.Run(string(kind), func(t *testing.T) {
+			t.Setenv("PATH", installRendererHelpers(t, "java"))
+			t.Setenv("UMLGEN_RENDERER_HELPER", "1")
+			t.Setenv("UMLGEN_RENDERER_HELPER_JAVA", "success")
+			calls := filepath.Join(t.TempDir(), "calls")
+			t.Setenv("UMLGEN_RENDERER_HELPER_CALLS", calls)
+			t.Chdir(t.TempDir())
+			for _, name := range []string{"plantuml.jar", "diagram.puml"} {
+				if err := os.WriteFile(name, []byte("@startuml\n@enduml\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, jar := range []string{"plantuml.jar", "./plantuml.jar"} {
+				t.Setenv("PLANTUML_JAR", jar)
+				_, err := Render("svg", "diagram.puml", Config{Type: kind, Timeout: generousTimeout})
+				if err == nil || !strings.Contains(err.Error(), "absolute path") {
+					t.Fatalf("PLANTUML_JAR=%q: err = %v", jar, err)
+				}
+				if _, err := os.Stat(calls); !os.IsNotExist(err) {
+					t.Fatalf("PLANTUML_JAR=%q started java: %v", jar, err)
+				}
+			}
+		})
 	}
 }
 

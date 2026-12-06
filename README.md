@@ -1005,7 +1005,7 @@ diagrams:
 
 SVG・PNG出力にはPlantUMLレンダラーが必要です。デフォルトでは`plantuml`コマンドを探し、見つからなければ`PLANTUML_JAR`を使います。`renderer`を`server`に設定した場合のみ、生成済みPlantUMLをPlantUML Serverへ送信します。機密な型名・package名等を含み得ます。送信時は送信先のscheme・ホストを表示します（`--quiet`を除く）。
 
-ローカルの`plantuml`コマンドと`PLANTUML_JAR`は、PlantUMLのセキュリティプロファイルを`SANDBOX`にして実行します（環境変数`PLANTUML_SECURITY_PROFILE=SANDBOX`）。umlgenが生成する図はファイルのincludeやURLの取得を使わないため、class／package／sequence／activity／state／component／deploymentの各図は従来どおりSVG／PNGへ描画できます。`PLANTUML_SECURITY_PROFILE`を自分で設定している場合は、その値をそのまま使います。`.puml`は絶対パスでPlantUMLへ渡すため、`-`で始まる出力ファイル名がPlantUMLのオプションとして解釈されることはありません。
+ローカルの`plantuml`コマンドと`PLANTUML_JAR`は、PlantUMLのセキュリティプロファイルを`SANDBOX`にして実行します（環境変数`PLANTUML_SECURITY_PROFILE=SANDBOX`）。umlgenが生成する図はファイルのincludeやURLの取得を使わないため、class／package／sequence／activity／state／component／deploymentの各図は従来どおりSVG／PNGへ描画できます。`PLANTUML_SECURITY_PROFILE`を自分で設定している場合は、その値をそのまま使います。`.puml`は絶対パスでPlantUMLへ渡すため、`-`で始まる出力ファイル名がPlantUMLのオプションとして解釈されることはありません。PlantUMLは作業ディレクトリではなく空の一時ディレクトリで起動するため、`JAVA_TOOL_OPTIONS`などに相対パスがあっても解析対象のリポジトリ内から読み込むことはありません。
 
 macOS：
 
@@ -1015,7 +1015,7 @@ umlgen class ./src --format svg
 umlgen class ./src --format png
 ```
 
-または`PLANTUML_JAR`へ`plantuml.jar`のパスを設定できます。画像生成に失敗した場合も、元の`.puml`は残ります。
+または`PLANTUML_JAR`へ`plantuml.jar`の絶対パスを設定できます（相対パスは作業ディレクトリのJARを実行し得るため拒否します）。画像生成に失敗した場合も、元の`.puml`は残ります。
 
 ### レンダラー設定
 
