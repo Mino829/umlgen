@@ -12,7 +12,7 @@ package "Shop<U+002E>Infrastructure" as PKG_4 {
 }
 PKG_0 --> PKG_1 : types=2; imports=2
 PKG_0 --> PKG_3 : types=3; imports=2
-PKG_1 --> PKG_3 : types=2; imports=1
+PKG_1 --> PKG_3 : types=3; imports=1
 PKG_2 --> PKG_3 : types=1; imports=1
 PKG_3 --> PKG_2 : types=2; imports=1
 PKG_4 --> PKG_1 : types=1; imports=1

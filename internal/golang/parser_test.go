@@ -1067,6 +1067,8 @@ func (c *Command) SetHelp(f func(c *Command, w io.Writer)) (next func(name strin
 		edges = append(edges, relation.From+" -> "+relation.To+" "+relation.Label)
 	}
 	if want := []string{
+		"sample.Command -> sample.Command Run",
+		"sample.Command -> sample.Command SetHelp(f)",
 		"sample.Command -> sample.Event buffer",
 		"sample.Command -> sample.Event hook",
 		"sample.Command -> sample.Target called",

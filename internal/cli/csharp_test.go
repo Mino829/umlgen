@@ -104,7 +104,8 @@ func TestCSharpComponentDiagram(t *testing.T) {
 	for _, want := range []string{
 		`component "Application\n2 source packages" as C0`,
 		`component "Domain\n2 source packages" as C1`,
-		"C0 --> C1 : source package dependencies\\ntype records 5; import declarations 3",
+		// IOrderRepository : IRepository<Order> adds a supertype-argument record.
+		"C0 --> C1 : source package dependencies\\ntype records 6; import declarations 3",
 		"C2 --> C0 : source package dependencies\\ntype records 1; import declarations 1",
 		// The global using directive binds Order, but is no import.
 		"C2 --> C1 : source package dependencies\\ntype records 2; import declarations 0",
