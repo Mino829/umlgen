@@ -751,6 +751,10 @@ func (w *walker) implicitMember(n *sitter.Node, which string) *sequence.Event {
 		if member, _ := w.a.findMember(o, name); member != nil {
 			return w.accessorEvent(n, typeInfo{decl: o, text: o.key}, name, which)
 		}
+		if w.a.openLookup(o) {
+			// An unresolved base may declare the name before any outer type.
+			return nil
+		}
 	}
 	return nil
 }
@@ -942,6 +946,9 @@ func (w *walker) bindFunction(fn *sitter.Node, args []argInfo) binding {
 				}
 				return binding{dispatch: dispatch, evidence: dispatch + "-valued member " + name + "; handlers are not statically known"}
 			}
+			if w.a.openLookup(o) {
+				return binding{dispatch: "unresolved", evidence: incompleteLookup}
+			}
 		}
 		return binding{dispatch: "unresolved", evidence: "no selected-source declaration of " + name + " is in lexical scope"}
 	case "member_access_expression", "member_binding_expression":
@@ -1073,6 +1080,9 @@ func (w *walker) identType(name string) typeInfo {
 	for o := w.m.owner; o != nil; o = o.outer {
 		if member, holder := w.a.findMember(o, name); member != nil {
 			return w.memberType(member, holder)
+		}
+		if w.a.openLookup(o) {
+			break
 		}
 	}
 	if decl := w.a.lookupType(name, w.m.scope, w.m.owner, w.m); decl != nil {

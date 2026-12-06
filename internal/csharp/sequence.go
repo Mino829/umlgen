@@ -66,6 +66,8 @@ type seqComp struct {
 	types   map[string]*seqType
 	list    []*seqType
 	globals []seqUsing
+	// namespaces declare at least one selected top-level type.
+	namespaces map[string]bool
 }
 
 type seqUsing struct {
@@ -101,6 +103,8 @@ type seqFile struct {
 type seqBase struct {
 	text  string
 	scope *seqScope
+	// first is the first entry of its base list, the only one that can name a base class.
+	first bool
 }
 
 type seqType struct {
@@ -122,6 +126,8 @@ type seqType struct {
 	resolvedBases bool
 	base          *seqType
 	ifaces        []*seqType
+	// openBase is an unresolved base that member lookup on this type reaches.
+	openBase bool
 }
 
 // seqMember is a field, property or event.
@@ -180,7 +186,7 @@ func (a *seqAnalysis) diagnose(code, message, file string, span model.SourceSpan
 func (a *seqAnalysis) comp(key seqCompKey) *seqComp {
 	c := a.comps[key]
 	if c == nil {
-		c = &seqComp{root: key.root, types: map[string]*seqType{}}
+		c = &seqComp{root: key.root, types: map[string]*seqType{}, namespaces: map[string]bool{}}
 		a.comps[key] = c
 		a.order = append(a.order, c)
 	}
@@ -320,6 +326,9 @@ func (a *seqAnalysis) typeDeclaration(f *seqFile, node *sitter.Node, ns string, 
 	default:
 		t.dup = true
 	}
+	if outer == nil {
+		scope.comp.namespaces[ns] = true
+	}
 	for m := range mods {
 		t.mods[m] = true
 	}
@@ -334,15 +343,17 @@ func (a *seqAnalysis) typeDeclaration(f *seqFile, node *sitter.Node, ns string, 
 		child := node.NamedChild(i)
 		switch child.Kind() {
 		case "base_list":
+			first := true
 			for j := uint(0); j < child.NamedChildCount(); j++ {
 				entry := child.NamedChild(j)
-				if entry.Kind() == "comment" {
+				if entry.Kind() == "comment" || entry.Kind() == "argument_list" {
 					continue
 				}
 				if entry.Kind() == "primary_constructor_base_type" {
 					entry = entry.ChildByFieldName("type")
 				}
-				t.bases = append(t.bases, seqBase{text: renderType(entry, f.source), scope: scope})
+				t.bases = append(t.bases, seqBase{text: renderType(entry, f.source), scope: scope, first: first})
+				first = false
 			}
 		case "parameter_list":
 			if node.Kind() == "record_declaration" {

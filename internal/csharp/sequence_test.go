@@ -78,12 +78,17 @@ namespace Shop.Ambiguous {
     using Other;
     using Another;
     class BlockScoped { void Run() { Helper.Go(); } }
-}`)
+}`, `
+namespace Shop.Orders;
+using External.Shipping;
+class OpaqueUsing { void Run() { Helper.Go(); } }`)
 	for _, tc := range []struct{ entry, target string }{
 		{"Shop.Orders.FileScoped.Run", "Shop.Helper.Go"},
 		{"Shop.Orders.BlockScoped.Run", "Shop.Helper.Go"},
 		{"Shop.Orders.InnerUsing.Run", "Other.Helper.Go"},
 		{"Shop.Ambiguous.BlockScoped.Run", ""},
+		// External.Shipping may declare Helper, which would shadow Shop.Helper.
+		{"Shop.Orders.OpaqueUsing.Run", ""},
 	} {
 		body := selectSequenceTest(t, p, tc.entry).Body
 		var target string
@@ -115,6 +120,51 @@ class D : B {
 	}
 	if body[1].Target != selectSequenceTest(t, p, "B.N").ID || body[2].Target != selectSequenceTest(t, p, "B.M").ID {
 		t.Fatalf("expected base targets when derived overload is inapplicable or bypassed: %+v", body)
+	}
+}
+
+func TestAnalyzeSequenceUnresolvedBaseLookup(t *testing.T) {
+	p := analyzeSequenceTest(t, `class Base {}
+static class Ext { public static void Submit(this Handler h) {} }
+class Context : ExternalContext {
+    public void Rollback() {}
+    public void Commit() { Rollback(); }
+}
+class Outer {
+    static void Log() {}
+    class Inner : ExternalBase { void Run() { Log(); } }
+}
+class Handler : Base, IExternalHandler {
+    void Run(Handler h) { h.Submit(); }
+}`)
+	for _, tc := range []struct{ entry, target string }{
+		// An applicable overload of the class hides every base class overload.
+		{"Context.Commit", "Context.Rollback"},
+		// ExternalBase may declare Log, which hides the outer type's Log.
+		{"Outer.Inner.Run", ""},
+		// Only the first base can be a class; class lookup never reaches interfaces.
+		{"Handler.Run", "Ext.Submit"},
+	} {
+		body := selectSequenceTest(t, p, tc.entry).Body
+		var target string
+		if tc.target != "" {
+			target = selectSequenceTest(t, p, tc.target).ID
+		}
+		if len(body) != 1 || body[0].Target != target {
+			t.Errorf("%s: want target %q, got %+v", tc.entry, target, body)
+		}
+	}
+}
+
+func TestAnalyzeSequenceInterfaceCandidatesMatchSignature(t *testing.T) {
+	p := analyzeSequenceTest(t, `class Item {}
+interface IAi { void Embed(Item item); void Embed(string text); }
+class Ai : IAi { public void Embed(Item item) {} public void Embed(string text) {} }
+class C { void Run(IAi ai, Item item) { ai.Embed(item); } }`)
+	body := selectSequenceTest(t, p, "C.Run").Body
+	want := selectSequenceTest(t, p, "Ai.Embed(Item)").ID
+	if len(body) != 1 || body[0].Dispatch != "interface" || len(body[0].Candidates) != 1 || body[0].Candidates[0] != want {
+		t.Fatalf("expected only the implementation with the called signature: %+v", body)
 	}
 }
 

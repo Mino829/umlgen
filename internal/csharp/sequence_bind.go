@@ -138,10 +138,31 @@ func (a *seqAnalysis) lookupType(text string, scope *seqScope, owner *seqType, m
 			}
 			return validType(found)
 		}
+		if level.outer != nil && opaqueImport(level.usings, segments[0], scope.comp) {
+			return nil
+		}
 	}
 	return nil
 }
 
+// opaqueImport reports whether a using directive of an inner scope may supply
+// the name from outside the selected sources, which would shadow every outer
+// declaration: an alias of that name, or an import of a namespace or type that
+// declares no selected type.
+func opaqueImport(usings []seqUsing, name string, comp *seqComp) bool {
+	return slices.ContainsFunc(usings, func(u seqUsing) bool {
+		switch {
+		case u.alias != "":
+			return u.alias == name
+		case u.static:
+			return comp.types[u.name] == nil
+		}
+		return !comp.namespaces[u.name]
+	})
+}
+
+// importedType finds a type through using directives; using static imports
+// the nested types of its type.
 func importedType(usings []seqUsing, segments []string, joined string, comp *seqComp) (*seqType, bool) {
 	var found *seqType
 	for _, u := range usings {
@@ -152,8 +173,6 @@ func importedType(usings []seqUsing, segments []string, joined string, comp *seq
 				continue
 			}
 			key = strings.Join(append([]string{u.name}, segments[1:]...), ".")
-		case u.static:
-			continue
 		default:
 			key = u.name + "." + joined
 		}
@@ -182,7 +201,10 @@ func (a *seqAnalysis) resolveBases(t *seqType) {
 	for _, b := range t.bases {
 		d := a.lookupType(b.text, b.scope, t.outer, nil)
 		switch {
-		case d == nil || d == t:
+		case d == nil:
+			// Only the first entry can name a base class; structs have none.
+			t.openBase = t.openBase || t.kind == "interface" || b.first && t.kind != "struct" && t.kind != "enum"
+		case d == t:
 		case d.kind == "interface":
 			t.ifaces = append(t.ifaces, d)
 		case t.kind != "interface" && t.base == nil:
@@ -194,6 +216,25 @@ func (a *seqAnalysis) resolveBases(t *seqType) {
 func (a *seqAnalysis) baseClass(t *seqType) *seqType {
 	a.resolveBases(t)
 	return t.base
+}
+
+const incompleteLookup = "member lookup is incomplete: a base type is not resolved in selected sources"
+
+// openLookup reports whether member lookup on t can reach a base type that the
+// selected sources do not declare. Lookup on a class follows its base classes
+// only, never its interfaces; lookup on an interface follows every base.
+func (a *seqAnalysis) openLookup(t *seqType) bool {
+	if t.kind == "interface" {
+		return slices.ContainsFunc(a.related(t), func(r *seqType) bool { return r.openBase })
+	}
+	seen := map[*seqType]bool{}
+	for cur := t; cur != nil && !seen[cur]; cur = a.baseClass(cur) {
+		seen[cur] = true
+		if cur.openBase {
+			return true
+		}
+	}
+	return false
 }
 
 // derives reports whether t is, or inherits from or implements, target.
@@ -408,15 +449,13 @@ func (a *seqAnalysis) bindMethod(recv typeInfo, name string, typeArgs int, args 
 		return binding{dispatch: "delegate", evidence: "delegate invocation; the invoked body is not statically known"}
 	}
 	b := a.selectMemberOverload(recv.decl, name, typeArgs, args)
-	for _, t := range a.related(recv.decl) {
-		for _, parent := range t.bases {
-			if a.lookupType(parent.text, parent.scope, t.outer, nil) == nil {
-				if b.chosen != nil {
-					b.candidates = append(b.candidates, b.chosen)
-				}
-				return binding{dispatch: "unresolved", candidates: a.callableOnly(b.candidates), evidence: "member lookup is incomplete: a base type is not resolved in selected sources"}
-			}
+	// A proven overload of a class hides every overload of its base classes,
+	// so it stays proven below an unresolved base class.
+	if a.openLookup(recv.decl) && (b.chosen == nil || recv.decl.kind == "interface") {
+		if b.chosen != nil {
+			b.candidates = append(b.candidates, b.chosen)
 		}
+		return binding{dispatch: "unresolved", candidates: a.callableOnly(b.candidates), evidence: incompleteLookup}
 	}
 	if b.chosen == nil && len(b.candidates) == 0 {
 		if ext, ok := a.bindExtension(recv, name, typeArgs, args, scope); ok {
@@ -438,7 +477,7 @@ func unboundReceiver(recv typeInfo) binding {
 	case normalizeType(recv.text) == "dynamic":
 		return binding{dispatch: "dynamic", evidence: "dynamic receiver; the target is resolved at run time"}
 	case recv.text != "":
-		return binding{dispatch: "external", evidence: "receiver type " + recv.text + " is not declared in the selected sources"}
+		return binding{dispatch: "external", evidence: "receiver type " + recv.text + " does not resolve to a selected-source declaration in this scope or project"}
 	}
 	return binding{dispatch: "unresolved", evidence: "the receiver type is not proven by the selected sources"}
 }
@@ -507,13 +546,50 @@ func (a *seqAnalysis) dispatchCandidates(recv *seqType, m *seqMethod) []*seqMeth
 			continue
 		}
 		for _, c := range t.methods[m.name] {
-			if len(c.params) == len(m.params) && (c.explicit == "" || a.lookupType(c.explicit, c.scope, c.owner, nil) == m.owner) {
+			if !distinctParams(c.params, m.params) && (c.explicit == "" || a.lookupType(c.explicit, c.scope, c.owner, nil) == m.owner) {
 				add(c)
 			}
 		}
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].id < result[j].id })
 	return result
+}
+
+// distinctParams reports whether two parameter lists provably differ, so that
+// one method cannot implement or override the other. Unresolved spellings
+// differ only as distinct predefined types, which no selected declaration is.
+func distinctParams(x, y []seqParam) bool {
+	if len(x) != len(y) {
+		return true
+	}
+	for i := range x {
+		p, q := x[i], y[i]
+		pk, qk := predefinedKeyword(p.typ), predefinedKeyword(q.typ)
+		switch {
+		case p.mod != q.mod:
+			return true
+		case p.resolvedDeclaration != nil && q.resolvedDeclaration != nil:
+			if p.resolvedDeclaration != q.resolvedDeclaration {
+				return true
+			}
+		case pk != "" && qk != "":
+			if pk != qk {
+				return true
+			}
+		case p.resolvedDeclaration != nil && qk != "", q.resolvedDeclaration != nil && pk != "":
+			return true
+		}
+	}
+	return false
+}
+
+// predefinedKeyword is the C# keyword of a predefined type spelling, or "".
+func predefinedKeyword(text string) string {
+	switch t := normalizeType(text); t {
+	case "string", "int", "long", "short", "bool", "object", "double", "float", "decimal", "char", "byte", "uint", "ulong", "sbyte", "ushort":
+		return t
+	}
+	return ""
 }
 
 func (a *seqAnalysis) nsOf(t *seqType) string {
