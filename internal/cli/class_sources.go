@@ -81,9 +81,9 @@ func collectClassSources(targets, files []string, snapshots *gitsnapshot.Pair, r
 		}
 		return nil
 	}
-	// Link file-scoped names, compilation-wide imports and re-exports before
-	// copying types. C# links the live and deleted units against separate views.
-	link := sourceParser.Spec().Linked()
+	// Link declarations and infer property types before copying types.
+	// C# links the live and deleted units against separate views.
+	link := sourceParser.Spec().LinksClassSources()
 	var live []*model.SourceUnit
 	keep := func(unit *model.SourceUnit) {
 		if link {

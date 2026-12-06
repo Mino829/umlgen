@@ -1204,7 +1204,7 @@ Kotlinの宣言構文は[fwcd/tree-sitter-kotlin](https://github.com/fwcd/tree-s
 
 - 解析対象は`.kt`ファイルです。`build.gradle.kts`などの`*.kts`はビルドスクリプトとして解析しません。ソースが無い場合だけ`settings.gradle.kts`をKotlinの目印にします（`build.gradle.kts`はJavaと共通の目印で、従来どおりJavaを選びます）
 - `class`／`interface`／`enum class`／`annotation class`をそれぞれclass／interface／enum／annotationとして表示し、`object`は`<<object>>`、`companion object`は入れ子の`<<companion>>`（名前が無ければ`Companion`）、`data class`は`<<data>>`、`value class`は`<<value>>`を付けます。`sealed`は`<<sealed>>`、明示的な`final`だけを`<<final>>`として表示します（Kotlinのclassは既定でfinalですが、全classへは付けません）
-- プライマリコンストラクターの`val`／`var`引数とクラス本体のプロパティをフィールドとして、関数・コンストラクターをメソッドとして表示します。型を省略したプロパティは、`val cache = EntityCache(this)`のように大文字で始まる呼び出し名（修飾名も可）が解析対象のクラスに解決できる場合だけ型を推定します。`--explain`では推定と明記します
+- プライマリコンストラクターの`val`／`var`引数とクラス本体のプロパティをフィールドとして、関数・コンストラクターをメソッドとして表示します。型を省略したプロパティは、`val cache = EntityCache(this)`のようなコンストラクター呼び出しや、解析対象の関数・メソッド（修飾付きの呼び出しや継承メンバーを含む）の明示的な戻り値の型から推定します。`by`の右辺が通常の関数呼び出しまたは中置呼び出しなら、解析対象の委譲先が持つ`getValue`の明示的な戻り値の型を使います。戻り値の型が曖昧な場合や型パラメーターに依存する場合は推定しません。`--explain`では推定と明記します
 - 抽象プロパティ（実装のないinterfaceプロパティを含む）は`{abstract}`で表示します。メンバー拡張関数・プロパティは`Item.ext`のようにレシーバーを表示し、関数型の`suspend`修飾子も保持します
 - 可視性は既定のpublicを`+`、`internal`はモジュール内公開なのでpackage可視性の`~`で表示します
 - `T?`は多重度`0..1`、Kotlin標準のコレクション（`ArrayDeque`／`Sequence`など）やJavaのコレクション（`TreeMap`／`ConcurrentHashMap`など）、`vararg`は`*`です。`Int`・`String`・`Any`・`Unit`などの組み込み型は関係にしません

@@ -437,7 +437,7 @@ func (kotlinParser) RecoverDeclaredPackage(_ string, source []byte) string {
 func (kotlinParser) BindContext(unit *model.SourceUnit, _ string) {
 	unit.PackagePath = unit.Package.Name
 }
-func (kotlinParser) Link([]*model.SourceUnit) {}
+func (kotlinParser) Link(units []*model.SourceUnit) { kotlin.Link(units) }
 func (kotlinParser) Finalize(types []model.Type, _ bool) []model.Type {
 	return kotlin.Finalize(types)
 }
@@ -482,7 +482,7 @@ func (jvmParser) BindContext(unit *model.SourceUnit, root string) {
 		m.BindContext(unit, root)
 	}
 }
-func (jvmParser) Link([]*model.SourceUnit) {}
+func (jvmParser) Link(units []*model.SourceUnit) { kotlin.Link(units) }
 
 // Finalize classifies Kotlin supertypes against Java types too, because the
 // run shares one type index.

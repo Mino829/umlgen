@@ -8,8 +8,6 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 
 	tree_sitter_kotlin "github.com/fwcd/tree-sitter-kotlin/bindings/go"
 	sitter "github.com/tree-sitter/go-tree-sitter"
@@ -20,7 +18,7 @@ import (
 )
 
 // SchemaVersion identifies the persisted Kotlin source-unit syntax model.
-const SchemaVersion = "kotlin-tree-sitter-v5"
+const SchemaVersion = "kotlin-tree-sitter-v6"
 
 // ParseFile parses one Kotlin source file.
 func ParseFile(path string) (*model.SourceUnit, error) {
@@ -31,9 +29,8 @@ func ParseFile(path string) (*model.SourceUnit, error) {
 	return ParseSource(path, source)
 }
 
-// ParseSource parses Kotlin source supplied by the caller. Top-level
-// functions and properties are not class declarations and are skipped
-// without diagnostics; type aliases are recorded but never drawn.
+// ParseSource parses Kotlin source supplied by the caller. Top-level functions
+// and type aliases are recorded for lookup but never drawn.
 func ParseSource(path string, source []byte) (*model.SourceUnit, error) {
 	unit := model.NewSourceUnit("kotlin", path, source)
 	tree, err := parseTree(source)
@@ -54,6 +51,8 @@ func ParseSource(path string, source []byte) (*model.SourceUnit, error) {
 		switch child := root.NamedChild(i); {
 		case isTypeDeclaration(child.Kind()):
 			unit.Types = append(unit.Types, p.parseType(child, nil, nil)...)
+		case child.Kind() == "function_declaration":
+			unit.KotlinFunctions = append(unit.KotlinFunctions, p.parseFunction(&model.Type{}, child))
 		case child.Kind() == "type_alias":
 			if alias, ok := p.parseAlias(child); ok {
 				unit.Types = append(unit.Types, alias)
@@ -359,7 +358,7 @@ func (p parser) parseProperty(t *model.Type, node *sitter.Node) {
 		Line:       p.line(node),
 	}
 	if field.Type == "" {
-		field.ConstructorCall = p.constructorCall(node)
+		field.InitializerCall = p.propertyCall(node)
 	}
 	t.Fields = append(t.Fields, field)
 }
@@ -386,36 +385,49 @@ func hasPropertyGetterBody(property *sitter.Node) bool {
 	return false
 }
 
-// constructorCall only considers the immediate initializer, not calls nested
-// in delegates, call arguments, chained calls or other expressions.
-func (p parser) constructorCall(property *sitter.Node) string {
-	initializer := false
+// propertyCall considers only the immediate initializer or delegate expression.
+func (p parser) propertyCall(property *sitter.Node) *model.PropertyCall {
+	initializer, delegated := false, false
 	for i := uint(0); i < property.ChildCount(); i++ {
 		child := property.Child(i)
 		switch child.Kind() {
-		case "=":
-			initializer = true
+		case "=", "by":
+			initializer, delegated = true, child.Kind() == "by"
+			continue
+		case "property_delegate":
+			initializer, delegated = true, true
+			child = firstChild(child, "call_expression", "infix_expression")
 		case "line_comment", "multiline_comment":
 			continue
-		default:
-			if !initializer {
-				continue
-			}
-			if child.Kind() != "call_expression" {
-				return ""
-			}
+		}
+		if !initializer {
+			continue
+		}
+		if child != nil && child.Kind() == "call_expression" {
 			callee := child.NamedChild(0)
-			last := p.qualifiedCallName(callee)
-			if last != nil {
-				initial, _ := utf8.DecodeRuneInString(p.text(last))
-				if unicode.IsUpper(initial) {
-					return typeText(callee, p.source)
+			if last := p.qualifiedCallName(callee); last != nil {
+				qualified, name := typeText(callee, p.source), p.text(last)
+				receiver := strings.TrimSuffix(strings.TrimSuffix(qualified, name), ".")
+				return &model.PropertyCall{Name: name, Receiver: receiver, Delegated: delegated}
+			}
+		}
+		if child != nil && delegated && child.Kind() == "infix_expression" {
+			var operands [3]*sitter.Node
+			n := 0
+			for j := uint(0); j < child.NamedChildCount() && n < len(operands); j++ {
+				part := child.NamedChild(j)
+				if part.Kind() != "line_comment" && part.Kind() != "multiline_comment" {
+					operands[n] = part
+					n++
 				}
 			}
-			return ""
+			if n == len(operands) && operands[1].Kind() == "simple_identifier" && p.qualifiedCallName(operands[0]) != nil {
+				return &model.PropertyCall{Name: p.text(operands[1]), Receiver: typeText(operands[0], p.source), Delegated: true, Infix: true}
+			}
 		}
+		return nil
 	}
-	return ""
+	return nil
 }
 
 // qualifiedCallName returns the last identifier of a plain dotted callee.
@@ -461,6 +473,7 @@ func (p parser) parseFunction(t *model.Type, node *sitter.Node) model.Method {
 	m := model.Method{
 		Visibility: visibility(modifiers),
 		Abstract:   modifiers["abstract"] || t.Kind == model.Interface && firstChild(node, "function_body") == nil,
+		Infix:      modifiers["infix"],
 		Receiver:   p.extensionReceiver(node),
 		Parameters: p.parseParameters(firstChild(node, "function_value_parameters")),
 		ReturnType: p.typeAfterColon(node),
@@ -753,7 +766,7 @@ func Finalize(types []model.Type) []model.Type {
 	index := relations.NewIndex(types)
 	for i := range types {
 		t := &types[i]
-		inferPropertyTypes(t, index)
+		inferConstructorTypes(t, index)
 		if t.Kind == model.Interface || len(t.Extends) == 0 {
 			continue
 		}
@@ -774,31 +787,6 @@ func Finalize(types []model.Type) []model.Type {
 	}
 	sort.Slice(types, func(i, j int) bool { return types[i].QualifiedName() < types[j].QualifiedName() })
 	return types
-}
-
-func inferPropertyTypes(owner *model.Type, index *relations.Index) {
-	copied := false
-	for i, field := range owner.Fields {
-		if field.ConstructorCall == "" {
-			continue
-		}
-		name, ok := index.Resolve(*owner, field.ConstructorCall, relations.Field)
-		if !ok {
-			continue
-		}
-		target, ok := index.Type(name)
-		if !ok || (target.Kind != model.Class && target.Kind != model.Record) || target.Abstract || target.Sealed ||
-			slices.Contains(target.Stereotypes, "object") || slices.Contains(target.Stereotypes, "companion") {
-			continue
-		}
-		if !copied {
-			owner.Fields = slices.Clone(owner.Fields)
-			copied = true
-		}
-		field.Type, field.Inferred = field.ConstructorCall, true
-		field.ConstructorCall = ""
-		owner.Fields[i] = field
-	}
 }
 
 // mergeParts merges the expect and actual declarations sharing a qualified

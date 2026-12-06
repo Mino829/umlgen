@@ -441,6 +441,9 @@ func (s *Spec) ModulePackages() bool { return s.ModuleFile != "" }
 // snapshot together before their types are filtered, copied or finalized.
 func (s *Spec) Linked() bool { return s.FileScopedNames || s.CompilationImports || s.Reexports }
 
+// LinksClassSources also includes Kotlin's class-diagram property inference.
+func (s *Spec) LinksClassSources() bool { return s.Linked() || s == Kotlin || s == JVM }
+
 // IsMarkerPattern reports whether a project marker is a file name pattern
 // matched with filepath.Match against directory entry names.
 func IsMarkerPattern(marker string) bool { return strings.ContainsAny(marker, "*?[") }

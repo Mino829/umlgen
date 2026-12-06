@@ -47,6 +47,9 @@ type SourceUnit struct {
 	Diagnostics []SourceDiagnostic
 	PackagePath string `json:"-"`
 
+	// KotlinFunctions are top-level signatures, used for inference but not drawn.
+	KotlinFunctions []Method `json:",omitempty"`
+
 	// PythonAll records a static __all__; nil means the exports are unknown.
 	PythonAll []string `json:",omitzero"`
 
@@ -90,6 +93,9 @@ func NewSourceUnit(language, path string, source []byte) *SourceUnit {
 // a content cache hit at another path. Package context is applied separately.
 func (u *SourceUnit) RebindPath(path string) {
 	u.Path = path
+	for i := range u.KotlinFunctions {
+		u.KotlinFunctions[i].Source = path
+	}
 	goSource := u.Language == "go"
 	for i := range u.Types {
 		t := &u.Types[i]

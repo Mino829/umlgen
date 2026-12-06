@@ -247,9 +247,8 @@ type Field struct {
 	Line       int
 	Column     int    `json:",omitempty"`
 	Receiver   string `json:",omitempty"` // Extension receiver, used only for display.
-	// ConstructorCall is an untyped Kotlin property's initializer candidate.
-	// Finalization sets Type and Inferred only if this names an analysed class.
-	ConstructorCall string `json:",omitempty"`
+	// InitializerCall is the outer call in an untyped Kotlin property's initializer or delegate.
+	InitializerCall *PropertyCall `json:",omitempty"`
 	// Inferred marks a type taken from an assigned value rather than declared;
 	// its relations keep Evidence.Inferred.
 	Inferred bool `json:",omitempty"`
@@ -265,6 +264,13 @@ type Field struct {
 	PartialMember PartialMember `json:",omitzero"`
 }
 
+type PropertyCall struct {
+	Name      string
+	Receiver  string `json:",omitempty"`
+	Delegated bool   `json:",omitempty"`
+	Infix     bool   `json:",omitempty"`
+}
+
 type Method struct {
 	Name            string
 	ReturnType      string
@@ -274,7 +280,8 @@ type Method struct {
 	Static          bool
 	Abstract        bool
 	PointerReceiver bool
-	Receiver        string `json:",omitempty"` // Extension receiver, used only for display.
+	Infix           bool   `json:",omitempty"`
+	Receiver        string `json:",omitempty"` // Extension receiver.
 	Source          string `json:"-"`
 	Line            int
 	// GoImports binds a Go signature to its own file, even after type parts merge.
