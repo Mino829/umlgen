@@ -148,6 +148,58 @@ func TestDiscoveredConfigurationPathsMustStayInsideRepository(t *testing.T) {
 	}
 }
 
+func TestImplicitOutputKeepsRepositoryFiles(t *testing.T) {
+	for _, tt := range []struct {
+		name, config string
+		link, target string            // a link in the repository and where it points
+		files        map[string]string // files present before the run
+	}{
+		{name: "configured source", config: "source: [src]\noutput:\n  file: src/User.java\n"},
+		{name: "configured configuration", config: "source: [src]\noutput:\n  file: .umlgen.yaml\n"},
+		{name: "configured Git directory", config: "source: [src]\noutput:\n  file: .git/hooks/x.puml\n"},
+		{name: "configured link to source", config: "source: [src]\noutput:\n  file: linked.puml\n", link: "linked.puml", target: "src/User.java"},
+		{name: "default output linked to source", link: "class-diagram.puml", target: "src/User.java"},
+		{name: "default output linked to configuration", config: "source: [src]\n", link: "class-diagram.puml", target: ".umlgen.yaml"},
+		{name: "configured empty source", config: "source: [src]\noutput:\n  file: src/Empty.java\n", files: map[string]string{"src/Empty.java": ""}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			parent := trustTree(t)
+			repo := filepath.Join(parent, "repo")
+			t.Chdir(repo)
+			if tt.config != "" {
+				packageCLIWrite(t, ".umlgen.yaml", tt.config)
+			}
+			if tt.link != "" {
+				trustSymlink(t, tt.target, tt.link)
+			}
+			for name, content := range tt.files {
+				packageCLIWrite(t, name, content)
+			}
+			before := trustFiles(t, repo)
+			args := []string{"class"}
+			if tt.config == "" {
+				args = append(args, "src")
+			}
+			if result := packageCLIRun(args...); result.code != exitArgs || result.err == nil || !strings.Contains(result.err.Error(), "--output") && !strings.Contains(result.err.Error(), "--config") {
+				t.Fatalf("code=%d err=%v", result.code, result.err)
+			}
+			if after := trustFiles(t, repo); after != before {
+				t.Fatalf("repository files changed:\nbefore:\n%s\nafter:\n%s", before, after)
+			}
+		})
+	}
+	// Diagrams are still replaced, and --output approves any file.
+	parent := trustTree(t)
+	t.Chdir(filepath.Join(parent, "repo"))
+	packageCLISuccess(t, "class", "src")
+	packageCLISuccess(t, "class", "src")
+	packageCLIWrite(t, "notes.txt", "notes")
+	packageCLISuccess(t, "class", "src", "-o", "notes.txt")
+	if diagram := packageCLIRead(t, "notes.txt"); !strings.Contains(diagram, "@startuml") {
+		t.Fatalf("explicit output was not written:\n%s", diagram)
+	}
+}
+
 func TestCommandLinePathsReplaceDiscoveredConfigurationPaths(t *testing.T) {
 	parent := trustTree(t)
 	outside := filepath.Join(parent, "outside")

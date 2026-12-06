@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/Mino829/umlgen/internal/config"
 	"github.com/Mino829/umlgen/internal/fsidentity"
@@ -79,23 +80,29 @@ func suppliedPaths(set map[string]bool, targets bool, flagKeys ...string) []stri
 // confineOutput rejects an output the user did not name when writing the
 // diagram, or the image rendered beside it, would leave cfg.Output.Within,
 // including through a symbolic link at the output path itself.
+//
+// Inside it, such an output may not enter Git's own directory, and a file it
+// writes must resolve to a diagram or image name (.puml, .svg, .png), so it
+// cannot replace sources or configuration, directly or through a link.
 func confineOutput(cfg *config.Config) error {
 	path := diagramOutputPath(cfg.Output.File)
 	if cfg.Implicit && cfg.Output.FileSet && cfg.Output.File != path {
-		if err := confineOutputPath(cfg, cfg.Output.File); err != nil {
+		if err := confineOutputPath(cfg, cfg.Output.File, false); err != nil {
 			return err
 		}
 	}
-	if err := confineOutputPath(cfg, path); err != nil {
+	if err := confineOutputPath(cfg, path, true); err != nil {
 		return err
 	}
 	if cfg.Output.Format == "svg" || cfg.Output.Format == "png" {
-		return confineOutputPath(cfg, watchImagePath(path, cfg.Output.Format))
+		return confineOutputPath(cfg, watchImagePath(path, cfg.Output.Format), true)
 	}
 	return nil
 }
 
-func confineOutputPath(cfg *config.Config, path string) error {
+// confineOutputPath checks one output path; written is true for a path the
+// command writes, which must then resolve to a diagram or image name.
+func confineOutputPath(cfg *config.Config, path string, written bool) error {
 	physical, err := outputTarget(path)
 	if err != nil {
 		if cfg.Implicit && cfg.Output.FileSet {
@@ -103,11 +110,41 @@ func confineOutputPath(cfg *config.Config, path string) error {
 		}
 		return fmt.Errorf("output %s: %w", path, err)
 	}
-	if _, inside := fsidentity.Within(cfg.Output.Within, physical, false); inside {
+	relative, inside := fsidentity.Within(cfg.Output.Within, physical, false)
+	if !inside {
+		if cfg.Implicit && cfg.Output.FileSet {
+			return fmt.Errorf("output.file in %s points outside %s: %s resolves to %s; %s", config.DefaultFile, cfg.Output.Within, path, physical, untrustedConfigHint)
+		}
+		return fmt.Errorf("default output %s resolves outside %s: %s; pass --output to write there", path, cfg.Output.Within, physical)
+	}
+	problem := ""
+	if inGitDirectory(relative) {
+		problem = "lies in Git's own directory"
+	} else if written && !diagramFileName(physical) {
+		problem = "is not a .puml, .svg or .png file"
+	}
+	if problem == "" {
 		return nil
 	}
 	if cfg.Implicit && cfg.Output.FileSet {
-		return fmt.Errorf("output.file in %s points outside %s: %s resolves to %s; %s", config.DefaultFile, cfg.Output.Within, path, physical, untrustedConfigHint)
+		return fmt.Errorf("output.file in %s: %s resolves to %s, which %s; %s", config.DefaultFile, path, physical, problem, untrustedConfigHint)
 	}
-	return fmt.Errorf("default output %s resolves outside %s: %s; pass --output to write there", path, cfg.Output.Within, physical)
+	return fmt.Errorf("default output %s resolves to %s, which %s; pass --output to write there", path, physical, problem)
+}
+
+func inGitDirectory(relative string) bool {
+	for part := range strings.SplitSeq(relative, string(filepath.Separator)) {
+		if strings.EqualFold(part, ".git") {
+			return true
+		}
+	}
+	return false
+}
+
+func diagramFileName(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".puml", ".svg", ".png":
+		return true
+	}
+	return false
 }
