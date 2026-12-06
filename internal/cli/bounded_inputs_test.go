@@ -136,7 +136,7 @@ func (panickingParser) ParseFile(path string) (*model.SourceUnit, error) {
 }
 
 func (panickingParser) ParseSource(path string, _ []byte) (*model.SourceUnit, error) {
-	if strings.Contains(path, "bad") {
+	if strings.Contains(filepath.Base(path), "bad") {
 		var unit *model.SourceUnit
 		return unit, errors.New(unit.Path) // nil dereference
 	}
