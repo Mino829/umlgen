@@ -245,6 +245,15 @@ class SubBox(Box[T]): pass
 class SpecialBox(Box[Foo]): pass
 class Item: pass
 class ItemBox(Box[Item]): pass
+
+class BoundedBox[
+    T: Item,  # class type parameter
+    *Ts,
+    **P,
+]:
+    def map[
+        V: Item,  # method type parameter
+    ](self, value: V) -> T: ...
 `)
 	out := filepath.Join(t.TempDir(), "class.puml")
 	for _, run := range []string{"cold", "cached"} {
@@ -261,6 +270,8 @@ class ItemBox(Box[Item]): pass
 				`abstract class "PropertyOnly"`, `{abstract} +data: Foo`,
 				// A class name may end in "]" only as the escaped &#93;.
 				`class "LookupDict<U+005B><U+005F>VT&#93;"`, `class "SubBox<U+005B>T&#93;"`, `class "SpecialBox"`, `class "ItemBox"`,
+				`class "BoundedBox<U+005B>T<U+003A> Item<U+002C> <U+002A>Ts<U+002C> <U+002A><U+002A>P&#93;"`,
+				`+map<U+005B>V<U+003A> Item<U+005D>(value: V): T`,
 				"+a: Foo\n    +b: Bar\n    +<U+005F><U+005F>init<U+005F><U+005F>()\n",
 			} {
 				if !strings.Contains(diagram, want) {

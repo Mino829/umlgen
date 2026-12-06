@@ -20,7 +20,7 @@ import (
 )
 
 // SchemaVersion identifies the persisted Python source-unit syntax model.
-const SchemaVersion = "python-tree-sitter-v6"
+const SchemaVersion = "python-tree-sitter-v7"
 
 // ParseFile parses one Python file.
 func ParseFile(path string) (*model.SourceUnit, error) {
@@ -451,7 +451,7 @@ func (p *fileParser) parseClass(node *sitter.Node, decorators []*sitter.Node, en
 	}
 	var declared []string
 	if parameters := node.ChildByFieldName("type_parameters"); parameters != nil {
-		declared = p.typeParameterNames(parameters)
+		t.TypeParameters, declared = p.typeParameters(parameters)
 	}
 	var generic, inferredGeneric []string
 	if superclasses := node.ChildByFieldName("superclasses"); superclasses != nil {
@@ -505,7 +505,7 @@ func (p *fileParser) parseClass(node *sitter.Node, decorators []*sitter.Node, en
 			declared = inferredGeneric
 		}
 	}
-	if len(declared) != 0 {
+	if t.TypeParameters == "" && len(declared) != 0 {
 		t.TypeParameters = "[" + strings.Join(declared, ", ") + "]"
 	}
 	t.TypeParameterNames = append(append([]string(nil), scope...), declared...)
@@ -576,14 +576,21 @@ func addOverloads(t *model.Type, overloads []model.Method) {
 	}
 }
 
-func (p *fileParser) typeParameterNames(parameters *sitter.Node) []string {
-	var names []string
-	for i := uint(0); i < parameters.NamedChildCount(); i++ {
-		if identifier := firstIdentifier(parameters.NamedChild(i)); identifier != nil {
+func (p *fileParser) typeParameters(parameters *sitter.Node) (string, []string) {
+	count := parameters.NamedChildCount()
+	parts := make([]string, 0, count)
+	names := make([]string, 0, count)
+	for i := uint(0); i < count; i++ {
+		parameter := parameters.NamedChild(i)
+		if parameter.Kind() == "comment" {
+			continue
+		}
+		parts = append(parts, normalizedText(parameter, p.source))
+		if identifier := firstIdentifier(parameter); identifier != nil {
 			names = append(names, identifier.Utf8Text(p.source))
 		}
 	}
-	return names
+	return "[" + strings.Join(parts, ", ") + "]", names
 }
 
 func firstIdentifier(node *sitter.Node) *sitter.Node {
@@ -761,8 +768,9 @@ func (p *fileParser) parseFunction(t *model.Type, node *sitter.Node, decorators 
 		}
 		method.TypeParameterNames = t.TypeParameterNames
 		if typeParameters := node.ChildByFieldName("type_parameters"); typeParameters != nil {
-			method.TypeParameters = strings.Join(strings.Fields(typeParameters.Utf8Text(p.source)), " ")
-			method.TypeParameterNames = append(append([]string(nil), t.TypeParameterNames...), p.typeParameterNames(typeParameters)...)
+			var declared []string
+			method.TypeParameters, declared = p.typeParameters(typeParameters)
+			method.TypeParameterNames = append(append([]string(nil), t.TypeParameterNames...), declared...)
 		}
 		if overload {
 			*overloads = append(*overloads, method)
