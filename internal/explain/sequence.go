@@ -37,6 +37,9 @@ func FormatSequence(report SequenceReport) string {
 	if view.Program.Language == "kotlin" {
 		fmt.Fprintln(&out, "Kotlin binding uses selected sources with Tree-sitter, not kotlinc, Gradle, kapt or KSP. A suspend call marks a possible suspension, not a guaranteed one; launch and async start coroutines that are not joined. Open, abstract and interface members, function values, delegated and lazy properties, unproven overloads and calls through implicit receivers of unknown type stay unexpanded.")
 	}
+	if view.Program.Language == "python" {
+		fmt.Fprintln(&out, "Python binding uses selected sources with Tree-sitter; nothing is imported or run, and no interpreter, mypy or pyright is used. A call expands only when the precision gate proves one body: stable module, nested and imported functions, exact construction, an exact class qualifier, typing.final contracts and name-mangled private members. Annotations are contracts that admit subclasses, so self, cls and annotated receivers give candidates; decorators, getattr, dynamic imports, rebound names and lookup hooks stay unexpanded with a \"precision gate\" reason. An await marks a possible suspension; calling an async def creates a coroutine without running it, and create_task/gather schedule work that is joined only where awaited.")
+	}
 	if view.Program.Language == "go" {
 		fmt.Fprintln(&out, "Go ordering covers lexical calls/receives only, not non-call operand evaluation order.")
 	}

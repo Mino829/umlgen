@@ -375,7 +375,7 @@ Flags:
       --max-participants int      participant cap including entry (default 30)
       --max-messages int          call/async/defer/channel message cap (default 200)
       --java-release int          Java source release >=17 (default 17); Java only
-      --analysis-timeout duration  analysis deadline (default 30s; cooperative for Go, C#, TypeScript and Kotlin)
+      --analysis-timeout duration  analysis deadline (default 30s; cooperative for Go, C#, TypeScript, Kotlin and Python)
       --exclude string            replace configured path excludes (repeatable)
       --explain                   source positions/snippets, candidates, diagnostics and omissions
   -o, --output string             output file (default sequence-diagram.puml)
@@ -400,6 +400,11 @@ downloads. Final members, private, object and companion members, constructors, t
 functions expand; open/abstract/interface members, function values, delegated properties, unproven
 overloads and implicit receivers of unknown type stay unexpanded. A suspend call marks a possible
 suspension; launch/async start coroutines that are not joined. Java calls stay external.
+Python reads selected .py sources with Tree-sitter only: no interpreter, mypy or pyright, no imports
+and no downloads. A call expands only when one body is proved: stable module, nested and imported
+functions, exact construction, an exact class qualifier, typing.final contracts and private names.
+self/cls, annotated receivers, decorators, getattr, dynamic imports and rebound names stay unexpanded.
+await marks a possible suspension; calling an async def creates a coroutine, not a run.
 Java requires JDK>=17 and runs only the trusted embedded javac analysis helper with
 annotation processing, implicit source loading, project classpath and code generation disabled.
 Dynamic calls are alternatives; go/defer are not synchronous execution. Values and loop

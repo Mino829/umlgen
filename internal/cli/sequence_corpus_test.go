@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -24,12 +25,14 @@ import (
 //
 //	UMLGEN_SEQUENCE_CORPUS=typescript:/work/typeorm/packages/typeorm/src,typescript:/work/excalidraw/packages
 //	UMLGEN_SEQUENCE_CORPUS=kotlin:/work/Exposed,kotlin:/work/nowinandroid UMLGEN_SEQUENCE_CORPUS_MAX=400
+//	UMLGEN_SEQUENCE_CORPUS=python:/work/requests/src,python:/work/fastapi/fastapi UMLGEN_SEQUENCE_CORPUS_MAX=400
 //
 // UMLGEN_SEQUENCE_CORPUS_MAX caps the entries of one corpus by stride sampling
 // over the sorted canonical IDs (0 means all). A panic, a failing analysis or
 // a structurally invalid diagram fails the test and names the entry. Every
 // sampled entry also runs through the sequence command with --explain, and
-// the log reports the CLI entry, panic and invalid-output counts.
+// the log reports the CLI attempts, successes, partial (exit 3) runs, other
+// errors, panics, deadline failures, invalid diagrams and the longest run.
 func TestSequenceCorpus(t *testing.T) {
 	spec := os.Getenv("UMLGEN_SEQUENCE_CORPUS")
 	if spec == "" {
@@ -67,6 +70,16 @@ func TestSequenceSweepsBundledKotlin(t *testing.T) {
 	for _, dir := range []string{"kotlin", filepath.Join("sequence", "kotlin")} {
 		t.Run(dir, func(t *testing.T) {
 			sweepSequenceCorpus(t, "kotlin", filepath.Join("..", "..", "testdata", dir), 0, false)
+		})
+	}
+}
+
+// TestSequenceSweepsBundledPython runs the same sweep over the Python sources
+// shipped in testdata: the sequence fixture and the class-diagram projects.
+func TestSequenceSweepsBundledPython(t *testing.T) {
+	for _, dir := range []string{"python", filepath.Join("sequence", "python")} {
+		t.Run(dir, func(t *testing.T) {
+			sweepSequenceCorpus(t, "python", filepath.Join("..", "..", "testdata", dir), 0, false)
 		})
 	}
 }
@@ -118,43 +131,70 @@ func sweepSequenceCorpus(t *testing.T, name, dir string, limit int, cliAll bool)
 	if !cliAll {
 		step = max(1, len(ids)/25)
 	}
-	runs, cliPanics, cliInvalid := 0, 0, 0
+	runs, failures := 0, 0
+	counts := map[cliOutcome]int{}
+	var longest time.Duration
+	longestID := ""
 	for i := 0; i < len(ids); i += step {
 		runs++
-		problem := sweepCLIEntry(t, name, dir, ids[i])
-		if problem == "" {
+		started := time.Now()
+		outcome, problem := sweepCLIEntry(t, name, dir, ids[i])
+		if elapsed := time.Since(started); elapsed > longest {
+			longest, longestID = elapsed, ids[i]
+		}
+		counts[outcome]++
+		if outcome == cliSuccess || outcome == cliPartial {
 			continue
 		}
-		if strings.HasPrefix(problem, "panic") {
-			cliPanics++
-		} else {
-			cliInvalid++
-		}
-		if cliPanics+cliInvalid <= 20 {
-			t.Errorf("CLI entry %q: %s", ids[i], problem)
+		failures++
+		if failures <= 20 {
+			t.Errorf("CLI entry %q: %s: %s", ids[i], outcome, problem)
 		}
 	}
-	t.Logf("cli entries=%d panics=%d invalid=%d", runs, cliPanics, cliInvalid)
+	t.Logf("cli entries=%d success=%d partial(exit 3)=%d errors=%d panics=%d deadline=%d invalid=%d longest=%s (%s)",
+		runs, counts[cliSuccess], counts[cliPartial], counts[cliError], counts[cliPanic], counts[cliDeadline], counts[cliInvalid],
+		longest.Round(time.Millisecond), longestID)
 }
 
+// cliOutcome classifies one CLI run of the sweep.
+type cliOutcome string
+
+const (
+	cliSuccess  cliOutcome = "success"
+	cliPartial  cliOutcome = "partial"
+	cliError    cliOutcome = "error"
+	cliPanic    cliOutcome = "panic"
+	cliDeadline cliOutcome = "deadline"
+	cliInvalid  cliOutcome = "invalid diagram"
+)
+
 // sweepCLIEntry runs one entry through the sequence command with --explain
-// and returns a description of what went wrong, or "".
-func sweepCLIEntry(t *testing.T, name, dir, id string) (problem string) {
+// and returns its outcome and, for a failure, a description.
+func sweepCLIEntry(t *testing.T, name, dir, id string) (outcome cliOutcome, problem string) {
 	defer func() {
 		if r := recover(); r != nil {
-			problem = fmt.Sprintf("panic: %v", r)
+			outcome, problem = cliPanic, fmt.Sprintf("%v", r)
 		}
 	}()
 	output := filepath.Join(t.TempDir(), "out.puml")
 	result := packageCLIRun("sequence", dir, "--language", name, "--entry", id, "--explain", "-o", output)
 	if result.code != exitOK && result.code != exitParse {
-		return fmt.Sprintf("exit %d err=%v", result.code, result.err)
+		if result.err != nil && (errors.Is(result.err, context.DeadlineExceeded) || strings.Contains(result.err.Error(), "deadline")) {
+			return cliDeadline, result.err.Error()
+		}
+		return cliError, fmt.Sprintf("exit %d err=%v", result.code, result.err)
 	}
 	text, err := os.ReadFile(output)
 	if err != nil {
-		return err.Error()
+		return cliError, err.Error()
 	}
-	return validateSequenceDiagram(string(text))
+	if problem := validateSequenceDiagram(string(text)); problem != "" {
+		return cliInvalid, problem
+	}
+	if result.code == exitParse {
+		return cliPartial, ""
+	}
+	return cliSuccess, ""
 }
 
 // sweepEntry runs one entry through selection, projection and both renderers
