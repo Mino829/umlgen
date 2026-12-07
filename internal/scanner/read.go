@@ -41,9 +41,21 @@ func ReadConfig(path string) ([]byte, error) {
 
 // ReadManifest reads a manifest or definition file the user named. A symbolic
 // link the user chose is followed, but the file it reaches must be regular
-// (never a device or pipe) and of at most MaxManifestBytes.
-func ReadManifest(path string) ([]byte, error) {
-	return readFile(path, MaxManifestBytes, os.Stat)
+// (never a device or pipe) and of at most MaxManifestBytes. Its YAML is
+// rejected with ErrYAMLStructure before decoding when it could exceed
+// MaxManifestNodes or MaxManifestDepth, so a decoder never allocates nodes
+// beyond those budgets. It also returns the number of YAML documents in the
+// content, never fewer than a decoder reads, so a loader can reject excess
+// documents before decoding them.
+func ReadManifest(path string) (content []byte, documents int, err error) {
+	content, err = readFile(path, MaxManifestBytes, os.Stat)
+	if err != nil {
+		return nil, 0, err
+	}
+	if documents, err = checkYAMLStructure(content); err != nil {
+		return nil, 0, err
+	}
+	return content, documents, nil
 }
 
 // IsRegularFile reports whether path itself, not a link target, is a regular
