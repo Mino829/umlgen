@@ -1027,7 +1027,7 @@ umlgen class ./src --format svg
 umlgen class ./src --format png
 ```
 
-または`PLANTUML_JAR`へ`plantuml.jar`の絶対パスを設定できます（相対パスは作業ディレクトリのJARを実行し得るため拒否します）。画像生成に失敗した場合も、元の`.puml`は残ります。
+または`PLANTUML_JAR`へ`plantuml.jar`の絶対パスを設定できます（相対パスは作業ディレクトリのJARを実行し得るため拒否します）。画像生成に失敗した場合も、元の`.puml`と前回の画像は残ります。画像を置き換えるときは、既存ファイルのアクセス権限を維持します。
 
 ### レンダラー設定
 

@@ -33,7 +33,7 @@ func renderWithRecordingHelper(t *testing.T, kind Type, name string) (args []str
 	if err != nil || out != outputPath(name, "svg") {
 		t.Fatalf("Render(%q) = %q, %v", name, out, err)
 	}
-	if data, err := os.ReadFile(filepath.Join(dir, out)); err != nil || string(data) != "mock image" {
+	if data, err := os.ReadFile(filepath.Join(dir, out)); err != nil || string(data) != helperSVG {
 		t.Fatalf("image beside %q: data=%q err=%v", name, data, err)
 	}
 	data, err := os.ReadFile(record)
@@ -53,12 +53,8 @@ func TestLauncherReceivesInputAsAbsolutePath(t *testing.T) {
 		for _, name := range []string{"diagram.puml", "-tpng.puml", "-o.puml", "--help.puml", "-Dname=value.puml"} {
 			t.Run(string(kind)+"/"+name, func(t *testing.T) {
 				args, _ := renderWithRecordingHelper(t, kind, name)
-				want := []string{"-tsvg"}
-				if kind == TypeJar {
-					want = []string{"-jar", testJar, "-tsvg"}
-				}
-				if got := args[:len(args)-1]; strings.Join(got, "\n") != strings.Join(want, "\n") {
-					t.Fatalf("launcher options = %q, want %q", got, want)
+				if kind == TypeJar && (len(args) < 2 || args[0] != "-jar" || args[1] != testJar) {
+					t.Fatalf("launcher received the wrong JAR arguments: %q", args)
 				}
 			})
 		}

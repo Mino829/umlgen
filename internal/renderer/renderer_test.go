@@ -85,64 +85,79 @@ func TestRenderLocalCommandNotFound(t *testing.T) {
 	}
 }
 
-func TestRenderLocalSVG(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("mock shell script is not executable on Windows")
-	}
-	dir := t.TempDir()
-	script := filepath.Join(dir, "plantuml")
-	if err := os.WriteFile(script, []byte("#!/bin/sh\necho \"mock\" > \""+dir+"/diagram.svg\""), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", dir)
-	pumlPath := filepath.Join(dir, "diagram.puml")
-	if err := os.WriteFile(pumlPath, []byte("@startuml\n@enduml"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+func TestRenderCommandImageReplacement(t *testing.T) {
+	t.Setenv("PATH", installRendererHelpers(t, "plantuml", "java"))
+	t.Setenv("PLANTUML_JAR", testJar)
+	t.Setenv("UMLGEN_RENDERER_HELPER", "1")
+	for _, kind := range []Type{TypeLocal, TypeJar} {
+		launcher := "PLANTUML"
+		if kind == TypeJar {
+			launcher = "JAVA"
+		}
+		for _, format := range []struct {
+			name, previous, rendered string
+			perm                     os.FileMode
+		}{
+			{"svg", `<svg id="previous"/>`, helperSVG, 0o600},
+			{"png", "\x89PNG\r\n\x1a\nprevious PNG data", helperPNG, 0o640},
+		} {
+			for _, tc := range []struct {
+				mode, diagnostic string
+			}{
+				{"success", ""},
+				{"failure", "exit status 7"},
+				{"syntax", "Syntax Error?"},
+				{"empty", "empty output file"},
+				{"missing", "did not produce output file"},
+				{"invalid", "not " + strings.ToUpper(format.name) + " data"},
+			} {
+				t.Run(string(kind)+"/"+format.name+"/"+tc.mode, func(t *testing.T) {
+					t.Setenv("UMLGEN_RENDERER_HELPER_"+launcher, tc.mode)
+					dir := t.TempDir()
+					puml := filepath.Join(dir, "diagram.puml")
+					image := filepath.Join(dir, "diagram."+format.name)
+					const source = "@startuml\nclass A\n@enduml\n"
+					if err := os.WriteFile(puml, []byte(source), 0o600); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(image, []byte(format.previous), 0o600); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Chmod(image, format.perm); err != nil {
+						t.Fatal(err)
+					}
+					before, err := os.Stat(image)
+					if err != nil {
+						t.Fatal(err)
+					}
 
-	out, err := Render("svg", pumlPath, Defaults())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if out != filepath.Join(dir, "diagram.svg") {
-		t.Fatalf("output path = %q", out)
-	}
-	data, err := os.ReadFile(out)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.TrimSpace(string(data)) != "mock" {
-		t.Fatalf("unexpected output: %s", data)
-	}
-}
-
-func TestRenderJar(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("mock shell script is not executable on Windows")
-	}
-	dir := t.TempDir()
-	jar := filepath.Join(dir, "plantuml.jar")
-	if err := os.WriteFile(jar, []byte("jar"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	java := filepath.Join(dir, "java")
-	if err := os.WriteFile(java, []byte("#!/bin/sh\necho \"mock\" > \""+dir+"/diagram.png\""), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", dir)
-	t.Setenv("PLANTUML_JAR", jar)
-
-	pumlPath := filepath.Join(dir, "diagram.puml")
-	if err := os.WriteFile(pumlPath, []byte("@startuml\n@enduml"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	out, err := Render("png", pumlPath, Config{Type: TypeJar})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if out != filepath.Join(dir, "diagram.png") {
-		t.Fatalf("output path = %q", out)
+					out, err := Render(format.name, puml, Config{Type: kind, Timeout: generousTimeout})
+					want := format.previous
+					if tc.diagnostic == "" {
+						if err != nil || out != image {
+							t.Fatalf("Render = %q, %v; want %q", out, err, image)
+						}
+						want = format.rendered
+					} else if err == nil || !strings.Contains(err.Error(), tc.diagnostic) || out != "" {
+						t.Fatalf("Render = %q, %v; want error containing %q", out, err, tc.diagnostic)
+					}
+					if data, err := os.ReadFile(image); err != nil || string(data) != want {
+						t.Fatalf("image = %q, %v; want %q", data, err, want)
+					}
+					if info, err := os.Stat(image); err != nil {
+						t.Fatal(err)
+					} else if info.Mode().Perm() != before.Mode().Perm() {
+						t.Fatalf("image mode = %04o; want %04o", info.Mode().Perm(), before.Mode().Perm())
+					}
+					if data, err := os.ReadFile(puml); err != nil || string(data) != source {
+						t.Fatalf("input was not preserved: data=%q err=%v", data, err)
+					}
+					if entries, err := os.ReadDir(dir); err != nil || len(entries) != 2 {
+						t.Fatalf("unexpected files in output directory: %v, %v", entries, err)
+					}
+				})
+			}
+		}
 	}
 }
 
@@ -150,26 +165,6 @@ func TestRenderServerRequiresURL(t *testing.T) {
 	_, err := Render("svg", "diagram.puml", Config{Type: TypeServer})
 	if err == nil || !strings.Contains(err.Error(), "server_url") || strings.Contains(err.Error(), "PLANTUML_SERVER") {
 		t.Fatalf("unexpected error: %v", err)
-	}
-}
-
-func TestRenderLocalMissingOutput(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("mock shell script is not executable on Windows")
-	}
-	dir := t.TempDir()
-	script := filepath.Join(dir, "plantuml")
-	if err := os.WriteFile(script, []byte("#!/bin/sh\necho done"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", dir)
-	pumlPath := filepath.Join(dir, "diagram.puml")
-	if err := os.WriteFile(pumlPath, []byte("@startuml\n@enduml"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	_, err := Render("svg", pumlPath, Defaults())
-	if err == nil || !strings.Contains(err.Error(), "did not produce output file") {
-		t.Fatalf("expected output file error, got: %v", err)
 	}
 }
 
@@ -208,48 +203,20 @@ func TestRenderLocalTimeout(t *testing.T) {
 	}
 }
 
-func TestRenderEmptyOutput(t *testing.T) {
-	for _, kind := range []Type{TypeLocal, TypeJar, TypeServer} {
-		for _, format := range []string{"svg", "png"} {
-			t.Run(string(kind)+"/"+format, func(t *testing.T) {
-				dir := t.TempDir()
-				cfg := Config{Type: kind}
-				if kind == TypeServer {
-					server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-						w.WriteHeader(http.StatusOK)
-					}))
-					defer server.Close()
-					cfg.ServerURL = server.URL
-				} else {
-					if runtime.GOOS == "windows" {
-						t.Skip("mock shell script is not executable on Windows")
-					}
-					binary := "plantuml"
-					if kind == TypeJar {
-						binary = "java"
-						t.Setenv("PLANTUML_JAR", filepath.Join(dir, "plantuml.jar"))
-					}
-					script := "#!/bin/sh\n: > \"" + filepath.Join(dir, "diagram."+format) + "\"\n"
-					if err := os.WriteFile(filepath.Join(dir, binary), []byte(script), 0o755); err != nil {
-						t.Fatal(err)
-					}
-					t.Setenv("PATH", dir)
-				}
-				pumlPath := filepath.Join(dir, "diagram.puml")
-				source := "@startuml\n@enduml"
-				if err := os.WriteFile(pumlPath, []byte(source), 0o644); err != nil {
-					t.Fatal(err)
-				}
-				_, err := Render(format, pumlPath, cfg)
-				if err == nil || !strings.Contains(err.Error(), "empty output file") {
-					t.Fatalf("expected empty output error, got: %v", err)
-				}
-				data, err := os.ReadFile(pumlPath)
-				if err != nil || string(data) != source {
-					t.Fatalf("input was not preserved: data=%q err=%v", data, err)
-				}
-			})
-		}
+func TestRenderServerEmptyOutput(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	for _, format := range []string{"svg", "png"} {
+		t.Run(format, func(t *testing.T) {
+			pumlPath, _, source := serverLimitInput(t, false)
+			_, err := Render(format, pumlPath, Config{Type: TypeServer, ServerURL: server.URL})
+			if err == nil || !strings.Contains(err.Error(), "empty output file") {
+				t.Fatalf("expected empty output error, got: %v", err)
+			}
+			assertServerInputRetained(t, pumlPath, source)
+		})
 	}
 }
 

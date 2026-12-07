@@ -241,7 +241,10 @@ func TestPNGFormatRejectsEmptyOutput(t *testing.T) {
 	binDir := t.TempDir()
 	script := filepath.Join(binDir, "plantuml")
 	pngPath := filepath.Join(dir, "class-diagram.png")
-	if err := os.WriteFile(script, []byte(fmt.Sprintf("#!/bin/sh\n: > %q\n", pngPath)), 0o755); err != nil {
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nname=${4##*/}\n: > \"$2/${name%.puml}.png\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(pngPath, []byte("previous image"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", binDir)
@@ -260,6 +263,9 @@ func TestPNGFormatRejectsEmptyOutput(t *testing.T) {
 	}
 	if strings.Contains(stdout.String(), "Generated "+pngPath) {
 		t.Fatalf("reported empty image as generated: %s", stdout.String())
+	}
+	if data, err := os.ReadFile(pngPath); err != nil || string(data) != "previous image" {
+		t.Fatalf("previous PNG was not preserved: data=%q err=%v", data, err)
 	}
 }
 
@@ -722,7 +728,7 @@ func TestPNGFormatWithPNGExtension(t *testing.T) {
 		t.Fatal(err)
 	}
 	script := filepath.Join(binDir, "plantuml")
-	if err := os.WriteFile(script, []byte(fmt.Sprintf("#!/bin/sh\n/bin/cp %q \"${2%%.puml}.png\"\n", fixturePath)), 0o755); err != nil {
+	if err := os.WriteFile(script, []byte(fmt.Sprintf("#!/bin/sh\nname=${4##*/}\n/bin/cp %q \"$2/${name%%.puml}.png\"\n", fixturePath)), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", binDir)
