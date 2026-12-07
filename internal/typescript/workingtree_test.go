@@ -111,6 +111,181 @@ func TestWorkingTreeWorkspacePackagesStayInTheRepository(t *testing.T) {
 	}
 }
 
+// Files outside the scan target and its repository are absent to module
+// resolution, whether reached through ".." or a linked parent directory, so
+// adding or removing them never changes the bindings.
+func TestWorkingTreeResolutionIgnoresFilesOutsideTheBoundary(t *testing.T) {
+	for _, test := range []struct {
+		name, specifier string
+		link            bool
+	}{
+		{"dot-dot", "../../outside/x", false},
+		{"linked parent", "../linked/x", true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			outer := t.TempDir()
+			target := filepath.Join(outer, "project")
+			writeTree(t, outer, map[string]string{
+				"project/package.json": `{"name": "app"}`,
+				"project/src/a.ts":     "import { X } from '" + test.specifier + "';\nimport { B } from './b';\nexport class A {}",
+				"project/src/b.ts":     "export class B {}",
+				"outside/keep.ts":      "export class Keep {}",
+			})
+			if test.link {
+				if err := os.Symlink(filepath.Join(outer, "outside"), filepath.Join(target, "linked")); err != nil {
+					t.Skipf("symbolic links are unavailable: %v", err)
+				}
+			}
+			source := filepath.Join(target, "src", "a.ts")
+			candidate := filepath.Join(target, "src", filepath.FromSlash(test.specifier))
+			bind := func(bounds *Bounds) []string {
+				t.Helper()
+				unit, err := ParseFile(source)
+				if err != nil {
+					t.Fatal(err)
+				}
+				BindContext(unit, WorkingTree{Root: target, Bounds: bounds}, nil)
+				var paths []string
+				for _, imported := range unit.Imports {
+					paths = append(paths, imported.Path)
+				}
+				return paths
+			}
+			want := []string{candidate, filepath.Join(target, "src", "b.ts")}
+			check := func(state string) {
+				t.Helper()
+				for _, bounds := range []*Bounds{nil, NewBounds()} {
+					if got := bind(bounds); strings.Join(got, "\n") != strings.Join(want, "\n") {
+						t.Errorf("%s (cached %v): imports %q, want %q", state, bounds != nil, got, want)
+					}
+				}
+			}
+			check("absent")
+			writeTree(t, outer, map[string]string{"outside/x.ts": "export class X {}"})
+			check("present")
+			if (WorkingTree{Root: target}).IsFile(candidate + ".ts") {
+				t.Errorf("%s outside the boundary is a file", candidate+".ts")
+			}
+			if err := os.Remove(filepath.Join(outer, "outside", "x.ts")); err != nil {
+				t.Fatal(err)
+			}
+			check("removed")
+		})
+	}
+}
+
+// A directory found inside the boundary is checked again on every access, so
+// retargeting its link outside during one run hides the files behind it.
+func TestWorkingTreeBoundsRecheckRetargetedDirectories(t *testing.T) {
+	outer := t.TempDir()
+	target := filepath.Join(outer, "project")
+	writeTree(t, outer, map[string]string{
+		"project/real/package.json": `{"name": "inside"}`,
+		"outside/package.json":      `{"name": "outside-secret"}`,
+	})
+	link := filepath.Join(target, "linked")
+	if err := os.Symlink(filepath.Join(target, "real"), link); err != nil {
+		t.Skipf("symbolic links are unavailable: %v", err)
+	}
+	files := WorkingTree{Root: target, Bounds: NewBounds()}
+	path := filepath.Join(link, "package.json")
+	if !files.IsFile(path) {
+		t.Fatalf("%s inside the boundary is not a file", path)
+	}
+	if content, ok := files.ReadFile(path); !ok || !strings.Contains(string(content), "inside") {
+		t.Fatalf("%s inside the boundary read %q, %v", path, content, ok)
+	}
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(outer, "outside"), link); err != nil {
+		t.Fatal(err)
+	}
+	if files.IsFile(path) {
+		t.Errorf("%s retargeted outside the boundary is a file", path)
+	}
+	if content, ok := files.ReadFile(path); ok {
+		t.Errorf("%s retargeted outside the boundary read %q", path, content)
+	}
+}
+
+// A linked parent followed by `..` names the file lexically beside the link,
+// as the path is read, so a file next to the link's outside target can
+// neither appear nor change the result.
+func TestWorkingTreeIsFileCleansLinkedParentDotDot(t *testing.T) {
+	outer := t.TempDir()
+	target := filepath.Join(outer, "project")
+	writeTree(t, outer, map[string]string{
+		"project/x.ts":        "export const inside = 1",
+		"outside/subdir/a.ts": "export const a = 1",
+		"outside/y.ts":        "export const outside = 1",
+	})
+	link := filepath.Join(target, "link")
+	if err := os.Symlink(filepath.Join(outer, "outside", "subdir"), link); err != nil {
+		t.Skipf("symbolic links are unavailable: %v", err)
+	}
+	for _, bounds := range []*Bounds{nil, NewBounds()} {
+		files := WorkingTree{Root: target, Bounds: bounds}
+		if !files.IsFile(unclean(link, "x.ts")) {
+			t.Errorf("bounds %v: link/../x.ts beside the link is not a file", bounds != nil)
+		}
+		if files.IsFile(unclean(link, "y.ts")) {
+			t.Errorf("bounds %v: link/../y.ts resolved to the file beside the outside target", bounds != nil)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(outer, "outside", "x.ts"), []byte("export const shadow = 1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !(WorkingTree{Root: target, Bounds: NewBounds()}).IsFile(unclean(link, "x.ts")) {
+		t.Error("adding x.ts beside the outside target changed link/../x.ts")
+	}
+}
+
+// unclean joins link, "..", and name without cleaning, as an import
+// specifier can produce, so the path still passes through link.
+func unclean(link, name string) string {
+	separator := string(filepath.Separator)
+	return link + separator + ".." + separator + name
+}
+
+// The scan target's own link is resolved again on every access, so
+// retargeting it during one run stops authorizing its former target.
+func TestWorkingTreeBoundsRecheckARetargetedScanTarget(t *testing.T) {
+	outer := t.TempDir()
+	writeTree(t, outer, map[string]string{
+		"former/package.json":  `{"name": "former"}`,
+		"current/package.json": `{"name": "current"}`,
+	})
+	target := filepath.Join(outer, "project")
+	if err := os.Symlink(filepath.Join(outer, "former"), target); err != nil {
+		t.Skipf("symbolic links are unavailable: %v", err)
+	}
+	files := WorkingTree{Root: target, Bounds: NewBounds()}
+	former := filepath.Join(outer, "former", "package.json")
+	if !files.IsFile(former) {
+		t.Fatalf("%s inside the scan target is not a file", former)
+	}
+	if _, ok := files.ReadFile(former); !ok {
+		t.Fatalf("%s inside the scan target is unreadable", former)
+	}
+	if err := os.Remove(target); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(outer, "current"), target); err != nil {
+		t.Fatal(err)
+	}
+	if files.IsFile(former) {
+		t.Errorf("%s of the former scan target is a file", former)
+	}
+	if content, ok := files.ReadFile(former); ok {
+		t.Errorf("%s of the former scan target read %q", former, content)
+	}
+	current := filepath.Join(target, "package.json")
+	if content, ok := files.ReadFile(current); !ok || !strings.Contains(string(content), "current") {
+		t.Errorf("%s of the retargeted scan target read %q, %v", current, content, ok)
+	}
+}
+
 func TestWorkingTreeReadsOnlyBoundedRegularConfiguration(t *testing.T) {
 	outer := t.TempDir()
 	target := filepath.Join(outer, "project")

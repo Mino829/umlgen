@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/Mino829/umlgen/internal/language/langspec"
 	"github.com/Mino829/umlgen/internal/model"
@@ -34,42 +36,156 @@ type Files interface {
 // WorkingTree reads the current filesystem. Root is the absolute scan target
 // directory: it bounds the search outside a Git repository, where the project
 // marker and tsconfig lookups never leave it.
-type WorkingTree struct{ Root string }
+type WorkingTree struct {
+	Root string
+	// Bounds, when set, memoizes the directory boundary checks across the
+	// files of one analysis run.
+	Bounds *Bounds
+}
 
-// IsFile accepts regular files only; a symbolic link is never one.
-func (WorkingTree) IsFile(path string) bool {
-	return scanner.IsRegularFile(path)
+// Bounds caches, per scan target, the paths of its boundary roots and the
+// directories found outside them, and the resolution of each directory and
+// root. A resolution is reused only while its path still names the same
+// directory, checked on every access: a retargeted link is resolved again
+// and never keeps authorizing its former target. One serves one analysis run:
+// later runs must see changed links.
+type Bounds struct {
+	mu       sync.Mutex
+	roots    map[string][]string
+	outside  map[[2]string]bool
+	resolved map[string]resolution
+}
+
+// resolution is a directory path with symbolic links resolved and the
+// directory it named.
+type resolution struct {
+	physical string
+	info     os.FileInfo
+}
+
+// NewBounds returns an empty cache for one analysis run.
+func NewBounds() *Bounds {
+	return &Bounds{roots: map[string][]string{}, outside: map[[2]string]bool{}, resolved: map[string]resolution{}}
+}
+
+// physical returns directory with symbolic links resolved, reusing an earlier
+// resolution while directory names the same directory as then; one stat
+// replaces the walk of every path component.
+func (b *Bounds) physical(directory string) (string, error) {
+	info, err := os.Stat(directory)
+	if err != nil {
+		return "", err
+	}
+	b.mu.Lock()
+	cached, ok := b.resolved[directory]
+	b.mu.Unlock()
+	if ok && os.SameFile(cached.info, info) {
+		return cached.physical, nil
+	}
+	physical, err := filepath.EvalSymlinks(directory)
+	if err != nil {
+		return "", err
+	}
+	// Cache only a resolution naming the directory stated above, not one
+	// retargeted in between.
+	if resolved, err := os.Stat(physical); err == nil && os.SameFile(resolved, info) {
+		b.mu.Lock()
+		b.resolved[directory] = resolution{physical: physical, info: info}
+		b.mu.Unlock()
+	}
+	return physical, nil
+}
+
+// IsFile accepts regular files only whose directory lies, with symbolic links
+// resolved, inside the scan target or its repository; a symbolic link is
+// never one, and a file outside the boundary is treated as absent. A missing
+// file is absent on either side of the boundary, so only a file found
+// resolves its directory: most resolution candidates are missing. The path is
+// cleaned first so that both probes name the same file: `link/../x.ts` is
+// `x.ts` beside link, never x.ts beside link's target.
+func (w WorkingTree) IsFile(path string) bool {
+	path = filepath.Clean(path)
+	if !scanner.IsRegularFile(path) {
+		return false
+	}
+	physical, ok := w.resolve(path)
+	return ok && scanner.IsRegularFile(physical)
 }
 
 // ReadFile reads a regular file of at most scanner.MaxConfigBytes whose
 // directory lies, with symbolic links resolved, inside the scan target or its
 // repository.
 func (w WorkingTree) ReadFile(path string) ([]byte, bool) {
-	if !w.contains(filepath.Dir(path)) {
+	physical, ok := w.resolve(path)
+	if !ok {
 		return nil, false
 	}
-	content, err := scanner.ReadConfig(path)
+	content, err := scanner.ReadConfig(physical)
 	return content, err == nil
 }
 
-func (w WorkingTree) contains(directory string) bool {
+// resolve returns path within its directory as resolved and checked just now,
+// so that the access uses the checked directory rather than path's links.
+func (w WorkingTree) resolve(path string) (string, bool) {
+	directory, ok := w.contains(filepath.Dir(path))
+	if !ok {
+		return "", false
+	}
+	return filepath.Join(directory, filepath.Base(path)), true
+}
+
+// contains returns directory with symbolic links resolved when it lies inside
+// the scan target or its repository.
+func (w WorkingTree) contains(directory string) (string, bool) {
 	if w.Root == "" {
-		return false
+		return "", false
 	}
-	physical, err := filepath.EvalSymlinks(directory)
+	b := w.Bounds
+	if b == nil {
+		return insideRoots(rootPaths(w.Root), directory, filepath.EvalSymlinks)
+	}
+	key := [2]string{w.Root, directory}
+	b.mu.Lock()
+	if b.outside[key] {
+		b.mu.Unlock()
+		return "", false
+	}
+	roots, ok := b.roots[w.Root]
+	if !ok {
+		roots = rootPaths(w.Root)
+		b.roots[w.Root] = roots
+	}
+	b.mu.Unlock()
+	physical, inside := insideRoots(roots, directory, b.physical)
+	if !inside {
+		b.mu.Lock()
+		b.outside[key] = true
+		b.mu.Unlock()
+	}
+	return physical, inside
+}
+
+// rootPaths returns root and its repository, symbolic links unresolved.
+func rootPaths(root string) []string {
+	if repository, ok := scanner.GitRoot(root); ok {
+		return []string{root, repository}
+	}
+	return []string{root}
+}
+
+// insideRoots resolves directory and roots with resolve on every access, so
+// that a retargeted link never keeps authorizing its former target.
+func insideRoots(roots []string, directory string, resolve func(string) (string, error)) (string, bool) {
+	physical, err := resolve(directory)
 	if err != nil {
-		return false
-	}
-	roots := []string{w.Root}
-	if repository, ok := scanner.GitRoot(w.Root); ok {
-		roots = append(roots, repository)
+		return "", false
 	}
 	for _, root := range roots {
-		if root, err := filepath.EvalSymlinks(root); err == nil && within(root, physical) {
-			return true
+		if root, err := resolve(root); err == nil && within(root, physical) {
+			return physical, true
 		}
 	}
-	return false
+	return "", false
 }
 
 func (w WorkingTree) Boundary(directory string) string {

@@ -58,7 +58,10 @@ type csharpParser struct{ projects *csharp.WorkingProjects }
 // typeScriptParser binds through workspace, the package manifests of one
 // analysis run (see ForRun); the registered parser has none and reads them
 // for every file.
-type typeScriptParser struct{ workspace *typescript.Workspace }
+type typeScriptParser struct {
+	workspace *typescript.Workspace
+	bounds    *typescript.Bounds
+}
 type kotlinParser struct{}
 type pythonParser struct{}
 
@@ -179,7 +182,7 @@ func ForRun(p Parser) Parser {
 	case csharpParser:
 		return csharpParser{projects: &csharp.WorkingProjects{}}
 	case typeScriptParser:
-		return typeScriptParser{workspace: typescript.NewWorkspace()}
+		return typeScriptParser{workspace: typescript.NewWorkspace(), bounds: typescript.NewBounds()}
 	default:
 		return p
 	}
@@ -433,7 +436,7 @@ func (typeScriptParser) ParseSource(path string, source []byte) (*model.SourceUn
 // TypeScript has no package declaration; packages are directories.
 func (typeScriptParser) RecoverDeclaredPackage(string, []byte) string { return "" }
 func (p typeScriptParser) BindContext(unit *model.SourceUnit, root string) {
-	typescript.BindContext(unit, typescript.WorkingTree{Root: root}, p.workspace)
+	typescript.BindContext(unit, typescript.WorkingTree{Root: root, Bounds: p.bounds}, p.workspace)
 }
 func (typeScriptParser) Link(units []*model.SourceUnit) { typescript.Link(units) }
 func (typeScriptParser) Finalize(types []model.Type, _ bool) []model.Type {
