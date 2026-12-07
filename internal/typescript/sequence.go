@@ -28,7 +28,8 @@ const SequenceBackend = "tree-sitter-typescript"
 // affirmative syntactic proof; everything else stays an unexpanded call.
 // Cancellation is checked per file and per lowered statement and expression.
 func AnalyzeSequence(ctx context.Context, sources []sequence.Source) (sequence.Program, error) {
-	return analyzeSequence(ctx, sources, func(root string) Files { return WorkingTree{Root: root} })
+	bounds := NewBounds()
+	return analyzeSequence(ctx, sources, func(root string) Files { return WorkingTree{Root: root, Bounds: bounds} })
 }
 
 func analyzeSequence(ctx context.Context, sources []sequence.Source, filesFor func(root string) Files) (sequence.Program, error) {
