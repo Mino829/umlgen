@@ -50,9 +50,9 @@ The demo (recorded with v0.6.0 on a Go sample) shows class diagram generation, n
 
 Requirements beyond the umlgen binary:
 
-- **`.puml` output** needs nothing else, for every diagram type.
+- **`.puml` output** needs no renderer; the command-specific requirements below (a JDK for Java `sequence` / `activity` / `state`, Git for diffs) still apply.
 - **Java `sequence` / `activity` / `state`** need a full JDK 17 or newer on `PATH` (check `java -version` and `javac -version`). Pin the language level with `--java-release 17` if needed. The JDK runs only an embedded analysis helper; annotation processors, the project classpath, and builds are never used.
-- **SVG / PNG output** needs a local PlantUML renderer: the `plantuml` command, or `PLANTUML_JAR` pointing to `plantuml.jar` (PlantUML has its own Java requirement, separate from the analysis JDK). PlantUML uses Graphviz for most diagram layouts, so install Graphviz too (CI installs `plantuml graphviz`).
+- **SVG / PNG output** with local rendering needs a local PlantUML renderer (the explicitly selected server renderer does not): the `plantuml` command, or `PLANTUML_JAR` pointing to `plantuml.jar` (PlantUML has its own Java requirement, separate from the analysis JDK). PlantUML uses Graphviz for most diagram layouts, so install Graphviz too (CI installs `plantuml graphviz`).
 - **Git diffs** need `git` on `PATH`.
 - Prebuilt binaries: Linux amd64 (glibc 2.35+), macOS arm64/amd64, Windows amd64.
 
@@ -69,8 +69,7 @@ C# support (`--language csharp`, files `*.cs`) reads source syntax and selected 
 - A `global using` applies to every analyzed file of its project. A file belongs to the projects in the nearest ancestor directory holding `*.csproj`; files without one share a compilation. Literal `<Compile Include>` paths (no globs) add memberships, so a shared file sees the union of its projects' global and project-supplied usings. This does not add files to the scan. Package diagrams count only the references these usings bind, not the directives themselves. In `alias::Name`, `alias` binds only a using alias.
 - Project discovery stops at the enclosing Git root, or the target directory outside Git. Within that boundary, umlgen reads ancestor `Directory.Build.props` files from outermost to innermost, then the `.csproj`, then ancestor `Directory.Build.targets` from outermost to innermost. Git diffs use each commit's own metadata. Edits are picked up by watch and on runs with a warm source cache.
 - `ImplicitUsings` set to `enable` or `true` supplies the default namespaces for `Microsoft.NET.Sdk`, `.Web`, `.Worker`, `.Razor`, or `.BlazorWebAssembly`; an unknown SDK uses the base defaults. `<Using Include="X">` (with optional `Alias` or `Static`) adds a global using, and `<Using Remove="X">` removes it from the project-supplied set. The literal reader is not MSBuild: it does not resolve imports or evaluate conditions or properties. It warns when a `Condition` or `$(...)` makes it skip a supported setting in a project the analyzed file belongs to, including that project's props and targets.
-- Declarations in every `#if` branch are kept with an `unevaluated-preprocessor-conditional` diagnostic; an `#if` where the grammar accepts none, such as in a base list or an expression, is read with its first branch only, with a `first-branch-preprocessor-conditional` diagnostic.
-- Generated `*.g.cs`, `*.g.i.cs`, `*.Designer.cs`, `*.AssemblyInfo.cs`, and `*.AssemblyAttributes.cs` files are skipped. Exclude build output such as `bin` and `obj` with `--exclude bin --exclude obj` when it lies inside the target.
+- `#if` conditions, `extern alias`, and generated files such as `*.g.cs` and `*.Designer.cs` are handled as listed in [known limitations](docs/limitations.md#c) (Japanese). Exclude build output such as `bin` and `obj` with `--exclude bin --exclude obj` when it lies inside the target.
 - C# supports [static sequence diagrams](#sequence-activity-and-state-diagrams). `activity` and `state` reject C# with an argument error (exit 2).
 
 ### TypeScript notes
@@ -115,7 +114,7 @@ umlgen package . --language jvm --dependency-source both
 - **Same name in both languages**: if both declare one qualified name, it is handled like a duplicate within one language (an `ambiguous` package diagnostic across contexts, an `ambiguous type` error in the relationship report).
 - **Output**: class diagrams carry no language marker. `--explain` shows the language of each evidence (`Kotlin class inheritance: ...`, `Java class inheritance: ...`) and `Language: Java and Kotlin`. Package and component nodes are labelled `jvm / <context>`, so package output of a `java` run and a `jvm` run of one repository is not comparable.
 - **Cache**: each file uses the `java` or `kotlin` cache entry, shared with single-language runs.
-- **Not supported**: sequence, activity, and state diagrams (`--language jvm` exits 2). The sequence error is `sequence diagrams do not support Java and Kotlin sources; supported languages: java, go, csharp, typescript, kotlin, and python`; Kotlin `sequence` treats Java types as external. The activity and state errors list `java and go` as the supported languages. Kotlin file facades (`FooKt`), `@JvmName`, `@JvmStatic`, Kotlin typealiases used from Java, and `java.util.List` versus `kotlin.collections.List` equivalence are not modelled; Java imports of file facades stay unresolved.
+- **Not supported**: sequence, activity, and state diagrams (`--language jvm` exits 2). The sequence error is `sequence diagrams do not support Java and Kotlin sources; supported languages: java, go, csharp, typescript, kotlin, and python`; Kotlin `sequence` treats Java types as external. The activity and state errors list `java and go` as the supported languages. Cross-language constructs that are not modelled are listed in [known limitations](docs/limitations.md#javaとkotlinの混在--language-jvm) (Japanese).
 
 ## Installation
 
@@ -266,7 +265,7 @@ umlgen package . --language python --dependency-source both --external show
 - `Literal[...]` values do not create type relationships.
 - `self.x = Foo()` and `self.x = param` (from an annotated parameter) become inferred attributes (tuple assignments such as `self.a, self.b = A(), B()` pair targets and values by position), marked as inferred by `--explain`, relationship reports, and package diagrams. An untyped class default such as `cache = None` can take its type from `self.cache = Foo()` without losing its static marker.
 - Python supports [static sequence diagrams](#sequence-activity-and-state-diagrams).
-- Not supported: `activity`/`state` (argument error, exit 2), expanding type aliases (`X = list[Y]` creates no relation to `Y`), and members generated at run time.
+- `activity`/`state` reject Python with an argument error (exit 2). Other unsupported constructs are listed in [known limitations](docs/limitations.md#python) (Japanese).
 
 ### Package diagrams and cycles
 
@@ -458,7 +457,7 @@ The automatically loaded file must be a regular file no larger than 16 MiB. If i
 
 - Its paths (`source`, `output.file`, `diagrams.state.state_config`, `diagrams.component.boundary_config`, `diagrams.deployment.manifest` / `boundary_config` / `mapping_config`) must resolve, symbolic links included, inside the Git repository containing the file (the file's directory outside Git). Otherwise umlgen names the key and exits with 2. Paths given on the command line are never restricted and replace the configured ones.
 - Its `renderer.type: server` requires `--renderer server`, which can use the file's `server_url`. Setting only `--server-url` does not opt in. To trust the file's renderer choice, name the file with `--config`. Otherwise umlgen exits with 2 and sends nothing.
-- An output you did not name (a default such as `class-diagram.puml`, or the automatic file's `output.file`) is not written through a symbolic link that leaves the repository; `--output` and `--config` outputs keep following links. Such an output also replaces only existing files umlgen generated. Every diagram umlgen writes has the comment `' generated by umlgen; remove this line to keep umlgen from replacing this file` right after `@startuml`. An existing `.puml` starting with those two lines is replaced together with the SVG/PNG beside it, which is taken to be rendered from it. Any other existing file (a hand-written or empty diagram, or an image such as a logo with no umlgen diagram beside it) is kept: umlgen writes nothing after analysis and exits with 4, and `--output` naming the file replaces it. Remove the comment line to keep your edits to a generated diagram. A diagram written by an earlier umlgen lacks the line; regenerate it once with `--output`. `watch` makes the same check before each publication.
+- An output you did not name (a default such as `class-diagram.puml`, also when `--config` names a file without `output.file`, or the automatic file's `output.file`) is written, symbolic links followed, only to a `.puml`, `.svg`, or `.png` file inside the repository and outside `.git`; otherwise umlgen exits with 2 before analysis and writes nothing. One-shot `.puml` outputs named with `--output` or with the `output.file` of a `--config` file keep following links anywhere; an SVG/PNG image instead replaces the file at its path, so an image path that is a symbolic link is replaced by the image and its target is not updated; while `watch` rejects an output file that is itself a symbolic link or directory, and an output colliding with a source, configuration, or module file, even when named with `--output`. Such an output also replaces only existing files umlgen generated. Every diagram umlgen writes has the comment `' generated by umlgen; remove this line to keep umlgen from replacing this file` right after `@startuml`. An existing `.puml` starting with those two lines is replaced together with the SVG/PNG beside it, which is taken to be rendered from it. Any other existing file (a hand-written or empty diagram, or an image such as a logo with no umlgen diagram beside it) is kept: umlgen writes nothing after analysis and exits with 4, and `--output` naming the file replaces it. Remove the comment line to keep your edits to a generated diagram; this protects it only from outputs you did not name, since `--output` and the `output.file` of a `--config` file skip this check (the destination checks above still apply). A diagram written by an earlier umlgen lacks the line; regenerate it once with `--output`. `watch` makes the same check before each publication; when it refuses, it does not exit but reports the failed generation, keeps the existing files, and keeps watching.
 
 Rendering: the local `plantuml` command and `PLANTUML_JAR` run with `PLANTUML_SECURITY_PROFILE=SANDBOX` unless you set that variable yourself (generated diagrams need no includes or URLs). The server renderer requires an `http`/`https` `server_url`, does not follow redirects, and stores a response only if it is PNG or SVG data. If rendering fails, the `.puml` and any previous image are kept. Replacing an image preserves its existing file permissions.
 
@@ -469,9 +468,20 @@ Rendering: the local `plantuml` command and `PLANTUML_JAR` run with `PLANTUML_SE
 | 0 | Success |
 | 1 | General or target error, or failure to read an input or definition file |
 | 2 | Invalid CLI arguments or configuration |
-| 3 | Analysis failure (no source file could be parsed, or a partial diagram from incomplete analysis); takes precedence over a rendering failure, which is still reported as a warning |
+| 3 | Failed or incomplete analysis (source files that could not be parsed, an ambiguous type in a relationship report, a deployment manifest whose topology cannot be fully resolved, and similar); umlgen may write a partial diagram or report, or no new output. Takes precedence over a rendering failure, which is still reported as a warning |
 | 4 | Output error |
 | 5 | SVG/PNG rendering error (the `.puml` is kept) |
+
+## Compatibility and known limitations
+
+The [compatibility policy and CLI specification](docs/compatibility.md) (Japanese) lists what v1.0.0 keeps stable:
+
+- **Stable**: commands and subcommands, flags, `.umlgen.yaml` keys, exit codes 0–5, default output file names and the `.puml`/image naming rule, the generated-file marker line, and the inputs of the reusable workflow.
+- **May change in minor releases**: diagram content as analysis improves (relationships, multiplicity, resolved call targets), `--explain` wording, diagnostic messages, and the PlantUML text apart from the marker line.
+- **Breaking changes** to the stable scope happen only in major releases; a feature is removed only after at least one minor release that warns about it.
+- **Supported versions** follow [SECURITY.md](SECURITY.md): only the latest minor release (currently 0.11.x) receives security fixes. Requirements are listed under [Supported languages and diagrams](#supported-languages-and-diagrams) and [Go](#go).
+
+Unsupported constructs and known limitations per language and diagram are collected in [known limitations](docs/limitations.md) (Japanese).
 
 ## Further documentation
 
@@ -484,6 +494,7 @@ All detailed documents are in Japanese:
 - [Performance baseline](docs/performance.md) (Japanese)
 - [Analysis accuracy on real projects](docs/accuracy.md) (Japanese)
 - [Development direction](docs/development-direction.md) (Japanese)
+- [Compatibility policy and CLI specification](docs/compatibility.md) (Japanese) and [known limitations](docs/limitations.md) (Japanese)
 - [PR diff demo](examples/order-service/README.md) (Japanese), [package diagram examples](examples/package-diagrams/README.md) (Japanese), [sequence examples](examples/sequence/README.md) (Japanese)
 - [umlgen's own package diagram](docs/diagrams/README.md) (Japanese)
 

@@ -462,6 +462,7 @@ Examples:
 --diagram class (default) shows changed types. A single revision compares with
 the working tree; A..B and A...B read pinned commits and ignore local changes.
 Class flags such as --depth, --direction, --output, --format, and --explain are supported.
+--focus is not supported for class diff.
 A target deleted by the comparison can still be selected using its former path.
 
 --diagram package compares complete immutable Git trees, not changed files alone.

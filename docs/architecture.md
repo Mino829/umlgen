@@ -155,7 +155,7 @@ plugin基盤は作らず、次の登録箇所を明示的に追加する。Java�
 4. sequence／activity／stateには[cli](../internal/cli/languages.go)の`semanticBackends`へ解析を追加する。未登録の言語は終了コード2の引数エラーになり、他言語のbackendへは流れない。
 5. 言語固有の説明文（`internal/explain`、sequence凡例）は必要な場合だけ追加する。
 6. PR workflowでは[umlgen-pr-diff.yml](../.github/workflows/umlgen-pr-diff.yml)の「Resolve source language」に表示名・拡張子・除外接尾辞の行を、[umlgen-review-filters.yml](../.github/workflows/umlgen-review-filters.yml)の`includeSyntax`に`--include`の文法を追加する（allow-listは明示的に保つ）。行の`newer_than`には、その言語に未対応の最後の公開タグを書く。古い`umlgen-version`との組み合わせは、ダウンロード前に必要な版を示して失敗する。行と`langspec`の不一致は`internal/workflowfilters`のテストが検出する。
-7. fixture・golden・READMEを追加し、`scripts/check-readme-sync.py`でhelpとREADMEの一致を確認する。
+7. fixture・golden・READMEを追加し、`scripts/check-readme-sync.py`でhelpとREADMEの一致を確認する。コマンド・フラグ・設定キーを増やした場合は[`compatibility.md`](compatibility.md)にも追加する（`go test ./internal/cli`が照合する）。
 
 ## 依存moduleの更新
 
