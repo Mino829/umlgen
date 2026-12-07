@@ -6,7 +6,7 @@ English | [日本語](README.md)
 
 umlgen is a command-line tool that analyzes source code and deployment manifests locally and writes PlantUML diagrams, optionally rendered to SVG or PNG. Class, package, and component diagrams support all six languages and `--language jvm` (mixed Java and Kotlin). Sequence diagrams support all six languages (Java, Go, C#, TypeScript, Kotlin, and Python); activity and state diagrams support Java and Go. Analysis never executes, imports, builds, or downloads your code. Generated PlantUML leaves your machine only if you explicitly select the `server` renderer, and deployment diagrams never read environment, Secret, or ConfigMap values. It can also diff diagrams between Git commits and publish them from a reusable GitHub Actions workflow.
 
-The latest stable release is [v0.11.0](https://github.com/Mino829/umlgen/releases/tag/v0.11.0). It adds static sequence diagrams for Kotlin and Python, completing sequence support in all six languages. C# sequence diagrams now resolve types in other projects through `ProjectReference`. Analysing untrusted repositories is also safer. Without `--output`, umlgen replaces only diagrams it generated: regenerate diagrams created by v0.10.0 or earlier once with `--output`. Upgrade before rendering class diagrams from unreviewed sources, and regenerate any `.puml` files created from them by v0.7.2 or earlier. This English README is a concise overview; the [Japanese README](README.md) is the complete reference.
+The latest stable release is [v0.11.0](https://github.com/Mino829/umlgen/releases/tag/v0.11.0). It adds static sequence diagrams for Kotlin and Python, completing sequence support in all six languages. C# sequence diagrams now resolve types in other projects through `ProjectReference`. Analysing untrusted repositories is also safer. When the output path is not explicitly selected (neither `--output` nor `output.file` in a configuration file passed with `--config`), umlgen replaces only diagrams it generated: regenerate diagrams created by v0.10.0 or earlier once with `--output`. Upgrade before rendering class diagrams from unreviewed sources, and regenerate any `.puml` files created from them by v0.7.2 or earlier. This English README is a concise overview. Each section links to the matching part of the Japanese [detailed reference](docs/usage.md), which is the complete reference; the [Japanese README](README.md) is the same overview and index in Japanese.
 
 ```bash
 # Class diagram of a Java project
@@ -36,11 +36,27 @@ umlgen class . --language python
 
 The demo (recorded with v0.6.0 on a Go sample) shows class diagram generation, narrowing with `--focus`, and reading relationship evidence with `--explain`. The narration is AI-generated. See the [asset notes](docs/media/README.md) (Japanese).
 
+## Try it in 30 seconds
+
+```bash
+# 1. Install (macOS; on Windows use Scoop, otherwise see Installation below)
+brew tap mino829/umlgen https://github.com/Mino829/umlgen.git
+brew install mino829/umlgen/umlgen
+
+# 2. Class diagram of the project in the current directory (the language is detected from go.mod, pom.xml, *.csproj, tsconfig.json, pyproject.toml, and similar files)
+umlgen class . -o class-diagram.puml
+
+# 3. Only the neighborhood of one type, with the evidence for each relationship (replace UserService with a type of your project)
+umlgen class . --focus UserService --depth 2 --explain
+```
+
+Open the generated `.puml` in any PlantUML-aware editor or viewer. To write SVG or PNG directly, install PlantUML locally and add `--format svg` (see [Configuration](#configuration)). Options may appear before or after the target, and `umlgen <command> --help` lists every flag. Japanese details: [quick start](README.md#-30秒で試す) and [basic usage](docs/usage.md#基本的な使い方).
+
 ## Supported languages and diagrams
 
 | Diagram | Command | Java | Go | C# | TypeScript | Kotlin | Python | `jvm` | Extra input |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Class | `class` | Tree-sitter syntax analysis, no JDK | Standard `go/ast` | Tree-sitter, no .NET SDK | Tree-sitter TypeScript/TSX, no Node.js | Tree-sitter, no compiler | Tree-sitter, from type annotations | Java and Kotlin together | — |
+| Class | `class` | Tree-sitter syntax analysis, no JDK | Standard `go/ast` | Tree-sitter, no .NET SDK | Tree-sitter TypeScript/TSX, no Node.js | Tree-sitter, no compiler | Tree-sitter; member relations from type annotations, plus inheritance, implementation, and inferred attributes | Java and Kotlin together | — |
 | Package dependencies | `package` | Tree-sitter, no JDK | Standard `go/ast` | Tree-sitter (namespaces) | Tree-sitter; directories are packages | Tree-sitter | Tree-sitter, one node per module | Java and Kotlin together | — |
 | Static sequence | `sequence` | javac semantic analysis, **JDK 17+** | `go/types` over selected local sources | Tree-sitter, no .NET SDK | Tree-sitter over selected sources, no `tsc`/Node.js | Tree-sitter over selected sources, no `kotlinc`/Gradle | Tree-sitter over selected sources, no interpreter/mypy/pyright | — | `--entry` |
 | Single-function activity | `activity` | javac, **JDK 17+** | `go/types` | — | — | — | — | — | `--function` |
@@ -55,6 +71,8 @@ Requirements beyond the umlgen binary:
 - **SVG / PNG output** with local rendering needs a local PlantUML renderer (the explicitly selected server renderer does not): the `plantuml` command, or `PLANTUML_JAR` pointing to `plantuml.jar` (PlantUML has its own Java requirement, separate from the analysis JDK). PlantUML uses Graphviz for most diagram layouts, so install Graphviz too (CI installs `plantuml graphviz`).
 - **Git diffs** need `git` on `PATH`.
 - Prebuilt binaries: Linux amd64 (glibc 2.35+), macOS arm64/amd64, Windows amd64.
+
+Japanese details: [supported versions and requirements](docs/compatibility.md#サポートする版と動作環境), [requirements table](docs/usage.md#v0110の動作環境), and [analysis scope per language](docs/usage.md#現在の解析範囲).
 
 ### C# notes
 
@@ -72,6 +90,8 @@ C# support (`--language csharp`, files `*.cs`) reads source syntax and selected 
 - `#if` conditions, `extern alias`, and generated files such as `*.g.cs` and `*.Designer.cs` are handled as listed in [known limitations](docs/limitations.md#c) (Japanese). Exclude build output such as `bin` and `obj` with `--exclude bin --exclude obj` when it lies inside the target.
 - C# supports [static sequence diagrams](#sequence-activity-and-state-diagrams). `activity` and `state` reject C# with an argument error (exit 2).
 
+Japanese details: [C#](docs/usage.md#c).
+
 ### TypeScript notes
 
 - `.ts` and `.tsx` files are analyzed; `.d.ts`, `.test.ts`, `.spec.ts`, `.test.tsx`, and `.spec.tsx` are skipped (like Go's `_test.go`). `tsconfig.json` or `package.json` selects TypeScript in `--language auto`.
@@ -88,6 +108,8 @@ C# support (`--language csharp`, files `*.cs`) reads source syntax and selected 
 - Comments are omitted from displayed types. Optional function types are shown as `((x: T) => U) | undefined` so the optionality applies to the member rather than the return type. Indexed access types such as `Props["kind"]` are displayed but not evaluated and do not create type relations or declared-type package dependencies.
 - TypeScript supports [static sequence diagrams](#sequence-activity-and-state-diagrams). `activity` and `state` reject TypeScript with an argument error (exit 2).
 
+Japanese details: [TypeScript](docs/usage.md#typescript).
+
 ### Kotlin notes
 
 Kotlin analyses `.kt` files only (`*.kts` build scripts are skipped). `object`, `companion object`, `data class`, and `value class` get stereotypes; `T?` has multiplicity `0..1`. A supertype with a constructor call (`: Base()`) is inheritance, other class supertypes are interfaces unless the class has no primary constructor or is an `expect` class, in which case analysed declarations decide. A Kotlin Multiplatform `expect` declaration and its `actual` declarations merge into one type. In a mixed Java/Kotlin repository, `--language java` or `--language kotlin` analyses one language and types of the other stay unresolved; use `--language jvm` to analyse both together (see [Mixed Java and Kotlin](#mixed-java-and-kotlin---language-jvm)). In package diagrams, imports of top-level functions, properties, and typealiases, of `object` and `companion object` members, and of enum entries depend on the package or type that qualifies them.
@@ -97,6 +119,8 @@ Class diagrams mark sealed classes and interfaces with `<<sealed>>` and abstract
 In Java and Kotlin, a class body also resolves the nested types that its analysed supertypes declare or inherit (`PrimaryKey` in the body of `class Alias : Table()` becomes `Table.PrimaryKey`); a type's own supertype list does not see the nested types it inherits. Kotlin annotations inside a type (`@UnsafeVariance` in `EntityClass<ID, @UnsafeVariance T>`) are left out of the displayed type and its relations. In package diagrams, a public type supplied by a wildcard import of an analysed package is not ambiguous because of a wildcard import outside the analysis (such as `java.util.*`): two wildcard imports supplying one simple name make its use a compile error.
 
 Kotlin supports [static sequence diagrams](#sequence-activity-and-state-diagrams). `activity` and `state` reject Kotlin with an argument error (exit 2).
+
+Japanese details: [Kotlin](docs/usage.md#kotlin).
 
 ### Mixed Java and Kotlin (`--language jvm`)
 
@@ -115,6 +139,8 @@ umlgen package . --language jvm --dependency-source both
 - **Output**: class diagrams carry no language marker. `--explain` shows the language of each evidence (`Kotlin class inheritance: ...`, `Java class inheritance: ...`) and `Language: Java and Kotlin`. Package and component nodes are labelled `jvm / <context>`, so package output of a `java` run and a `jvm` run of one repository is not comparable.
 - **Cache**: each file uses the `java` or `kotlin` cache entry, shared with single-language runs.
 - **Not supported**: sequence, activity, and state diagrams (`--language jvm` exits 2). The sequence error is `sequence diagrams do not support Java and Kotlin sources; supported languages: java, go, csharp, typescript, kotlin, and python`; Kotlin `sequence` treats Java types as external. The activity and state errors list `java and go` as the supported languages. Cross-language constructs that are not modelled are listed in [known limitations](docs/limitations.md#javaとkotlinの混在--language-jvm) (Japanese).
+
+Japanese details: [Mixed Java and Kotlin](docs/usage.md#javaとkotlinの混在--language-jvm).
 
 ## Installation
 
@@ -189,23 +215,7 @@ chmod +x umlgen
 mv umlgen ~/.local/bin/
 ```
 
-## Quick start
-
-```bash
-# Language is detected from go.mod, pom.xml, Gradle files, *.csproj/*.sln, tsconfig.json, package.json, pyproject.toml/setup.py/setup.cfg, or the sources
-umlgen class ./src/main/java -o diagram.puml
-
-# Also render SVG (writes diagram.puml and diagram.svg; needs PlantUML)
-umlgen class ./src/main/java --format svg -o diagram.svg
-
-# Only one type and its neighbors
-umlgen class ./src --focus UserService --depth 2
-
-# Package-level dependencies
-umlgen package ./src/main/java
-```
-
-Options may appear before or after the target. `umlgen <command> --help` lists every flag.
+Japanese details: [installation](docs/usage.md#インストール).
 
 ## Core features
 
@@ -246,6 +256,8 @@ Java types in the default package are resolved only from the default package. A 
 - A CLI `--exclude` replaces the configured `exclude` list.
 - By default `.git`, `.idea`, `.vscode`, `node_modules`, and `vendor` are excluded at any depth. Build outputs `build`, `out`, and `target` are excluded too, unless they sit below a `src` directory (for example `src/main/java/com/acme/adapter/out`). For Go, `_test.go` files are skipped, and, as in the Go toolchain, so are files below `testdata` directories and files or directories below the target whose names start with `_` or `.`. Python files below `__pycache__`, `.venv`, `venv`, and `site-packages` are skipped at any depth (Java and Go files there are kept). To analyze an excluded directory such as Go's `internal/out`, pass it as the target.
 
+Japanese details: [focus and depth](docs/usage.md#大きなプロジェクトを読みやすくする), [package grouping and layout](docs/usage.md#パッケージ表示とレイアウト), [relationship kinds and multiplicity](docs/usage.md#関係の種類と多重度), and [output, exclude, and literal-text rules](docs/usage.md#基本的な使い方).
+
 ### Python
 
 ```bash
@@ -267,6 +279,8 @@ umlgen package . --language python --dependency-source both --external show
 - Python supports [static sequence diagrams](#sequence-activity-and-state-diagrams).
 - `activity`/`state` reject Python with an argument error (exit 2). Other unsupported constructs are listed in [known limitations](docs/limitations.md#python) (Japanese).
 
+Japanese details: [Python](docs/usage.md#python).
+
 ### Package diagrams and cycles
 
 `package` uses packages themselves as nodes and aggregates user → dependency edges.
@@ -285,7 +299,7 @@ umlgen package ./src --focus com.example.service --depth 2 --direction out
 umlgen package ./src --cycles only --format svg --renderer local
 ```
 
-`--dependency-source` is `declared-types` (default), `imports`, or `both`; `--external` is `hide` (default) or `show`; `--cycles` is `off`, `mark` (default), or `only`. Cycles describe the selected source model, not whether the code compiles. Source roots (contexts) in legends and same-name package labels are shown relative to the working directory (such as `.`), so shared diagrams do not reveal local absolute paths. See the [package diagram examples](examples/package-diagrams/README.md) (Japanese).
+`--dependency-source` is `declared-types` (default), `imports`, or `both`; `--external` is `hide` (default) or `show`; `--cycles` is `off`, `mark` (default), or `only`. Cycles describe the selected source model, not whether the code compiles. Source roots (contexts) in legends and same-name package labels are shown relative to the working directory (such as `.`), so shared diagrams do not reveal local absolute paths. See the [package diagram examples](examples/package-diagrams/README.md) (Japanese). Japanese details: [package diagrams](docs/usage.md#パッケージ依存図).
 
 ### Sequence, activity, and state diagrams
 
@@ -322,7 +336,7 @@ umlgen state testdata/state/go --language go \
 - `state` never infers a machine from enums: solid edges come from the YAML, and source assignments appear only as dashed "unknown previous state" candidates.
 - An ambiguous `--entry`/`--function` lists candidates and exits with 2. Both accept a simple name, qualified name, signature, or `context::selector`. A Go `package main` (e.g. a `//go:build ignore` generator named as a target beside its library directory) uses the context `<context>#main`, so same-named declarations stay distinct.
 
-See the [sequence examples](examples/sequence/README.md) (Japanese).
+See the [sequence examples](examples/sequence/README.md) (Japanese). Japanese details: [sequence](docs/usage.md#静的シーケンス図), [activity](docs/usage.md#単一関数アクティビティ図), and [state](docs/usage.md#明示状態遷移図) diagrams.
 
 ### Component and deployment diagrams
 
@@ -359,6 +373,8 @@ components:
 
 `component` never guesses responsibilities from package names; a package matching two components is an error (exit 2). `provides`/`requires` are display contracts and are not auto-connected. `deployment` supports a fixed subset of the Compose Specification and Kubernetes core/apps/batch resources; it shows desired configuration, not observed runtime state, and incomplete topology (for example a Service without a selector) still writes a diagram but exits with 3.
 
+Japanese details: [component diagrams](docs/usage.md#明示コンポーネント図) and [deployment diagrams](docs/usage.md#宣言された配置図).
+
 ### Watch mode
 
 `watch` regenerates class (default) or package diagrams when sources, `go.mod`, TypeScript's `package.json`/`tsconfig.json`, or the configuration change, and publishes only fully successful generations.
@@ -369,7 +385,7 @@ umlgen watch package ./src --dependency-source both --format svg --renderer loca
 umlgen watch class ./src --interval 1s --debounce 300ms --verbose
 ```
 
-`--interval` (default `500ms`) is the polling interval and `--debounce` (default `250ms`) the quiet period after the last change. On parse, config, or render failures the previous `.puml` and image are both kept. Stop with Ctrl+C or SIGTERM (exit 0). Other diagram types and Git diffs cannot be watched.
+`--interval` (default `500ms`) is the polling interval and `--debounce` (default `250ms`) the quiet period after the last change. On parse, config, or render failures the previous `.puml` and image are both kept. Stop with Ctrl+C or SIGTERM (exit 0). Other diagram types and Git diffs cannot be watched. Japanese details: [watch](docs/usage.md#保存に追従するwatch).
 
 ### Parse cache
 
@@ -381,6 +397,8 @@ umlgen class ./src --no-cache   # bypass the cache once
 umlgen cache clean              # delete all umlgen cache entries
 ```
 
+Japanese details: [parse cache](docs/usage.md#解析キャッシュ).
+
 ### Explaining relationships with `--explain`
 
 `--explain` prints, for each drawn relationship, its kind, the resolved target, the field/parameter/method behind it, the 1-based declaration line, and a short source snippet, plus the analysis scope, failures, unresolved references, and known types left outside the diagram. The `.puml` and images are unchanged, and the explanation is printed even with `--quiet`.
@@ -390,7 +408,7 @@ umlgen class ./src --focus UserService --direction out --relations field --expla
 umlgen diff main...HEAD --explain
 ```
 
-The output is human-readable text; there is no stable machine-readable schema yet.
+The output is human-readable text; there is no stable machine-readable schema yet. Japanese details: [reading relationship evidence](docs/usage.md#関係線の根拠を確認する).
 
 ## Git diffs and pull requests
 
@@ -412,6 +430,8 @@ Class diffs color added types green, modified yellow, and deleted red (deleted f
 
 umlgen runs Git without the programs a repository configures: no filesystem monitor, hooks, external diff or textconv, no content filters when comparing the working tree (files under a `filter` driver such as Git LFS are compared as stored and may show as modified), and no lazy fetch of missing objects. In a partial clone, fetch the compared commits' objects first (`git fetch --no-filter --refetch`).
 
+Japanese details: [class diffs](docs/usage.md#git差分からクラス図を生成), [package diffs](docs/usage.md#package差分), and the [PR diff guide](docs/pr-diff.md).
+
 ### Reusable GitHub Actions workflow
 
 Store the class diff and the full head diagram (PlantUML and SVG) as an artifact on every pull request:
@@ -428,7 +448,7 @@ jobs:
 
 The default CLI on `main` is v0.11.0 and supports `java` (default), `go`, `csharp`, `typescript`, `kotlin`, and `python`, and accepts `jvm` for Java and Kotlin together, which needs v0.10.0 or later. If you pin the workflow to `@v0.11.0`, also set `umlgen-version: v0.11.0`, because the workflow at that tag still defaults to the older CLI. Set `umlgen-sha256` to pin the Linux archive when using a non-default CLI version, and prefer a full commit SHA over `@main` for the workflow itself.
 
-A fenced `umlgen` block in the PR description can narrow the diff with `--include`, `--relations`, `--depth`, and `--direction`. Set `body-filters: false` to ignore PR-body filters. Both diagrams use the comparison merge-base's `.umlgen.yaml`, not the PR head's. See the [GitHub Actions guide](docs/github-actions.md) (Japanese) for all inputs, outputs, and fork security notes.
+A fenced `umlgen` block in the PR description can narrow the diff with `--include`, `--relations`, `--depth`, and `--direction`. Set `body-filters: false` to ignore PR-body filters. Both diagrams use the comparison merge-base's `.umlgen.yaml`, not the PR head's. See the [GitHub Actions guide](docs/github-actions.md) (Japanese) for all inputs, outputs, and fork security notes, and the [Japanese summary](docs/usage.md#pull-requestで自動生成).
 
 ## Configuration
 
@@ -465,6 +485,8 @@ The automatically loaded file must be a regular file no larger than 16 MiB. If i
 
 Rendering: the local `plantuml` command and `PLANTUML_JAR` run with `PLANTUML_SECURITY_PROFILE=SANDBOX` unless you set that variable yourself (generated diagrams need no includes or URLs). The server renderer requires an `http`/`https` `server_url`, does not follow redirects, and stores a response only if it is PNG or SVG data. If rendering fails, the `.puml` and any previous image are kept. Replacing an image preserves its existing file permissions.
 
+Japanese details: [configuration file](docs/usage.md#設定ファイル), [automatically loaded configuration](docs/usage.md#自動で読み込まれた設定ファイルの扱い), and [SVG/PNG output](docs/usage.md#svgpng出力).
+
 ## Exit codes
 
 | Code | Meaning |
@@ -491,13 +513,14 @@ Unsupported constructs and known limitations per language and diagram are collec
 
 All detailed documents are in Japanese:
 
-- [Japanese README](README.md) (Japanese): complete reference, including analysis scope and limitations
+- [Japanese README](README.md) (Japanese): the same overview and index
+- [Detailed reference](docs/usage.md) (Japanese): complete reference for every command, the output and configuration rules, and the analysis scope per language
 - [macOS setup guide](docs/macos-setup.md) (Japanese) and [Windows setup guide](docs/windows-setup.md) (Japanese)
 - [PR diff guide](docs/pr-diff.md) (Japanese) and [GitHub Actions integration](docs/github-actions.md) (Japanese)
 - [Architecture: analysis, shared model, and projection](docs/architecture.md) (Japanese)
 - [Performance baseline](docs/performance.md) (Japanese)
 - [Analysis accuracy on real projects](docs/accuracy.md) (Japanese)
-- [Development direction](docs/development-direction.md) (Japanese)
+- [Development direction](docs/development-direction.md) (Japanese), [operating policy and candidates](docs/next-steps.md) (Japanese), and [release and development history](docs/history.md) (Japanese)
 - [Compatibility policy and CLI specification](docs/compatibility.md) (Japanese) and [known limitations](docs/limitations.md) (Japanese)
 - [PR diff demo](examples/order-service/README.md) (Japanese), [package diagram examples](examples/package-diagrams/README.md) (Japanese), [sequence examples](examples/sequence/README.md) (Japanese)
 - [umlgen's own package diagram](docs/diagrams/README.md) (Japanese)

@@ -319,14 +319,25 @@ func TestPythonSequenceSelectionLimitsAndDeadline(t *testing.T) {
 }
 
 // TestPythonSequenceDocumentedSelectorsResolve runs every Python entry
-// selector the READMEs name against the bundled fixture: the entry-format
-// sentence, the entry table of the examples and the --entry of each Python
-// sequence command.
+// selector the detailed reference and the READMEs name against the bundled
+// fixture: the entry-format sentence, the entry table of the examples and the
+// --entry of each Python sequence command. Every document is scanned for
+// commands; only the documents carrying the detailed selector reference must
+// contain the entry-format sentence.
 func TestPythonSequenceDocumentedSelectorsResolve(t *testing.T) {
 	ticks := regexp.MustCompile("`([^`]+)`")
 	entryFlag := regexp.MustCompile(`--entry\s+'?([^\s']+)`)
 	selectors := map[string][]string{}
-	for _, doc := range []string{"README.md", "README.en.md", filepath.Join("examples", "sequence", "README.md")} {
+	for _, document := range []struct {
+		path         string
+		wantSentence bool
+	}{
+		{filepath.Join("docs", "usage.md"), true},
+		{"README.en.md", true},
+		{"README.md", false},
+		{filepath.Join("examples", "sequence", "README.md"), true},
+	} {
+		doc := document.path
 		data, err := os.ReadFile(filepath.Join("..", "..", doc))
 		if err != nil {
 			t.Fatal(err)
@@ -363,7 +374,7 @@ func TestPythonSequenceDocumentedSelectorsResolve(t *testing.T) {
 				previous = selector
 			}
 		}
-		if !sentence {
+		if document.wantSentence && !sentence {
 			t.Fatalf("%s: no Python entry-format sentence found", doc)
 		}
 	}

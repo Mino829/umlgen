@@ -54,7 +54,7 @@
 - Python：
   - 精度ゲート：条件付き・重複した定義、`global`／`nonlocal`による再束縛、`*` import、`globals()`、`Any`・注釈なし・`Optional`／union・型変数、任意のデコレーター、実装のない`@overload`、属性への代入・`setattr`・`__dict__`の変更・`__getattribute__`、メタクラス・`__new__`・証明できないMRO、引数の形が合わない呼び出しと`*`／`**`で展開する引数は未解決として示し、`--explain`の根拠に`precision gate: <種類>: <詳細>`を表示します。
   - `getattr`・動的import・モンキーパッチは展開しません。
-  - 選択外のコードについては静的な前提を置きます（[README](../README.md#静的シーケンス図)を参照）。
+  - 選択外のコードについては静的な前提を置きます（[詳細リファレンス](usage.md#静的シーケンス図)を参照）。
 - class／package専用のフラグ、layout、`--no-cache`、sequenceの差分には対応しません。
 
 ### activity
@@ -159,7 +159,7 @@
 - `*.kts`のビルドスクリプトは解析しない
 - Kotlin Multiplatformのsource setの解決（プラットフォームごとにどの`actual`を使うかの判定）。class／package／componentの宣言解析では、`expect`宣言と各プラットフォームの`actual`宣言を1つの型に統合して表示する。sequenceでは`expect`／`actual`の重複した宣言への呼び出しを展開しない
 - class／package／componentの宣言解析では、次を扱わない（sequenceの制約は[sequence](#sequence)を参照）
-  - 型を省略したプロパティの型は、コンストラクター呼び出し、解析対象の関数・メソッドの明示的な戻り値の型、`by`の委譲先の`getValue`の明示的な戻り値の型からだけ推定する（[README](../README.md#kotlin)）。戻り値の型が曖昧な場合や型パラメーターに依存する場合と、それ以外の型推論（ジェネリック型引数など）は行わない
+  - 型を省略したプロパティの型は、コンストラクター呼び出し、解析対象の関数・メソッドの明示的な戻り値の型、`by`の委譲先の`getValue`の明示的な戻り値の型からだけ推定する（[詳細リファレンス](usage.md#kotlin)）。戻り値の型が曖昧な場合や型パラメーターに依存する場合と、それ以外の型推論（ジェネリック型引数など）は行わない
   - 拡張関数・拡張プロパティのレシーバーへの関係
   - ローカルclass、`object`式、enum定数固有のclass body
   - annotationの用途、コンパイラープラグイン（kapt／KSP、Lombok相当）が生成するメンバー
