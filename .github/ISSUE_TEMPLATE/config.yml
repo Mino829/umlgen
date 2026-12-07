@@ -1,5 +1,8 @@
-blank_issues_enabled: true
+blank_issues_enabled: false
 contact_links:
+  - name: Questions and ideas / 質問・アイデア
+    url: https://github.com/Mino829/umlgen/discussions
+    about: Ask how to use umlgen, share diagrams, or discuss ideas. / 使い方の質問・図の共有・アイデアの相談
   - name: Report a security vulnerability
     url: https://github.com/Mino829/umlgen/security/advisories/new
     about: Please report vulnerabilities privately through a GitHub security advisory instead of a public issue.

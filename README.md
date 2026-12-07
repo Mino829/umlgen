@@ -1367,9 +1367,20 @@ umlgen cache clean
 ### その他の問題
 
 1. `--verbose`オプションで実行して詳細ログを確認
-2. [GitHub Issues](https://github.com/Mino829/umlgen/issues)で報告
+2. 下の「フィードバック・不具合の報告」の窓口で報告
 
+## フィードバック・不具合の報告
 
+umlgenは全6言語のクラス図・シーケンス図などに対応した状態で、利用者のフィードバックをもとに改善を続けています。感想やレビューは短いものでも歓迎します。
+
+- **不具合**：[Bug report](https://github.com/Mino829/umlgen/issues/new?template=bug_report.yml)（異常終了・エラー・ドキュメントと異なる動作）
+- **図の誤り**：[Diagram accuracy](https://github.com/Mino829/umlgen/issues/new?template=diagram_accuracy.yml)（型・関係・呼び出し・多重度の誤りや不足）。小さなソースと`--explain`の出力があると、修正しやすくなります。
+- **機能要望**：[Feature request](https://github.com/Mino829/umlgen/issues/new?template=feature_request.yml)
+- **使ってみた感想・レビュー**：[Feedback](https://github.com/Mino829/umlgen/issues/new?template=feedback.yml)
+- **質問・アイデア・図の共有**：[Discussions](https://github.com/Mino829/umlgen/discussions)
+- **脆弱性**：公開のIssueではなく、[security advisory](https://github.com/Mino829/umlgen/security/advisories/new)で非公開に報告してください（[SECURITY.md](SECURITY.md)）。
+
+秘密情報や公開できないソースコードは貼らないでください。
 
 ## ライセンス
 

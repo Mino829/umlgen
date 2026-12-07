@@ -1,0 +1,83 @@
+name: Diagram accuracy / 図の誤り
+description: A diagram is produced, but a class, relation, call or multiplicity is wrong or missing. / 図は出るが、型・関係・呼び出し・多重度が誤っている・足りない
+title: "[Accuracy] "
+labels: ["bug", "accuracy"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        These reports directly improve the analysis. A small snippet plus the expected line in the diagram is the most useful.
+        この報告は解析の改善に直結します。小さなソースと、図に出てほしい行があると最も助かります。
+        `--explain` output shows why umlgen decided as it did; please include it when the command supports it.
+        `--explain` を付けると判定の根拠が出ます。対応するコマンドでは付けてください。
+  - type: input
+    id: version
+    attributes:
+      label: umlgen version / バージョン
+      placeholder: umlgen version 0.11.0
+    validations:
+      required: true
+  - type: dropdown
+    id: diagram
+    attributes:
+      label: Diagram / 図の種類
+      options:
+        - class
+        - package
+        - component
+        - sequence
+        - activity
+        - state
+        - deployment
+        - diff / PR diff
+    validations:
+      required: true
+  - type: dropdown
+    id: language
+    attributes:
+      label: Source language / 解析した言語
+      options:
+        - Java
+        - Go
+        - C#
+        - TypeScript
+        - Kotlin
+        - Python
+        - jvm (Java + Kotlin)
+        - Compose / Kubernetes YAML
+    validations:
+      required: true
+  - type: textarea
+    id: source
+    attributes:
+      label: Source / ソース
+      description: Minimal code that shows the problem, or a public repository, commit and file path. / 問題が出る最小のコード、または公開リポジトリ・コミット・ファイルパス
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Command / 実行したコマンド
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Generated PlantUML (relevant part) / 生成された PlantUML（該当部分）
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected / 期待する図
+      description: What should be drawn instead, and why (for example, the language rule that applies). / 代わりに描かれるべきものと、その理由（該当する言語仕様など）
+    validations:
+      required: true
+  - type: textarea
+    id: explain
+    attributes:
+      label: --explain output (optional) / --explain の出力（任意）
+      render: text

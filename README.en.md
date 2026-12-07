@@ -491,4 +491,17 @@ All detailed documents are in Japanese:
 
 - License: [MIT](LICENSE). `umlgen licenses` prints it followed by the license and notice texts of the Go runtime and every third-party module statically linked into the binary (also in [`internal/licenses/LICENSES.txt`](internal/licenses/LICENSES.txt)); release archives contain only the executable, so redistributors can ship that output alongside it
 - Security: see the [security policy](SECURITY.md) to report vulnerabilities
-- Contributing: see [CONTRIBUTING.md](CONTRIBUTING.md) (Japanese); bugs and questions go to [GitHub Issues](https://github.com/Mino829/umlgen/issues)
+- Contributing: see [CONTRIBUTING.md](CONTRIBUTING.md) (Japanese)
+
+## Feedback and bug reports
+
+umlgen covers class, sequence, and the other diagrams in all six languages, and is now improved based on user feedback. Short notes and reviews are welcome.
+
+- **Bugs**: [Bug report](https://github.com/Mino829/umlgen/issues/new?template=bug_report.yml) (crashes, errors, behavior that differs from the documentation)
+- **Wrong or missing diagram content**: [Diagram accuracy](https://github.com/Mino829/umlgen/issues/new?template=diagram_accuracy.yml). A small snippet and the `--explain` output make fixes much easier.
+- **Feature requests**: [Feature request](https://github.com/Mino829/umlgen/issues/new?template=feature_request.yml)
+- **Impressions and reviews**: [Feedback](https://github.com/Mino829/umlgen/issues/new?template=feedback.yml)
+- **Questions, ideas, and sharing diagrams**: [Discussions](https://github.com/Mino829/umlgen/discussions)
+- **Vulnerabilities**: report privately through a [security advisory](https://github.com/Mino829/umlgen/security/advisories/new), not a public issue ([SECURITY.md](SECURITY.md))
+
+Please do not paste secrets or confidential source code.

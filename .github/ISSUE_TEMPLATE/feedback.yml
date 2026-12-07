@@ -1,0 +1,68 @@
+name: Feedback / 使ってみた感想・レビュー
+description: Tell us how umlgen worked for you — good or bad. / umlgen を使った感想（良かった点も困った点も）
+title: "[Feedback] "
+labels: ["feedback"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Short notes are welcome. This helps decide what to improve next.
+        短いメモでも歓迎です。次に何を改善するかの判断に使います。
+  - type: dropdown
+    id: purpose
+    attributes:
+      label: What did you use umlgen for? / 使った目的
+      multiple: true
+      options:
+        - Understanding unfamiliar code / 知らないコードを理解する
+        - Learning / 学習・教材
+        - Design or code review / 設計・コードレビュー
+        - PR diagrams in CI / CI での PR 図
+        - Documentation / ドキュメント作成
+        - Other / その他
+    validations:
+      required: true
+  - type: dropdown
+    id: language
+    attributes:
+      label: Languages / 使った言語
+      multiple: true
+      options:
+        - Java
+        - Go
+        - C#
+        - TypeScript
+        - Kotlin
+        - Python
+  - type: dropdown
+    id: diagrams
+    attributes:
+      label: Diagrams / 使った図
+      multiple: true
+      options:
+        - class
+        - package
+        - component
+        - sequence
+        - activity
+        - state
+        - deployment
+        - diff / PR diff
+  - type: textarea
+    id: good
+    attributes:
+      label: What worked well / 良かった点
+  - type: textarea
+    id: hard
+    attributes:
+      label: What was hard or missing / 困った点・足りない点
+    validations:
+      required: true
+  - type: dropdown
+    id: recommend
+    attributes:
+      label: Would you use it again? / また使いたいか
+      options:
+        - Yes / はい
+        - Maybe / たぶん
+        - No / いいえ
