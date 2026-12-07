@@ -9,6 +9,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/Mino829/umlgen/internal/scanner"
 )
 
 func writeBoundaryDefinition(t *testing.T, dir, text string) string {
@@ -132,6 +134,14 @@ func TestLoadDefinitionReadFailureIsNotBoundaryError(t *testing.T) {
 	_, err := LoadDefinition(filepath.Join(t.TempDir(), "missing.yaml"))
 	if !errors.Is(err, os.ErrNotExist) || errors.Is(err, ErrBoundary) {
 		t.Fatalf("read failure misclassified as an invalid boundary: %v", err)
+	}
+}
+
+func TestLoadDefinitionStructureOverBudgetIsBoundaryError(t *testing.T) {
+	text := "version: 1\ncomponents: " + strings.Repeat("[", scanner.MaxManifestDepth) + strings.Repeat("]", scanner.MaxManifestDepth) + "\n"
+	_, err := LoadDefinition(writeBoundaryDefinition(t, t.TempDir(), text))
+	if !errors.Is(err, ErrBoundary) || !errors.Is(err, scanner.ErrYAMLStructure) {
+		t.Fatalf("over-budget boundary: %v", err)
 	}
 }
 

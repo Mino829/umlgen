@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -22,12 +23,19 @@ func decode(path, format string) ([]*yaml.Node, Origin, error) {
 	if err != nil {
 		return nil, Origin{}, fmt.Errorf("%w: invalid input path", ErrInput)
 	}
-	content, err := scanner.ReadManifest(absolute)
+	content, documents, err := scanner.ReadManifest(absolute)
+	if errors.Is(err, scanner.ErrYAMLStructure) {
+		return nil, Origin{}, fmt.Errorf("%w: %q: %w", ErrInput, absolute, err)
+	}
 	if err != nil {
 		return nil, Origin{}, fmt.Errorf("read deployment input %q: %w", absolute, err)
 	}
 	hash := sha256.Sum256(content)
 	source := Origin{File: absolute, Hash: hex.EncodeToString(hash[:]), Format: format}
+	// Excess documents, empty ones included, are rejected before any is decoded.
+	if documents > maxYAMLDocuments {
+		return nil, source, fmt.Errorf("%w: more than %d YAML documents", ErrInput, maxYAMLDocuments)
+	}
 	decoder := yaml.NewDecoder(bytes.NewReader(content))
 	var docs []*yaml.Node
 	budget := yamlBudget{nodes: maxYAMLNodes}
@@ -39,9 +47,6 @@ func decode(path, format string) ([]*yaml.Node, Origin, error) {
 		}
 		if err != nil {
 			return nil, source, fmt.Errorf("%w: malformed YAML; input values suppressed", ErrInput)
-		}
-		if len(docs) == maxYAMLDocuments {
-			return nil, source, fmt.Errorf("%w: more than %d YAML documents", ErrInput, maxYAMLDocuments)
 		}
 		if len(doc.Content) == 0 || doc.Content[0].Tag == "!!null" {
 			docs = append(docs, nil)
@@ -60,10 +65,12 @@ func decode(path, format string) ([]*yaml.Node, Origin, error) {
 
 // One input file's YAML is bounded in documents, nodes (across all its
 // documents) and nesting depth, beyond the byte limit of its read.
+// scanner.ReadManifest already rejects input that could exceed the node or
+// depth budget before it is decoded, and counts the documents to decode.
 const (
 	maxYAMLDocuments = 10_000
-	maxYAMLNodes     = 1_000_000
-	maxYAMLDepth     = 128
+	maxYAMLNodes     = scanner.MaxManifestNodes
+	maxYAMLDepth     = scanner.MaxManifestDepth
 )
 
 type yamlBudget struct{ nodes int }
@@ -93,6 +100,10 @@ func (b *yamlBudget) validate(n *yaml.Node, depth int) error {
 		return invalid(n, "YAML merge keys are unsupported")
 	default:
 		return invalid(n, "custom YAML tags are unsupported")
+	}
+	// The children's budget is checked before the duplicate-key set is sized.
+	if len(n.Content) > b.nodes {
+		return invalid(n, fmt.Sprintf("YAML has more than %d nodes", maxYAMLNodes))
 	}
 	if n.Kind == yaml.MappingNode {
 		type scalarKey struct{ tag, value string }

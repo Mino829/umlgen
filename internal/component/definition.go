@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -21,7 +22,10 @@ import (
 // source packages; context ownership is decided by Project from captured metadata.
 func LoadDefinition(path string) (Definition, error) {
 	var zero Definition
-	content, err := scanner.ReadManifest(path)
+	content, documents, err := scanner.ReadManifest(path)
+	if errors.Is(err, scanner.ErrYAMLStructure) {
+		return zero, fmt.Errorf("%w: %w", ErrBoundary, err)
+	}
 	if err != nil {
 		return zero, fmt.Errorf("read component boundary: %w", err)
 	}
@@ -29,6 +33,11 @@ func LoadDefinition(path string) (Definition, error) {
 	var document yaml.Node
 	if err := decoder.Decode(&document); err != nil {
 		return zero, fmt.Errorf("%w: %v", ErrBoundary, err)
+	}
+	// A second document is rejected before it is decoded; the decode below
+	// still rejects trailing content that starts none.
+	if documents > 1 {
+		return zero, fmt.Errorf("%w: expected exactly one YAML document", ErrBoundary)
 	}
 	var extra yaml.Node
 	if err := decoder.Decode(&extra); err != io.EOF {
