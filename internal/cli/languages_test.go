@@ -84,7 +84,8 @@ func TestSemanticLanguageHelp(t *testing.T) {
 				t.Fatalf("--help: code=%d err=%v", result.code, result.err)
 			}
 			for line := range strings.SplitSeq(result.stdout, "\n") {
-				if choices, ok := strings.CutPrefix(strings.TrimSpace(line), "--language string "); ok {
+				if description, ok := strings.CutPrefix(strings.TrimSpace(line), "--language string "); ok {
+					choices, _, _ := strings.Cut(description, " (YAML:")
 					if got := strings.TrimSpace(choices); got != want {
 						t.Errorf("--language choices = %q, want %q", got, want)
 					}

@@ -402,6 +402,61 @@ func TestCompatibilityDocConfigKeys(t *testing.T) {
 	}
 }
 
+func TestCompatibilityDocDiagramHelpConfigAlternatives(t *testing.T) {
+	configRows := docTableRows(docSection(t, "docs/compatibility.md", compatibilityDoc(t), "設定ファイルのキー"))
+	for _, tc := range []struct{ command, input string }{
+		{"sequence", "entry"},
+		{"activity", "function"},
+		{"state", "state_config"},
+		{"component", "boundary_config"},
+		{"deployment", "manifest"},
+	} {
+		t.Run(tc.command, func(t *testing.T) {
+			prefix := "diagrams." + tc.command + "."
+			flag := "--" + strings.ReplaceAll(tc.input, "_", "-")
+			key := prefix + tc.input
+			help := helpText(t, tc.command)
+			_, usage, _ := strings.Cut(help, "Usage:\n")
+			synopsis, notes, _ := strings.Cut(usage, "\n\n")
+			notes, _, _ = strings.Cut(notes, "\n\n")
+			if !strings.Contains(synopsis, "umlgen "+tc.command+" ") || strings.Contains(synopsis, flag) {
+				t.Errorf("usage should show how to invoke the command without %s: %q", flag, synopsis)
+			}
+			if !strings.Contains(notes, flag) || !strings.Contains(notes, key) || !strings.Contains(notes, ".umlgen.yaml") {
+				t.Errorf("usage should show %s and YAML key %s as alternatives: %q", flag, key, notes)
+			}
+
+			keys := map[string]string{
+				"--output": "output.file", "--format": "output.format",
+				"--renderer": "renderer.type", "--server-url": "renderer.server_url", "--render-timeout": "renderer.timeout",
+			}
+			if tc.command != "deployment" {
+				keys["--language"], keys["--exclude"] = "language", "exclude"
+			}
+			for _, row := range configRows {
+				key := docFirstCodeSpan(row[0])
+				if name, ok := strings.CutPrefix(key, prefix); ok {
+					if key == "diagrams.state.field" {
+						name = "state-field"
+					}
+					keys["--"+strings.ReplaceAll(name, "_", "-")] = key
+				}
+			}
+			options := map[string]string{}
+			for line := range strings.SplitSeq(help, "\n") {
+				if line = strings.TrimSpace(line); strings.HasPrefix(line, "-") {
+					options[docHelpFlag.FindString(line)] = line
+				}
+			}
+			for flag, key := range keys {
+				if line := options[flag]; !strings.Contains(line, key) || strings.Contains(line, "(required)") {
+					t.Errorf("%s should list YAML key %s without requiring the flag: %q", flag, key, line)
+				}
+			}
+		})
+	}
+}
+
 // sampleKeys lists the dotted keys of a YAML mapping, descending into nested
 // mappings unless the key is itself a configuration key (layout.skinparams).
 func sampleKeys(prefix string, node *yaml.Node, keys, found map[string]bool) {

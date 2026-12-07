@@ -156,24 +156,27 @@ func printStateHelp(w io.Writer) {
 	fmt.Fprint(w, `Draw an explicitly defined state machine and separate source assignment candidates.
 
 Usage:
-  umlgen state [target] --state-config <machine.yaml> [flags]
+  umlgen state [target] [flags]
+
+Specify the machine definition with --state-config or set diagrams.state.state_config
+in .umlgen.yaml. Specify the type and field in the definition, configuration, or flags.
 
 Flags:
-      --state-config string       strict version: 1 machine YAML; never executed
-      --type string               override unique type name, qualified name or context::name
-      --state-field string        override explicitly selected direct state field
-      --language string           `+semanticLanguageChoices("state")+`
-      --max-nodes int             hard CFG cap per candidate-containing function (default 500)
-      --java-release int          Java release >=17 (default 17); Java only
-      --analysis-timeout duration analysis deadline (default 30s; cooperative for Go)
-      --exclude string            replace configured excludes (repeatable)
+      --state-config string       strict version: 1 machine YAML; never executed (YAML: diagrams.state.state_config)
+      --type string               override unique type name, qualified name or context::name (YAML: diagrams.state.type)
+      --state-field string        override explicitly selected direct state field (YAML: diagrams.state.field)
+      --language string           `+semanticLanguageChoices("state")+` (YAML: language)
+      --max-nodes int             hard CFG cap per candidate-containing function (default 500) (YAML: diagrams.state.max_nodes)
+      --java-release int          Java release >=17 (default 17); Java only (YAML: diagrams.state.java_release)
+      --analysis-timeout duration analysis deadline (default 30s; cooperative for Go) (YAML: diagrams.state.analysis_timeout)
+      --exclude string            replace configured excludes (repeatable) (YAML: exclude)
       --explain                   configured provenance, source writes, guards, CFG coverage
-  -o, --output string             output file (default state-diagram.puml)
-  -f, --format string             plantuml, svg, or png
+  -o, --output string             output file (default state-diagram.puml) (YAML: output.file)
+  -f, --format string             plantuml, svg, or png (YAML: output.format)
       --title string              safe diagram title
-      --renderer string           auto, local, jar, or server
-      --server-url string         URL only for explicitly selected server renderer
-      --render-timeout duration   rendering timeout (default 30s; 0 disables timeout)
+      --renderer string           auto, local, jar, or server (YAML: renderer.type)
+      --server-url string         URL only for explicitly selected server renderer (YAML: renderer.server_url)
+      --render-timeout duration   rendering timeout (default 30s; 0 disables timeout) (YAML: renderer.timeout)
       --config string             shared YAML configuration file
   -q, --quiet                     suppress progress, not explanations
   -v, --verbose                   verbose source progress
