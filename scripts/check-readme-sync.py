@@ -2,7 +2,8 @@
 """Check that README.md and README.en.md stay consistent with the CLI and each other.
 
 - Every --long-flag in a umlgen command inside a fenced code block of either
-  README must appear in the help of the command it is passed to.
+  README or of docs/usage.md (the detailed reference the Japanese README
+  links to) must appear in the help of the command it is passed to.
 - The exit codes listed in both READMEs' exit-code tables must match.
 - Relative links in README.en.md must point to existing files.
 """
@@ -15,6 +16,7 @@ import subprocess
 import sys
 
 READMES = ("README.md", "README.en.md")
+FLAG_DOCS = READMES + ("docs/usage.md",)
 # diff and watch accept the class and package flags, as their help states.
 INHERITED = {"diff": ("class", "package"), "watch": ("class", "package")}
 # Known README.md drift: (README, command, flag). Keep empty unless a mismatch
@@ -93,7 +95,7 @@ def invocations(line):
 def check_flags(root, flags):
     any_flags = set().union(*flags.values())
     problems = []
-    for readme in READMES:
+    for readme in FLAG_DOCS:
         for number, line in code_blocks((root / readme).read_text(encoding="utf-8")):
             args = invocations(line)
             if args is None:
@@ -160,7 +162,7 @@ def main():
     if problems:
         print("\n".join(problems), file=sys.stderr)
         return 1
-    print(f"README sync OK: flags in {', '.join(READMES)}; exit codes {english}; README.en.md links")
+    print(f"README sync OK: flags in {', '.join(FLAG_DOCS)}; exit codes {english}; README.en.md links")
     return 0
 
 

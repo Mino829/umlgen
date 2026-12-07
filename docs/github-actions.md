@@ -201,4 +201,4 @@ python3 scripts/smoke-release.py --binary /tmp/umlgen-rc-install/umlgen \
   --version 0.6.0-rc.1 --work-dir /tmp/umlgen-rc-smoke
 ```
 
-smokeのwork directoryは空の新しい場所を指定します。意味解析にはフルJDK 17以上、Git差分にはGitが必要です。公開の判断・タグ作成は別途承認し、[v0.6.0の公開前受入条件の記録](next-steps.md#公開前の受入条件履歴)を参考に対象版の条件を確認してください。
+smokeのwork directoryは空の新しい場所を指定します。意味解析にはフルJDK 17以上、Git差分にはGitが必要です。公開の判断・タグ作成は別途承認し、[v0.6.0の公開前受入条件の記録](history.md#公開前の受入条件履歴)を参考に対象版の条件を確認してください。

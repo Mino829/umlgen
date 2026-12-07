@@ -53,7 +53,7 @@ review-scope.json
 
 ### ローカル CLI
 
-[README のインストール手順](../README.md#インストール)に従って `umlgen` をインストールします。
+[インストール手順](usage.md#インストール)に従って `umlgen` をインストールします。
 
 ```bash
 # 直前のコミットとの差分
@@ -301,7 +301,7 @@ note "No displayable changed types in the selected range" as NoChanges
 - generic 型パラメータと境界の完全な型解析
 - sealed 型の `permits` 一覧からの関係推論
 
-詳細は [README の「現在の解析範囲」](../README.md#現在の解析範囲)を参照してください。
+詳細は [詳細リファレンスの「現在の解析範囲」](usage.md#現在の解析範囲)を参照してください。
 
 ## トラブルシューティング
 

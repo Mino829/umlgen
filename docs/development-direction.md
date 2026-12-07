@@ -70,7 +70,7 @@ Issue #14のclass／package向け`watch`を後続ブランチで実装した。J
 
 parse／設定／renderer失敗時は前回成功したPlantUMLと画像を保持し、入力の修正で再開する。stage内で生成後に入力を再確認し、未公開のまま観測が失敗した世代も復帰後に取りこぼさない。Ctrl+Cはrendererをキャンセルしてstageを片付ける。原子的なfile単位置換と途中失敗rollbackであり、複数file readerへの一括transactionではない。
 
-実CLIでGoの連続保存集約・同mtime置換・追加rename削除・config scope／output変更・module更新・空図、Java packageの実PNG・cache・部分parse／renderer失敗時の両成果物保持・描画中のSIGINTを確認した。内部レビューのauto空scope・未作成出力alias・新規fileのumask・config復帰時の未公開世代を失敗前／成功後で修正した。`go test ./...`（27 package）・vet・build・actionlint成功、追加CIの実watch起動／更新／削除／終了scriptもmacOSで実行済み。当時の確認には配布リリース・GUI・他図種watch・任意command hookを含めない。利用方法は[README](../README.md#保存に追従するwatch)を参照。
+実CLIでGoの連続保存集約・同mtime置換・追加rename削除・config scope／output変更・module更新・空図、Java packageの実PNG・cache・部分parse／renderer失敗時の両成果物保持・描画中のSIGINTを確認した。内部レビューのauto空scope・未作成出力alias・新規fileのumask・config復帰時の未公開世代を失敗前／成功後で修正した。`go test ./...`（27 package）・vet・build・actionlint成功、追加CIの実watch起動／更新／削除／終了scriptもmacOSで実行済み。当時の確認には配布リリース・GUI・他図種watch・任意command hookを含めない。利用方法は[詳細リファレンス](usage.md#保存に追従するwatch)を参照。
 
 
 ## 第一の開発単位の実装状況
@@ -133,7 +133,7 @@ PR本文の記述例:
 - 現行の`diff`は`--focus`と併用できない。特定型を中心に見る指定は全体図の`class --focus`用として分ける。本文から任意の`class`／`diff`コマンドを実行する設計にはしない。
 - 本文フィルタは差分図だけへ適用する。全体図は従来どおりheadの全体文脈で、repository設定は有効。二つを同じレビュー条件の図として扱わない。
 - `.github/workflows/umlgen-review-filters.yml`はcheckoutせず、固定されたinline JavaScriptでevent JSONを解析する。検証済みJSONを生成jobへ渡し、NUL区切りの配列からCLIを起動する。実行scriptをPRの作業ツリーから読み込まない。
-- Java変更のみを検知し、現在の既定CLIは公開版`v0.6.0`。Goや他図種はこのレビュー導線へ混在させない。type-less変更・全削除・解析失敗の既存経路は維持する。
+- 実装当時（v0.6.0）の制約：Java変更のみを検知し、既定CLIは公開版`v0.6.0`だった。Goや他図種はこのレビュー導線へ混在させなかった。現在の対応言語と既定CLIは[GitHub Actions連携](github-actions.md)を参照。type-less変更・全削除・解析失敗の既存経路は維持する。
 - 利用者は対応workflowのcommitを選び、callerの`pull_request.types`に`edited`を含める必要がある。旧workflowや通常のCLIがPR本文を自動解析するわけではない。詳しい構文・上限は[GitHub Actions](github-actions.md#pr本文でレビュー範囲を指定する)を参照。
 
 ### 受入確認

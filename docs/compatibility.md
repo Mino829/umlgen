@@ -1,6 +1,6 @@
 # 互換性ポリシーとCLI仕様
 
-v1.0.0で安定させる範囲（互換性を約束する範囲）と、マイナー版で変わり得るものをまとめます。ここに書く内容は、現在の実装と[README](../README.md)に書かれている動作だけです。言語・図ごとの未対応と制約は[既知の制約](limitations.md)を参照してください。
+v1.0.0で安定させる範囲（互換性を約束する範囲）と、マイナー版で変わり得るものをまとめます。ここに書く内容は、現在の実装と[README](../README.md)・[詳細リファレンス](usage.md)に書かれている動作だけです。言語・図ごとの未対応と制約は[既知の制約](limitations.md)を参照してください。
 
 コマンドとフラグ、終了コード、`.umlgen.yaml`のキー、生成物の目印の行、再利用workflowの入力の一覧は、`go test ./internal/cli`（`TestCompatibilityDoc*`）が実装と照合します。
 
@@ -147,7 +147,7 @@ umlgenが書く`.puml`は、`@startuml`の次の行に次のコメントを持�
 | `diagrams.deployment.boundary_config` | 境界定義YAMLのパス |
 | `diagrams.deployment.mapping_config` | 対応定義YAMLのパス |
 
-自動で読み込まれた`.umlgen.yaml`の制限（パスはリポジトリ内に限る、`renderer.type: server`は明示しない限り使わない）は[README](../README.md#自動で読み込まれた設定ファイルの扱い)のとおりです。
+自動で読み込まれた`.umlgen.yaml`の制限（パスはリポジトリ内に限る、`renderer.type: server`は明示しない限り使わない）は[詳細リファレンス](usage.md#自動で読み込まれた設定ファイルの扱い)のとおりです。
 
 ### 再利用workflowの入力
 
