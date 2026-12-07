@@ -1099,6 +1099,23 @@ git push origin v0.2.0
 
 言語ごと・図ごとの未対応と制約は[既知の制約](docs/limitations.md)にまとめています。
 
+### 言語と図の対応表
+
+`--language`ごとに生成できる図です（✓は対応、—は未対応）。リリース前のE2Eスモーク（`scripts/e2e-smoke.py`）はこの表を読み、ビルドしたバイナリで全組み合わせを実行します。表と実装がずれるとスモークが失敗します。
+
+| 図 | `java` | `go` | `csharp` | `typescript` | `kotlin` | `python` | `jvm` |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `class` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `package` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `component` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `sequence` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — |
+| `activity` | ✓ | ✓ | — | — | — | — | — |
+| `state` | ✓ | ✓ | — | — | — | — | — |
+| `diff`（class） | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `diff --diagram package` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+
+`deployment`はソースを解析せず、言語に依存しません（Compose／Kubernetesのmanifest）。未対応（—）の組み合わせは図を書き出さずに終了コード2で止まり、`<図> diagrams do not support <言語> sources; supported languages: <対応言語>`を表示します。`<言語>`は`C#`・`TypeScript`・`Kotlin`・`Python`・`Java and Kotlin`などの表示名、`<対応言語>`はその図に対応する言語を表の列順に並べたもの（`java and go`など）です。
+
 ### Java
 
 Javaの宣言構文はTree-sitterの構文木から取得します。特定のフレームワークやビルドツールに依存せず、一般的なJavaソースからクラス図を生成することを基本方針としています。明示的import、ワイルドカードimport、同一パッケージ、入れ子型（解析した親型から継承した入れ子型を含む）を使ってプロジェクト内の型を解決します。package図では、解析したpackageのワイルドカードimportが提供するpublicな型は、解析対象外のワイルドカードimport（`java.util.*`など）が並んでいても曖昧にしません。同じ単純名を2つのワイルドカードimportが提供すると、その名前の使用はコンパイルエラーになるためです。

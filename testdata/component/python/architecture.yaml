@@ -1,0 +1,10 @@
+version: 1
+components:
+  - name: Service
+    match:
+      - language: python
+        package_prefix: shop.service
+  - name: Domain
+    match:
+      - language: python
+        package_prefix: shop.domain
