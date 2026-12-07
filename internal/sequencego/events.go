@@ -124,18 +124,7 @@ func (b builder) call(call *ast.CallExpr, kind sequence.Kind) []sequence.Event {
 		return events
 	}
 	ev := b.event(kind, call, b.text(call.Fun))
-	base := unparen(call.Fun)
-	for {
-		switch e := base.(type) {
-		case *ast.IndexExpr:
-			base = unparen(e.X)
-			continue
-		case *ast.IndexListExpr:
-			base = unparen(e.X)
-			continue
-		}
-		break
-	}
+	base := callBase(call.Fun)
 	var obj types.Object
 	var selection *types.Selection
 	switch fun := base.(type) {
@@ -191,6 +180,16 @@ func (b builder) call(call *ast.CallExpr, kind sequence.Kind) []sequence.Event {
 				ev.Label = b.text(call.Fun)
 			}
 			if ev.Dispatch == "" {
+				if label, ok := b.a.unloadedCall(b.pkg, call); ok {
+					ev.Dispatch = "external"
+					ev.Label = label
+					if label == "" {
+						ev.Label = b.text(call.Fun)
+					}
+					ev.Evidence = "callee belongs to an import outside the selected sources"
+				}
+			}
+			if ev.Dispatch == "" {
 				ev.Dispatch = "unresolved"
 				ev.Label = b.text(call.Fun) + " (unresolved binding)"
 				b.a.diagnostic("unresolved-call", "Call has no reliable semantic binding", call, true)
@@ -198,6 +197,146 @@ func (b builder) call(call *ast.CallExpr, kind sequence.Kind) []sequence.Event {
 		}
 	}
 	return append(events, ev)
+}
+
+// callBase strips parentheses and type arguments from a callee expression.
+func callBase(fun ast.Expr) ast.Expr {
+	base := unparen(fun)
+	for {
+		switch e := base.(type) {
+		case *ast.IndexExpr:
+			base = unparen(e.X)
+			continue
+		case *ast.IndexListExpr:
+			base = unparen(e.X)
+			continue
+		}
+		return base
+	}
+}
+
+// unloadedCall reports whether a call without a semantic binding calls into
+// an import outside the selection, and its package-qualified label when the
+// import is known ("" otherwise). The sequence and activity projections share
+// this classification.
+func (a *analyzer) unloadedCall(pkg *sourcePackage, call *ast.CallExpr) (string, bool) {
+	if len(a.unloaded) == 0 {
+		return "", false
+	}
+	base := callBase(call.Fun)
+	var obj types.Object
+	switch fun := base.(type) {
+	case *ast.Ident:
+		obj = pkg.info.Uses[fun]
+	case *ast.SelectorExpr:
+		if selection := pkg.info.Selections[fun]; selection != nil {
+			obj = selection.Obj()
+		} else {
+			obj = pkg.info.Uses[fun.Sel]
+		}
+	case *ast.FuncLit:
+		return "", false
+	}
+	switch obj.(type) {
+	case *types.Builtin, *types.Func:
+		return "", false
+	}
+	if typ := pkg.info.TypeOf(call.Fun); typ != nil {
+		if _, ok := typ.Underlying().(*types.Signature); ok {
+			return "", false
+		}
+		if _, ok := typ.(*types.TypeParam); ok {
+			return "", false
+		}
+	}
+	if !a.unloadedExpr(pkg, base) {
+		return "", false
+	}
+	switch fun := base.(type) {
+	case *ast.Ident:
+		if f, ok := a.foreign[fun]; ok && f.dot && len(f.paths) == 1 {
+			return f.paths[0] + "." + fun.Name, true
+		}
+	case *ast.SelectorExpr:
+		if ident, ok := unparen(fun.X).(*ast.Ident); ok {
+			if name, ok := pkg.info.Uses[ident].(*types.PkgName); ok {
+				return name.Imported().Path() + "." + fun.Sel.Name, true
+			}
+			// A dot-imported value keeps its receiver; a qualifier names
+			// the package.
+			if f, ok := a.foreign[ident]; ok && len(f.paths) == 1 {
+				if f.dot {
+					return f.paths[0] + "." + ident.Name + "." + fun.Sel.Name, true
+				}
+				return f.paths[0] + "." + fun.Sel.Name, true
+			}
+		}
+	}
+	return "", true
+}
+
+// unloadedExpr reports whether a callee without a binding comes from an
+// import outside the selection: it names that package, a name accepted as
+// one of its references, a value whose type go/types could not complete
+// because of it, or an exported member promoted through an embedded type of
+// it. Such operands carry no type error of their own; a genuine error
+// elsewhere is still reported.
+func (a *analyzer) unloadedExpr(pkg *sourcePackage, fun ast.Expr) bool {
+	found := false
+	ast.Inspect(fun, func(n ast.Node) bool {
+		if found {
+			return false
+		}
+		switch n := n.(type) {
+		case *ast.FuncLit:
+			return false
+		case *ast.SelectorExpr:
+			found = pkg.info.Selections[n] == nil && pkg.info.Uses[n.Sel] == nil && ast.IsExported(n.Sel.Name) && hasUnloadedEmbedding(pkg.info.TypeOf(n.X))
+		case *ast.Ident:
+			if _, ok := a.foreign[n]; ok {
+				found = true
+				break
+			}
+			switch obj := pkg.info.Uses[n].(type) {
+			case nil, *types.Builtin, *types.Label:
+			case *types.PkgName:
+				_, found = a.unloaded[obj.Imported().Path()]
+			default:
+				found = invalidType(obj.Type())
+			}
+		}
+		return !found
+	})
+	return found
+}
+
+// invalidType reports whether t is, or directly carries, the invalid type
+// go/types assigns to names from an unloaded package.
+func invalidType(t types.Type) bool {
+	switch t := types.Unalias(t).(type) {
+	case *types.Basic:
+		return t.Kind() == types.Invalid
+	case *types.Named:
+		u, ok := t.Underlying().(*types.Basic)
+		return ok && u.Kind() == types.Invalid
+	case *types.Pointer:
+		return invalidType(t.Elem())
+	case *types.Slice:
+		return invalidType(t.Elem())
+	case *types.Array:
+		return invalidType(t.Elem())
+	case *types.Chan:
+		return invalidType(t.Elem())
+	case *types.Map:
+		return invalidType(t.Key()) || invalidType(t.Elem())
+	case *types.Signature:
+		for i := 0; i < t.Results().Len(); i++ {
+			if invalidType(t.Results().At(i).Type()) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // dispatchInterface returns the interface whose dynamic value receives a

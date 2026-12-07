@@ -378,7 +378,7 @@ func TestActivitySelectedSourcesOnlyAndFixture(t *testing.T) {
 	}
 	found := false
 	for _, d := range g.Diagnostics {
-		found = found || strings.Contains(d.Message, "external source loading disabled")
+		found = found || d.Code == "unloaded-import" && strings.Contains(d.Message, "unselected.invalid/no-download") && !d.Error
 	}
 	if !found {
 		t.Error("selected-source importer boundary was lost")
@@ -545,10 +545,10 @@ func Run(b []byte) { s := string(b); n := Name(string(load())); _, _ = s, n }`)
 }
 
 func TestActivitySelectsMainPackageBesideLibraryByID(t *testing.T) {
-	sources := selected(t, map[string]string{
+	sources := namedTargets(selected(t, map[string]string{
 		"lib/lib.go": "package lib\nfunc libOnly() {}\nfunc helper() { libOnly() }\n",
 		"lib/gen.go": "//go:build ignore\n\npackage main\nfunc genOnly() {}\nfunc helper() { genOnly() }\nfunc main() {}\n",
-	})
+	}), "lib/gen.go")
 	root := sources[0].Root
 	for context, callee := range map[string]string{root: "libOnly()", root + "#main": "genOnly()"} {
 		id := context + "::example.test/app/lib.helper()"
@@ -561,4 +561,19 @@ func TestActivitySelectsMainPackageBesideLibraryByID(t *testing.T) {
 		}
 		activityNode(t, g, "action", callee)
 	}
+}
+
+func TestActivityMarksExternalDeferAndGoCalls(t *testing.T) {
+	g := activityFor(t, `import "net/http"
+func local() {}
+func Run(c *http.Client) {
+	resp, _ := c.Get("http://example.test")
+	defer resp.Body.Close()
+	go c.CloseIdleConnections()
+	defer local()
+}
+`)
+	activityNode(t, g, "unsupported", "defer/recover transfer is not modeled: external: defer resp.Body.Close()")
+	activityNode(t, g, "unsupported", "goroutine execution is not modeled: external: go c.CloseIdleConnections()")
+	activityNode(t, g, "unsupported", "defer/recover transfer is not modeled: defer local()")
 }

@@ -16,6 +16,9 @@ type Source struct {
 	References []string
 	// Imports are global imports Compilation receives from project metadata.
 	Imports []model.Import
+	// Named reports that the file itself, not a directory containing it, was
+	// a target. Go keeps named files regardless of build constraints.
+	Named bool
 }
 
 type File struct {

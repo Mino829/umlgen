@@ -83,6 +83,96 @@ func TestIncompleteAnalysisOutranksRenderFailure(t *testing.T) {
 	}
 }
 
+func TestGoUnloadedImportsAreNotIncompleteAnalysis(t *testing.T) {
+	root := t.TempDir()
+	definition := stateFixture(t, "go", root)
+	packageCLIWrite(t, filepath.Join(root, "serve.go"), `package connection
+import (
+	"context"
+	"fmt"
+	"net/http"
+
+	"github.com/acme/kit"
+	"github.com/charmbracelet/bubbletea"
+	. "strings"
+)
+// Writer promotes the methods of an unloaded standard-library interface.
+type Writer interface{ http.ResponseWriter }
+func (c *Connection) Serve(ctx context.Context, client *http.Client, log kit.Logger, w Writer) error {
+	resp, err := client.Get("http://example.test")
+	if err != nil {
+		return fmt.Errorf("get: %w", err)
+	}
+	defer resp.Body.Close()
+	select {
+	case <-ctx.Done():
+		c.phase = Closed
+		return ctx.Err()
+	default:
+	}
+	log.Info("served")
+	w.Header().Set("X-Served", ToUpper("yes"))
+	_ = tea.NewProgram(nil)
+	c.phase = Open
+	return nil
+}
+`)
+	// Build variants declare the same names; only the default build's file
+	// is selected.
+	packageCLIWrite(t, filepath.Join(root, "codec.go"), "//go:build !fast\n\npackage connection\nfunc codec() {}\n")
+	packageCLIWrite(t, filepath.Join(root, "codec_fast.go"), "//go:build fast\n\npackage connection\nfunc codec() {}\n")
+	runs := func(t *testing.T) (map[string]packageCLIResult, string, string) {
+		dir := t.TempDir()
+		sequence, activity := filepath.Join(dir, "sequence.puml"), filepath.Join(dir, "activity.puml")
+		return map[string]packageCLIResult{
+			"sequence": packageCLIRun("sequence", root, "--language", "go", "--entry", "Serve", "--explain", "-o", sequence),
+			"activity": packageCLIRun("activity", root, "--language", "go", "--function", "Serve", "--explain", "-o", activity),
+			"state":    packageCLIRun("state", root, "--language", "go", "--state-config", definition, "--explain", "-o", filepath.Join(dir, "state.puml")),
+		}, sequence, activity
+	}
+	t.Run("standard library and external modules", func(t *testing.T) {
+		results, sequence, activity := runs(t)
+		for command, result := range results {
+			if result.code != exitOK || result.err != nil || strings.Count(result.stderr, "unloaded-import") > 1 {
+				t.Errorf("%s: code=%d err=%v stderr=%s", command, result.code, result.err, result.stderr)
+			}
+			var boundaries []string
+			for _, line := range strings.Split(result.stdout, "\n") {
+				if strings.Contains(line, "[unloaded-import]") {
+					boundaries = append(boundaries, line)
+				}
+			}
+			if len(boundaries) != 1 || !strings.Contains(boundaries[0], "net/http") || !strings.Contains(boundaries[0], "github.com/acme/kit") || !strings.Contains(boundaries[0], "github.com/charmbracelet/bubbletea") {
+				t.Errorf("%s: --explain does not list the unloaded imports once: %q\n%s", command, boundaries, result.stdout)
+			}
+			if !strings.Contains(result.stdout, "[build-constraints]: Excluded by build constraints") || !strings.Contains(result.stdout, ": 1 file: codec_fast.go") {
+				t.Errorf("%s: --explain does not report the excluded build variant:\n%s", command, result.stdout)
+			}
+		}
+		diagram := packageCLIRead(t, sequence)
+		for _, call := range []string{"fmt<U+002E>Errorf", "client<U+002E>Get", "w<U+002E>Header<U+0028><U+0029><U+002E>Set", "strings<U+002E>ToUpper", "github<U+002E>com<U+002F>charmbracelet<U+002F>bubbletea<U+002E>NewProgram"} {
+			if !strings.Contains(diagram, `"external<U+003A> `+call+`"`) {
+				t.Errorf("unloaded-import call %s not drawn as external:\n%s", call, diagram)
+			}
+		}
+		if strings.Contains(diagram, "unresolved<U+003A>") {
+			t.Errorf("unloaded-import call left unresolved:\n%s", diagram)
+		}
+		if diagram := packageCLIRead(t, activity); !strings.Contains(diagram, `"action<U+003A> external<U+003A> fmt<U+002E>Errorf<U+0028>`) || !strings.Contains(diagram, `"action<U+003A> external<U+003A> w<U+002E>Header<U+0028><U+0029><U+002E>Set<U+0028>`) || !strings.Contains(diagram, `external<U+003A> defer resp<U+002E>Body<U+002E>Close<U+0028><U+0029>`) {
+			t.Errorf("activity does not label unloaded-import calls as external:\n%s", diagram)
+		}
+	})
+	t.Run("genuine selected-source errors", func(t *testing.T) {
+		packageCLIWrite(t, filepath.Join(root, "broken.go"), "package connection\nimport \"strings\"\nfunc Broken() string { return strings.ToUpper(undefinedName) }\n")
+		results, _, _ := runs(t)
+		for command, result := range results {
+			if result.code != exitParse || result.err == nil || !strings.Contains(result.err.Error(), "incomplete") {
+				t.Errorf("%s: undefined name not incomplete: code=%d err=%v", command, result.code, result.err)
+			}
+		}
+	})
+}
+
 func TestDefinitionConfigReadAndValidationExitCodes(t *testing.T) {
 	cases := []struct {
 		name, flag string

@@ -210,6 +210,14 @@ func readSelectedSources(ctx context.Context, kind string, cfg config.Config, po
 		return selectedSources{}, exitError, err
 	}
 	s := selectedSources{backend: backend, semantic: semantic, files: files, sources: make([]sequence.Source, 0, len(files))}
+	named := make(map[string]bool)
+	for _, target := range targets {
+		if info, err := os.Stat(target); err == nil && !info.IsDir() {
+			if absolute, err := filepath.Abs(target); err == nil {
+				named[absolute] = true
+			}
+		}
+	}
 	if capture {
 		s.captured = make(map[string]explain.Source, len(files))
 	}
@@ -260,7 +268,7 @@ func readSelectedSources(ctx context.Context, kind string, cfg config.Config, po
 			s.failures = append(s.failures, sequence.Diagnostic{Code: "source-read-error", File: path, Message: readErr.Error(), Error: true})
 			continue
 		}
-		source := sequence.Source{Path: path, Root: packageSourceContext(path, roots), Content: content}
+		source := sequence.Source{Path: path, Root: packageSourceContext(path, roots), Content: content, Named: named[path]}
 		if projects != nil {
 			source.Compilation = csharpCompilation(path, source.Root, projects)
 			unit := model.SourceUnit{Path: path}
