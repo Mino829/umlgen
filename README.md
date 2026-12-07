@@ -4,7 +4,7 @@
 
 **Java／Go／C#／TypeScript／Kotlin／Pythonのソースコードから各種UML図、Compose／Kubernetesの宣言から配置図を生成するCLIツール**
 
-umlgenは、Java・Go・C#・TypeScript・Kotlin・Pythonのソースコードや対応する配置manifestを解析して、編集可能なPlantUMLを生成します。クラス図・パッケージ依存図・コンポーネント図は全6言語と`--language jvm`（JavaとKotlinの混在）に対応します。シーケンス図はJava・Go・C#・TypeScript・Kotlin、アクティビティ図・状態遷移図はJava・Goに対応します。解析はローカルで行い、対象コードをimport・ビルド・実行しません。明示的にserverレンダラーを選んだ場合のみ、生成済みPlantUMLを外部送信します。配置図は環境変数・Secret／ConfigMapの値を取り込みません。
+umlgenは、Java・Go・C#・TypeScript・Kotlin・Pythonのソースコードや対応する配置manifestを解析して、編集可能なPlantUMLを生成します。クラス図・パッケージ依存図・コンポーネント図は全6言語と`--language jvm`（JavaとKotlinの混在）に対応します。シーケンス図は全6言語（Java・Go・C#・TypeScript・Kotlin・Python）、アクティビティ図・状態遷移図はJava・Goに対応します。解析はローカルで行い、対象コードをimport・ビルド・実行しません。明示的にserverレンダラーを選んだ場合のみ、生成済みPlantUMLを外部送信します。配置図は環境変数・Secret／ConfigMapの値を取り込みません。
 
 最新安定版は[v0.10.0](https://github.com/Mino829/umlgen/releases/tag/v0.10.0)です。JavaとKotlinを一緒に解析する`--language jvm`、C#とTypeScriptの静的シーケンス図を追加し、6言語のクラス図の精度を改善しました（[計測結果](docs/accuracy.md)）。v0.7.2以前を使っている場合は更新し、未レビューのソースから作った`.puml`は更新後に再生成してください。
 
@@ -105,7 +105,7 @@ umlgen class ./src --include com.example.service
 - **C#**: class／package／component／sequenceはTree-sitterを使用（.NET SDK不要）。activity／stateは未対応
 - **TypeScript**: class／package／component／sequenceはTree-sitterのTypeScript／TSX文法（`tsc`・Node不要）。import・barrel・`tsconfig.json`の`paths`をたどってファイル単位で型を解決。activity／stateは未対応
 - **Kotlin**: class／package／component／sequenceはTree-sitter（`.kt`のみ。`*.kts`のビルドスクリプトは対象外。kotlinc・Gradle不要）。activity／stateは未対応
-- **Python**: class／package／componentはTree-sitter。型注釈から関係を作り、対象コードをimport・実行しない。sequence／activity／stateは未対応
+- **Python**: class／package／component／sequenceはTree-sitter。型注釈から関係を作り、対象コードをimport・実行しない（インタープリター・mypy・pyright不要）。activity／stateは未対応
 - **`jvm`（JavaとKotlinの混在）**: class／package／componentで両言語をまとめて解析。sequence／activity／stateは未対応
 
 ### 🎨 柔軟な出力
@@ -499,6 +499,7 @@ umlgen sequence testdata/sequence/java --language java --entry PlaceOrder \
 umlgen sequence testdata/sequence/csharp --language csharp --entry Shop.Checkout.PlaceOrder --explain
 umlgen sequence testdata/sequence/typescript --language typescript --entry Checkout.placeOrder --explain
 umlgen sequence testdata/sequence/kotlin --language kotlin --entry Checkout.placeOrder --explain
+umlgen sequence testdata/sequence/python --language python --entry Checkout.place_order --explain
 
 # entry直下だけ表示し、参加者数・メッセージ数にも上限を設ける
 umlgen sequence ./src --entry 'sample.Checkout.PlaceOrder(boolean,sample.Repository,java.lang.Runnable)' \
@@ -520,11 +521,16 @@ umlgen sequence ./src --entry 'sample.Checkout.PlaceOrder(boolean,sample.Reposit
   - `if`／`when`はalt（`else`があるときだけ網羅的。sealedの網羅は仮定しません）、`try`／`catch`／`finally`は区間を描いて以降を省略、`for`／`while`／`do-while`はloop、`&&`・`||`・`?:`・`?.`はoptです。`return@label`がその場で実行するラムダを抜けるときはnoteで示し、条件付きで抜ける場合はラムダ内の以降の文を`only when return@label did not leave the lambda`のoptに入れます。デフォルト引数の式は描きません。
   - JavaとKotlinの間の呼び出しはどちらの方向にも展開しません。Kotlin sequenceはJavaの型を外部の型として扱い、`--language java`のsequenceはKotlinの宣言を参照しません。両方をまとめる解析にはjavacからKotlinの宣言が見える必要があるため対象外で、`--language jvm`のsequenceは終了コード2です。Kotlinのファイルファサード（`FooKt`）は扱わず、トップレベル関数は`<package> (top level)`の参加者として描きます。
   - 構文エラーのあるファイルは、そのファイルのcallableを解析せずエラー診断を出します（終了コード3）。
-- `--analysis-timeout`は既定30秒で、対象ファイルの探索と読み込みも含みます。Java helperを期限付きで終了し、Go・C#・TypeScript・Kotlinは協調的に期限を確認します。Goの型検査中やC#・TypeScript・Kotlinの1ファイルのTree-sitter解析中は強制中断しません。
+- Python sequenceは選択した`.py`をTree-sitterで読むだけで、対象コードをimport・実行せず、インタープリター・mypy・pyright・依存ツールも使わず、依存もdownloadしません。module名はクラス図と同じ規則（通常package・プロジェクトマーカー・`src`レイアウト）で決め、`pkg/__init__.py`はmodule `pkg`です。entryは単純名（`place_order`）、module内のパス（`Checkout.place_order`・入れ子関数`Checkout.place_order/stamp`・`Checkout.__init__`・プロパティのアクセサー`Order.total.get`／`.set`・ラムダ`Checkout.regions/lambda@78:19`）、完全名（`seqshop.pricing.discount`・`seqshop.checkout.Checkout.place_order`・`seqshop.checkout.Checkout.place_order/stamp`）、引数名付きsignature（`seqshop.checkout.Checkout.place_order(self,order,express)`）、`<import-root>::signature`。同名のmoduleが別のimport rootにあっても結合しません。
+  - Pythonは動的型付けなので、呼び出し先が1つに決まると構文と型注釈から示せるときだけ展開します（精度ゲート）。展開するのは、条件なしで1回だけ定義したmodule関数・入れ子関数、同じimport rootからの明示import・再export（別名・相対importを含む）、`Foo()`で作った値（通常のメタクラスで`__new__`がなく、C3のMROで見つけた`__init__`を呼ぶ構築）、クラス名で修飾した呼び出し（`Base.method(self)`、クラス経由の`@staticmethod`／`@classmethod`）、`typing.final`のclass・メソッド、名前修飾されたprivateメソッド（`self.__step()`）、それらのレシーバー上の`@property`のアクセサー、`typing.final`のclass内の`super()`です。型注釈は部分クラスも許す契約なので、`self`・`cls`・注釈付きのレシーバー（Protocol・ABCを含む）はoverride候補付きで示します。
+  - 条件付き・重複した定義、`global`／`nonlocal`による再束縛、`*` import、`globals()`、`Any`・注釈なし・`Optional`／union・型変数、任意のデコレーター、実装のない`@overload`、属性への代入・`setattr`・`__dict__`の変更・`__getattribute__`、メタクラス・`__new__`・証明できないMRO、引数の形が合わない呼び出しと`*`／`**`で展開する引数は未解決として示し、`--explain`の根拠に`precision gate: <種類>: <詳細>`を表示します。`getattr`・動的import・モンキーパッチは展開しません。
+  - 静的な前提: pyreverseと同じく実行しないコードを読むため、選択したコードが目に見えて反しない限り、次を仮定します。(1) 選択外のコードがmoduleやclassの属性を再代入しない。(2) オブジェクトの`__class__`を再代入しない。(3) 選択したclassが宣言しない限り、`__getattribute__`・`__getattr__`・`__setattr__`が属性アクセスに割り込まない。(4) 選択したclassが宣言しない限り、メタクラスが呼び出しや生成を変えない。(5) 標準ライブラリの名前（`typing.final`・`asyncio.create_task`・組み込み関数）は、選択したコードが覆い隠さない限り本物。(6) 選択外のデコレーターは不透明で、対象を置き換え得る。(7) 名前を計算する`setattr`／`delattr`や`__dict__`への書き込みは、対象が目に見えてmoduleやclass（module名・class名、`cls`、`type[...]`の引数、`type(x)`、`x.__class__`、`sys.modules[...]`）でない限り、インスタンスのデータ属性を設定するだけ。選択したコードが前提に目に見えて反する（`mod.f = g`・`Cls.m = ...`・`del Cls.m`・`setattr`／`delattr`・`__dict__`への書き込みといったモンキーパッチ、`__class__`への代入、宣言または代入したフック、宣言したメタクラス、認識できないデコレーター）と、1つのゲートがそれに依存する束縛をすべて未解決にし、`--explain`に理由と位置を表示します（例: `precision gate: monkey patch: write of C.run at a.py:12 may rebind run`。ほかに`__class__ assignment`・`attribute lookup hook`・`metaclass`・`decorator`）。メソッドの`self`、通常のclassがその場で生成したオブジェクト、型注釈付きの引数を通じた書き込みはインスタンスへの書き込みで、moduleやclassの属性のパッチとは見なしません。`setattr`／`delattr`は組み込み関数としてと、そのmodule自身の`builtins`からのimportを通じてだけ認識し、それ以外の別名は追いません。
+  - `await`は中断し得る点の印です。`async def`をawaitせずに呼ぶとコルーチンを作るだけで本体は実行せず、ジェネレーター関数・ジェネレーター式・ラムダの本体もその場では描きません（ラムダは呼び出した位置で展開し、entryにも選べます）。`asyncio.create_task`／`gather`は正規のimport経由のときだけスケジュールとして示し、awaitした位置以外ではjoinを推定しません。`if`／`elif`はalt、`match`はcase別のalt、`while`・`for`・内包表記はloop、ループの`else`は別のopt、`and`／`or`・条件式はopt／altです。`try`と`with`／`async with`（ゲートを通した`__enter__`と逆順の`__exit__`）は区間を描いて以降を省略します。反射やフォールバックのある演算子は未解決です。
+- `--analysis-timeout`は既定30秒で、対象ファイルの探索と読み込みも含みます。Java helperを期限付きで終了し、Go・C#・TypeScript・Kotlin・Pythonは協調的に期限を確認します。Goの型検査中やC#・TypeScript・Kotlin・Pythonの1ファイルのTree-sitter解析中は強制中断しません。
 - 構文／型エラーがあってもentryが利用可能なら診断付きの図を出し終了コード3。entryが利用不能なら既存図を保持します。非対応構文は位置付きの警告・barrier・省略で示します。
 - 既定出力は`sequence-diagram.puml`。共有output／renderer／相対パス規約は従来どおり。`diagrams.sequence`にentry・上限・Java release・解析期限を設定できます。class／package専用flag・layout・`--no-cache`・sequence差分は対応していません。
 
-Java・Go・C#・TypeScript・Kotlinの実行例、YAML、動的呼び出し・例外・channelの読み方は[シーケンス図の利用例](examples/sequence/README.md)を参照してください。全フラグは`umlgen sequence --help`で確認できます。
+Java・Go・C#・TypeScript・Kotlin・Pythonの実行例、YAML、動的呼び出し・例外・channelの読み方は[シーケンス図の利用例](examples/sequence/README.md)を参照してください。全フラグは`umlgen sequence --help`で確認できます。
 
 ## 単一関数アクティビティ図
 
@@ -1260,7 +1266,7 @@ umlgen package . --language jvm --dependency-source both
 - **同名の型**: 両言語が同じ修飾名を宣言した場合は、同一言語内の重複と同じに扱います（文脈が異なれば`ambiguous`のpackage診断、関係レポートでは`ambiguous type`エラー）
 - **出力**: class図に言語の印は付けません。`--explain`は根拠ごとの言語（`Kotlin class inheritance: ...`、`Java class inheritance: ...`）と`Language: Java and Kotlin`を表示します。packageとcomponentのノードは`jvm / <文脈>`と表示するため、同じリポジトリの`java`実行と`jvm`実行のpackage出力は比較できません
 - **キャッシュ**: 各ファイルは`java`／`kotlin`のキャッシュエントリーを使い、単一言語の実行と共有します
-- **対象外**: sequence／activity／stateは未対応で、`--language jvm`を指定すると終了コード2になります。sequenceのエラーは `sequence diagrams do not support Java and Kotlin sources; supported languages: java, go, csharp, typescript, and kotlin` です（JavaとKotlinの間の呼び出しの扱いは[静的シーケンス図](#静的シーケンス図)を参照）。activity／stateのエラーに表示される対応言語は `java and go` です。Kotlinのファイルファサード（`FooKt`）、`@JvmName`、`@JvmStatic`、Javaから使うKotlinの`typealias`、`java.util.List`と`kotlin.collections.List`の同一視は扱わず、ファサードをJavaからimportした参照は未解決のままです
+- **対象外**: sequence／activity／stateは未対応で、`--language jvm`を指定すると終了コード2になります。sequenceのエラーは `sequence diagrams do not support Java and Kotlin sources; supported languages: java, go, csharp, typescript, kotlin, and python` です（JavaとKotlinの間の呼び出しの扱いは[静的シーケンス図](#静的シーケンス図)を参照）。activity／stateのエラーに表示される対応言語は `java and go` です。Kotlinのファイルファサード（`FooKt`）、`@JvmName`、`@JvmStatic`、Javaから使うKotlinの`typealias`、`java.util.List`と`kotlin.collections.List`の同一視は扱わず、ファサードをJavaからimportした参照は未解決のままです
 
 ### Python
 
@@ -1291,7 +1297,7 @@ umlgen class . --language python --focus shop.service.orders.OrderService --expl
 
 現在、次の要素はPythonの解析対象外です。
 
-- sequence／activity／state図（指定すると終了コード2の引数エラー）
+- activity／state図（指定すると終了コード2の引数エラー）。sequenceは[静的シーケンス図](#静的シーケンス図)を参照
 - 型エイリアスの展開（`X = list[Y]`への参照から`Y`への関係線は作りません）、関数内のローカルclass、デコレーター・メタクラス・フレームワークが生成するメンバー
 - 型注釈の無い引数・戻り値・属性の型推論（上記の代入からの推定を除く）
 - 実行時の`sys.path`・`PYTHONPATH`・インストール済みパッケージ

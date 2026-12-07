@@ -54,6 +54,9 @@ func GenerateSequence(view sequence.View, opts SequenceOptions) (string, error) 
 	if view.Program.Language == "kotlin" {
 		out.WriteString("Kotlin: a suspend call may suspend; launch/async start coroutines that are not joined\nKotlin: binding is Tree-sitter source analysis, not kotlinc; open/abstract/interface members, function values, delegated properties, unproven overloads and implicit receivers stay unexpanded\n")
 	}
+	if view.Program.Language == "python" {
+		out.WriteString("Python: await marks a possible suspension; an async def call creates a coroutine; create_task/gather schedule work that is joined only where awaited\nPython: binding is Tree-sitter source analysis, not an interpreter or type checker; self/cls and annotated receivers, decorators, getattr, dynamic imports and rebound names stay unexpanded\n")
+	}
 	for _, diagnostic := range view.Program.Diagnostics {
 		fmt.Fprintf(&out, "Diagnostic %s: %s [%s]\n", packageText(diagnostic.Code), packageText(diagnostic.Message), packageText(sequenceLocation(diagnostic.File, diagnostic.Span.Start.Line, diagnostic.Span.Start.Column, renderer.paths)))
 	}
@@ -124,6 +127,10 @@ func (r *sequenceRenderer) steps(steps []sequence.Step) error {
 			case sequence.Async:
 				arrow = "->>"
 				switch {
+				case r.language == "python" && event.Await:
+					safe = "async; awaited, may suspend: " + safe
+				case r.language == "python":
+					safe = "async; coroutine or task created, not run here: " + safe
 				case awaitAware(r.language) && event.Await:
 					safe = "async call; awaited, may suspend: " + safe
 				case awaitAware(r.language):

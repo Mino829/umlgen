@@ -219,7 +219,7 @@ func TestKotlinSequenceConfigAutoAndJavaRelease(t *testing.T) {
 		t.Fatalf("--java-release must be rejected: code=%d err=%v", rejected.code, rejected.err)
 	}
 	jvm := packageCLIRun("sequence", kotlinSequenceFixture, "--language", "jvm", "--entry", "Checkout.placeOrder", "-o", output)
-	if jvm.code != exitArgs || jvm.err == nil || !strings.HasSuffix(jvm.err.Error(), "supported languages: java, go, csharp, typescript, and kotlin") {
+	if jvm.code != exitArgs || jvm.err == nil || !strings.HasSuffix(jvm.err.Error(), "supported languages: java, go, csharp, typescript, kotlin, and python") {
 		t.Fatalf("--language jvm must stay unsupported: code=%d err=%v", jvm.code, jvm.err)
 	}
 }

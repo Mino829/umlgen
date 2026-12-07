@@ -1,6 +1,6 @@
 # 静的シーケンス図
 
-Java・Go・C#・TypeScript・Kotlinの指定entryから、ソース上の呼び出しと構造化制御領域を描く。実行trace・完全なCall Graph・実ビルドの検証ではない。Java／Goはv0.6.0以降、C#・TypeScriptはv0.10.0以降、Kotlinは次期リリース予定の開発版で利用できる。
+Java・Go・C#・TypeScript・Kotlin・Pythonの指定entryから、ソース上の呼び出しと構造化制御領域を描く。実行trace・完全なCall Graph・実ビルドの検証ではない。Java／Goはv0.6.0以降、C#・TypeScriptはv0.10.0以降、Kotlin・Pythonは次期リリース予定の開発版で利用できる。
 
 ## 代表ソースを実行する
 
@@ -152,6 +152,46 @@ UMLGEN_SEQUENCE_CORPUS=kotlin:/work/Exposed,kotlin:/work/nowinandroid UMLGEN_SEQ
 ```
 
 Exposedの2つの不正なテンプレートファイルは構文エラーの診断になり、そのcorpusの実行は終了コード3を許容する。同梱の`testdata/kotlin`（構文エラーのファイルを含む）と`testdata/sequence/kotlin`の全entryは通常の`go test`でも検証する。
+
+## Python
+
+```bash
+/tmp/umlgen-sequence-demo sequence testdata/sequence/python \
+  --language python --entry Checkout.place_order --explain \
+  -o /tmp/umlgen-python-sequence.puml
+```
+
+入力は[`testdata/sequence/python`](../../testdata/sequence/python)（通常package `seqshop`）。選択した`.py`をTree-sitterで読むだけで、対象コードをimport・実行せず、インタープリター・mypy・pyright・依存ツールも使わず、依存もdownloadしない。module名はクラス図と同じ規則（通常package・プロジェクトマーカー・`src`レイアウト）で決め、別のimport rootにある同名moduleとは結合しない。
+
+| entry | 読み取れること／断定しないこと |
+| --- | --- |
+| `Checkout.place_order` | `from . import pricing`経由の`pricing.subtotal`→`discount`→`rate`、`and`右辺の条件付き呼び出し、if／elif／else・for、名前修飾されたprivateメソッド`self.__check`などを展開。`Receipt(order)`は`Receipt.__init__`、その値の`receipt.stamp()`は実行時classが確定するので直接。入れ子関数`stamp`と`now`も直接。Protocolの`self.repo.save`は実装クラスの候補（`MemoryRepository`／`SqlRepository`）、注釈付き引数`order.compute_total()`は`virtual` |
+| `Checkout.exceptional` | try/except/finallyを未対応barrierの領域として表示。後続の`self.cleanup()`を無条件呼び出しとして描かない |
+| `Checkout.regions` | `match`のcase別alt（`case _`で網羅）、`while`のloopと`while-else`の別opt、内包表記のloop、ジェネレーター式は要素を遅延評価するnote、条件式のalt。ラムダは作成時に実行せず、呼び出した位置で展開 |
+| `seqshop.sync.sync` | `await fetch(...)`は展開、awaitしない`notify(...)`はコルーチンの作成だけ（本体は描かない）。`asyncio.create_task`・`gather`はスケジュールで、awaitした位置以外ではjoinを推定しない。`async with`は`__aenter__`と`__aexit__`をawait付きで示し、以降を省略 |
+| `consume` | ジェネレーター関数`numbers(3)`の呼び出しは`generator`で本体を展開しない |
+| `use_ledger` | 任意のデコレーター付き`audited`は未解決（候補のみ）。`Ledger.open()`（`@staticmethod`）・`Ledger.create()`（`@classmethod`）はクラス名経由で直接、`cls()`は`virtual`。`Ledger()`の値の`balance`のgetter／setterは直接、注釈付き引数`order.total = 3`のsetterは候補 |
+| `shapes` | `typing.final`の`Leaf`は`super().__init__()`・`super().describe()`をC3のMROで直接展開。finalでない`Middle`の`super().describe()`は部分クラスがMROを変え得るため候補。菱形継承`Diamond`はC3順で`Left.describe`、`Base.describe(leaf)`は直接 |
+| `dynamic` | `getattr`は`dynamic`、`importlib.import_module`は`dynamic-import`、`Any`・`Optional`の引数、条件付き定義の`maybe()`、`*`で展開する引数の`helper(*[])`は未解決。Protocol・ABCの引数は候補 |
+| `main` | `seqshop/__init__.py`の再export経由で`Checkout(...)`→`Checkout.__init__`、その値の`checkout.cleanup()`は直接 |
+| `Checkout.recur` | 再帰を省略として明示 |
+
+entry書式: 単純名（`place_order`）、module内のパス（`Checkout.place_order`・入れ子関数`Checkout.place_order/stamp`・`Checkout.__init__`・プロパティのアクセサー`Order.total.get`／`.set`・ラムダ`Checkout.regions/lambda@78:19`）、完全名（`seqshop.checkout.Checkout.place_order`・`seqshop.pricing.discount`）、引数名付きsignature（`'seqshop.checkout.Checkout.place_order(self,order,express)'`）、`<import-root>::<signature>`。`pkg/__init__.py`はmodule `pkg`。同名が複数あれば候補を表示して終了コード2。ラムダのIDはソース上の行・列を含むため、編集すると変わる。
+
+精度ゲート: Pythonは動的型付けなので、呼び出し先が1つに決まると構文と型注釈から示せる場合（条件なしで1回だけ定義したmodule関数・入れ子関数、同じimport rootからの明示import・再export、`Foo()`で作った値、クラス名での修飾、`typing.final`のclass・メソッド、名前修飾されたprivateメソッド、`typing.final`のclass内の`super()`）だけ展開する。型注釈は部分クラスも許す契約なので、`self`・`cls`・注釈付きのレシーバーはoverride候補付きで示す。条件付き・重複した定義、`global`／`nonlocal`の再束縛、`*` import、`globals()`、`Any`・注釈なし・`Optional`／union・型変数、任意のデコレーター、実装のない`@overload`、属性への代入・`setattr`・`__dict__`の変更・`__getattribute__`、メタクラス・`__new__`・証明できないMRO、引数の形が合わない呼び出しや`*`／`**`で展開する引数は、`--explain`の根拠に`precision gate: <種類>: <詳細>`を示して候補を列挙する。構文エラーのファイルはcallableを解析せずエラー診断にする（終了コード3）。`--analysis-timeout`は協調的に確認し、1ファイルのTree-sitter解析中は強制中断しない。
+
+静的な前提: 選択したコードが目に見えて反しない限り、選択外からmodule・classの属性や`__class__`を再代入しない、宣言していない属性フックやメタクラスはない、標準ライブラリの名前は本物、選択外のデコレーターは不透明、名前を計算する`setattr`や`__dict__`への書き込みは対象が目に見えてmodule・classでない限りインスタンスのデータ属性を設定するだけ、と仮定する（一覧は[README](../../README.md)のPython sequenceの項）。モンキーパッチ・`__class__`への代入・フック・メタクラスが選択したコードに見えると、依存する束縛を未解決にし、`--explain`に`precision gate: monkey patch: write of C.run at a.py:12 may rebind run`のように理由と位置を示す。
+
+### 実コードでの確認（Python）
+
+メンテナーが`scripts/accuracy-corpus.json`の固定コミットの`requests`と`fastapi`で、canonical entry候補から均等に最大400件を抽出し、各entryに対してCLIの`sequence --language python --entry <selector> --explain`を実行する。
+
+```bash
+UMLGEN_SEQUENCE_CORPUS=python:<requests-src>,python:<fastapi-source> UMLGEN_SEQUENCE_CORPUS_MAX=400 \
+  go test ./internal/cli -run '^TestSequenceCorpus$' -v
+```
+
+結果（成功／実行・panic・エラー・timeout・構造不正・最長実行時間）は計測後に記載する。同梱の`testdata/python`と`testdata/sequence/python`の全entryは通常の`go test`でも検証する。
 
 ## entryと上限
 entryは一意な単純名、完全名、引数型を含むsignature、または`context::signature`。同名別root・overloadを最初の一致で選ばず、候補を表示して終了コード2にする。

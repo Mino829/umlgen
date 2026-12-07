@@ -9,6 +9,7 @@ import (
 	"github.com/Mino829/umlgen/internal/kotlin"
 	"github.com/Mino829/umlgen/internal/language"
 	"github.com/Mino829/umlgen/internal/language/langspec"
+	"github.com/Mino829/umlgen/internal/python"
 	"github.com/Mino829/umlgen/internal/sequence"
 	"github.com/Mino829/umlgen/internal/sequencego"
 	"github.com/Mino829/umlgen/internal/sequencejava"
@@ -70,6 +71,12 @@ var semanticBackends = map[string]semanticBackend{
 	langspec.Kotlin.Name: {
 		sequence: func(ctx context.Context, sources []sequence.Source, _ int) (sequence.Program, error) {
 			return kotlin.AnalyzeSequence(ctx, sources)
+		},
+	},
+	// Python has a sequence analysis only; activity and state stay unsupported.
+	langspec.Python.Name: {
+		sequence: func(ctx context.Context, sources []sequence.Source, _ int) (sequence.Program, error) {
+			return python.AnalyzeSequence(ctx, sources)
 		},
 	},
 }
