@@ -6,7 +6,7 @@
 
 umlgenは、Java・Go・C#・TypeScript・Kotlin・Pythonのソースコードや対応する配置manifestを解析して、編集可能なPlantUMLを生成します。クラス図・パッケージ依存図・コンポーネント図は全6言語と`--language jvm`（JavaとKotlinの混在）に対応します。シーケンス図は全6言語（Java・Go・C#・TypeScript・Kotlin・Python）、アクティビティ図・状態遷移図はJava・Goに対応します。解析はローカルで行い、対象コードをimport・ビルド・実行しません。明示的にserverレンダラーを選んだ場合のみ、生成済みPlantUMLを外部送信します。配置図は環境変数・Secret／ConfigMapの値を取り込みません。
 
-最新安定版は[v0.11.0](https://github.com/Mino829/umlgen/releases/tag/v0.11.0)です。KotlinとPythonの静的シーケンス図を追加して全6言語でsequenceに対応し、C#のシーケンス図は`ProjectReference`をたどって別プロジェクトの型を解決します。信頼できないリポジトリを解析するときの保護も強化しました。出力先を明示していない場合（`--output`も、`--config`で指定した設定ファイルの`output.file`も使わない場合）は、umlgenが生成した図だけを置換します。v0.10.0以前で生成した図は、一度`--output`を付けて再生成してください。v0.7.2以前を使っている場合は更新し、未レビューのソースから作った`.puml`は更新後に再生成してください。
+最新安定版は[v1.0.0](https://github.com/Mino829/umlgen/releases/tag/v1.0.0)です。最初の安定版で、コマンド・フラグ・設定キー・終了コードなどの互換性を1.xの間保ちます（[互換性ポリシー](docs/compatibility.md)）。全6言語のクラス図・シーケンス図などに対応し、Goのsequence／activity／stateは標準ライブラリを使う実際のコードでも完了するようになりました。出力先を明示していない場合（`--output`も、`--config`で指定した設定ファイルの`output.file`も使わない場合）は、umlgenが生成した図だけを置換します。v0.10.0以前で生成した図は、一度`--output`を付けて再生成してください。
 
 このREADMEは概要と索引です。各機能の詳しい使い方と言語ごとの解析範囲は[詳細リファレンス](docs/usage.md)にあります。
 
@@ -64,7 +64,7 @@ umlgen class . --focus UserService --depth 2 --explain
 - **Git差分**には`git`がPATHに必要です。
 - 配布バイナリー: Linux amd64（glibc 2.35以上）、macOS arm64／amd64、Windows amd64。
 
-詳細は[サポートする版と動作環境](docs/compatibility.md#サポートする版と動作環境)と[動作環境の表](docs/usage.md#v0110の動作環境)を参照してください。
+詳細は[サポートする版と動作環境](docs/compatibility.md#サポートする版と動作環境)と[動作環境の表](docs/usage.md#v100の動作環境)を参照してください。
 
 ## インストール
 
@@ -164,7 +164,7 @@ umlgen licenses
 - **安定させる範囲**: コマンドとサブコマンド、フラグ、`.umlgen.yaml`のキー、終了コード0〜5、既定の出力ファイル名と`.puml`／画像の名前の規則、生成物の目印の行、再利用workflowの入力
 - **マイナー版で変わり得るもの**: 解析の改善による図の内容（関係線・多重度・解決できる呼び出し先）、`--explain`の文言、診断メッセージ、目印の行以外のPlantUMLの表記
 - **互換性を壊す変更**は安定させる範囲に対してメジャー版でだけ行い、機能の削除は警告を出すマイナー版を少なくとも1つ挟みます
-- **サポートする版**は[SECURITY.md](SECURITY.md)のとおり、最新のマイナー版（現在は0.11.x）だけがセキュリティ修正の対象です
+- **サポートする版**は[SECURITY.md](SECURITY.md)のとおり、最新のマイナー版（現在は1.0.x）だけがセキュリティ修正の対象です
 
 言語ごと・図ごとの未対応と制約は[既知の制約](docs/limitations.md)にまとめています。
 

@@ -94,7 +94,7 @@ Go 1.25は[2025年8月公開のリリース版](https://go.dev/doc/go1.25)です
 go install github.com/Mino829/umlgen/cmd/umlgen@latest
 ```
 
-`umlgen version` は `go install` に指定したタグまたはGoの疑似バージョンを表示します。例えば`@v0.11.0`は`0.11.0`と表示します。ただし、v0.7.0だけは `go install` した場合に `0.7.0-dev` と表示されます（配布アーカイブは `0.7.0`）。
+`umlgen version` は `go install` に指定したタグまたはGoの疑似バージョンを表示します。例えば`@v1.0.0`は`1.0.0`と表示します。ただし、v0.7.0だけは `go install` した場合に `0.7.0-dev` と表示されます（配布アーカイブは `0.7.0`）。
 
 ### GitHub Releases
 
@@ -107,7 +107,7 @@ chmod +x umlgen
 mv umlgen ~/.local/bin/
 ```
 
-### v0.11.0の動作環境
+### v1.0.0の動作環境
 
 | 用途 | 要件 |
 | --- | --- |
@@ -119,7 +119,7 @@ mv umlgen ~/.local/bin/
 | SVG／PNG | ローカルPlantUML。server方式は明示選択時だけ送信。PlantUMLのJava要件は意味解析用JDKとは別 |
 | Git差分 | GitをPATHに設定 |
 
-公開版は[v0.11.0 Release](https://github.com/Mino829/umlgen/releases/tag/v0.11.0)から取得し、チェックサムを検証してください。公開前の候補を試す場合だけ、PRのCI artifact `release-assets`を利用します。[macOS](macos-setup.md#公開前の候補版を試す)／[Windows](windows-setup.md#公開前の候補版を試す)を参照してください。
+公開版は[v1.0.0 Release](https://github.com/Mino829/umlgen/releases/tag/v1.0.0)から取得し、チェックサムを検証してください。公開前の候補を試す場合だけ、PRのCI artifact `release-assets`を利用します。[macOS](macos-setup.md#公開前の候補版を試す)／[Windows](windows-setup.md#公開前の候補版を試す)を参照してください。
 
 ## 基本的な使い方
 
@@ -774,7 +774,7 @@ jobs:
       source: src/main/java
 ```
 
-`language`には`java`（既定）、`go`、`csharp`、`typescript`、`kotlin`、`python`、およびJavaとKotlinを一緒に解析する`jvm`（umlgen v0.10.0以降が必要）を指定できます。`main`のworkflowの既定CLI v0.11.0は全6言語に対応します。`@v0.11.0`でworkflowを固定する場合は、そのタグ内の既定CLIが旧版なので`umlgen-version: v0.11.0`も指定してください。既定以外のCLIを使うときは`umlgen-sha256`でLinuxアーカイブのSHA-256も固定できます。本運用ではワークフローの`@main`を完全なcommit SHAなどに固定してください。
+`language`には`java`（既定）、`go`、`csharp`、`typescript`、`kotlin`、`python`、およびJavaとKotlinを一緒に解析する`jvm`（umlgen v0.10.0以降が必要）を指定できます。`main`のworkflowの既定CLI v1.0.0は全6言語に対応します。`@v1.0.0`でworkflowを固定する場合は、そのタグ内の既定CLIが旧版なので`umlgen-version: v1.0.0`も指定してください。既定以外のCLIを使うときは`umlgen-sha256`でLinuxアーカイブのSHA-256も固定できます。本運用ではワークフローの`@main`を完全なcommit SHAなどに固定してください。
 
 導入方法、入力、Fork Pull Requestのセキュリティ上の注意は[GitHub Actions連携](github-actions.md)を参照してください。
 

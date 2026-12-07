@@ -4,9 +4,9 @@
 
 公開した各版の記録と開発当時の検証記録は[リリースと開発の履歴](history.md)に移しました。
 
-## 運用方針（v0.11.0以降）
+## 運用方針（v1.0.0以降）
 
-v0.11.0で、ロードマップ（#16・#194）の対象とした全6言語のclass／package／component／sequence図、Java・Goのactivity／state図、配置図、差分、watch、PR差分workflow、配布（Homebrew／Scoop）がそろったため、機能の追加は一区切りとします。今後は利用者のフィードバックをもとに改善します。
+v0.11.0で、ロードマップ（#16・#194）の対象とした全6言語のclass／package／component／sequence図、Java・Goのactivity／state図、配置図、差分、watch、PR差分workflow、配布（Homebrew／Scoop）がそろいました。v1.0.0で互換性ポリシー（[docs/compatibility.md](compatibility.md)）を定め、最初の安定版としました。機能の追加は一区切りとし、今後は利用者のフィードバックをもとに改善します。ロードマップは #389 です。
 
 - **受付窓口**：Issueフォーム（不具合・図の誤り・機能要望・感想）と[Discussions](https://github.com/Mino829/umlgen/discussions)。脆弱性は非公開のsecurity advisoryで受け付ける。
 - **優先順位**：
@@ -16,7 +16,7 @@ v0.11.0で、ロードマップ（#16・#194）の対象とした全6言語のcl
   4. 導入・ドキュメントの問題
   5. 機能要望（`enhancement`）。要望の数と、製品方針（[開発の方向性](development-direction.md)）への合い方で判断する。
 - **図の誤りの報告**：受けた例は、該当言語のfixtureか回帰テストに加える。実在のOSSで起きた場合は、`scripts/measure-accuracy.py`の計測で後退していないことも確かめる。
-- **リリース**：修正がたまったらパッチ版（v0.11.x）を出す。脆弱性の修正は単独でも出す。手順は[v0.11.0公開安定版](history.md#v0110公開安定版)の記録と同じ（タグ、Release workflow、SHA-256とprovenanceの照合、Homebrew／Scoopと版表記の更新）。
+- **リリース**：修正がたまったらパッチ版（v1.0.x）を出す。脆弱性の修正は単独でも出す。互換性ポリシーで安定させた範囲を変える場合はメジャー版にする。手順は[v1.0.0公開安定版](history.md#v100公開安定版)の記録と同じ（タグ、Release workflow、SHA-256とprovenanceの照合、Homebrew／Scoopと版表記の更新）。
 - **利用状況の確認（月1回目安）**：Trafficを閲覧できる権限を持つアカウントで `gh auth login` を済ませ、`python3 scripts/repo-stats.py --repo Mino829/umlgen --history ~/.local/share/umlgen-stats` を実行して、Stars・Forks・Watchers・未解決Issue数、リリースのダウンロード数、閲覧・クローン数を前回と比較する。Traffic APIは直近14日分しか返さないため、日別履歴に欠落を作らないよう、確認とは別に週1回を目安に同じコマンドで記録する。履歴ディレクトリの `mino829/umlgen/` に最新の取得結果（`latest.json`）と日別履歴（`traffic.jsonl`）が残る。標準出力をJSONにする場合は `--format json` を付ける。
 - **既知の注意点**：Windowsのネイティブ配布検証（Scoop）で、ローカルPlantUMLの描画がまれに時間切れになる（再実行で成功）。継続して起きる場合は描画期限を見直す。
 

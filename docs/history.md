@@ -2,6 +2,16 @@
 
 公開した各版の記録と、開発当時の実装・検証の記録です。ここに書いた「未リリース」「レビュー待ち」などは当時の状態で、現在の状態ではありません。今後の運用方針と候補は[次にやること](next-steps.md)、現在の機能は[README](../README.md)と[詳細リファレンス](usage.md)を参照してください。
 
+## v1.0.0公開安定版
+
+[v1.0.0 Release](https://github.com/Mino829/umlgen/releases/tag/v1.0.0)、公開ソース `94d87fbd1fc49a31f2bdc82ad92087f81c8830c6`。[タグのRelease workflow](https://github.com/Mino829/umlgen/actions/runs/47881908057)で4環境のネイティブ配布物を検証し、公開後に全アーカイブのSHA-256とbuild provenanceを照合しました。最初の安定版です。ロードマップ #389 の Phase 1 を完了しました。
+
+- **#386：互換性ポリシーと既知の制約** — 1.xの間に安定させる範囲（コマンド・フラグ・設定キー・終了コード・出力名・目印の行・workflowの入力）を[互換性ポリシー](compatibility.md)にまとめ、言語ごと・図ごとの制約を[既知の制約](limitations.md)に集めました。
+- **#390：Goのsequence／activity／state** — 読み込まないimportへの呼び出しを外部として描き、build constraintでファイルを選びます。gin・cobraの各300エントリが、終了コード3から全件成功になりました。
+- **#385：E2Eスモーク** — 全言語・全図種の組み合わせを、ビルドしたバイナリと固定版のPlantUMLでCIから確かめます。
+- **#388・#393：ドキュメント** — READMEを概要と索引にし、詳細を[詳細リファレンス](usage.md)に移しました。リンクの検査を加え、`--help`には設定ファイルで指定できる必須入力のキーを示します。
+- **#383・#387：運用** — Issueフォーム・Discussions・フィードバック募集（#384）と、利用状況を記録する`scripts/repo-stats.py`を加えました。
+
 ## v0.11.0公開安定版
 
 [v0.11.0 Release](https://github.com/Mino829/umlgen/releases/tag/v0.11.0)、公開ソース `08be0ca6e2d03569d80d2e882807016976ad0ab7`。[タグのRelease workflow](https://github.com/Mino829/umlgen/actions/runs/47811644855)で4環境のネイティブ配布物を検証し、公開後に全アーカイブのSHA-256とbuild provenanceを照合しました。KotlinとPythonの静的シーケンス図、C#の別プロジェクトの型の解決、セキュリティ監査（#366）にもとづく保護の強化を含む版です。
