@@ -435,6 +435,26 @@ jobs:
           go test ./internal/cli -run '^Test((GoStructuralMemberTypes|DefaultPackageClasses|FlatPackageFullNames)RenderSVG|ClassTitleRendersLiteralMarkupAndPreprocessorText)$' -count=1
           UMLGEN_BIN="$PWD/umlgen" \
             ./examples/order-service/generate.sh "$RUNNER_TEMP/umlgen-demo"
+      - name: E2E smoke of every language and diagram
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Ubuntu's plantuml package (1.2020.2) cannot draw annotation
+          # declarations with members, so render with the PlantUML release the
+          # reusable PR workflow pins (see umlgen-pr-diff.yml), checked by digest.
+          jar="$RUNNER_TEMP/plantuml-e2e/plantuml.jar"
+          mkdir -p "$(dirname "$jar")"
+          download() {
+            curl --fail --location --silent --show-error --retry 3 --retry-delay 10 --retry-all-errors "$1" --output "$jar" &&
+              echo "$2  $jar" | sha256sum --check
+          }
+          download https://repo.maven.apache.org/maven2/net/sourceforge/plantuml/plantuml/1.2026.6/plantuml-1.2026.6.jar \
+              e620ae095a2ba0134d3c33fd5ae34ff01e785f3df1796c0898802b8761a033a8 ||
+            download https://github.com/plantuml/plantuml/releases/download/v1.2026.6/plantuml-1.2026.6.jar \
+              89948f14c93756c7a3fb7b69078ff37e8489fd79dd430c582b931e2f65358690
+          PLANTUML_JAR="$jar" python3 scripts/e2e-smoke.py --binary ./umlgen --render --renderer jar \
+            --work-dir "$RUNNER_TEMP/e2e-smoke"
       - name: Test accuracy baseline comparison
         if: runner.os == 'Linux'
         run: python3 -m unittest discover -s scripts -p test_measure_accuracy.py

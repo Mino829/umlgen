@@ -1,0 +1,14 @@
+version: 1
+components:
+  - name: Domain
+    match:
+      - language: typescript
+        package_prefix: shop/src/domain
+  - name: Application
+    match:
+      - language: typescript
+        package_prefix: shop/src/services
+  - name: Shared
+    match:
+      - language: typescript
+        package_prefix: shop/src/shared
