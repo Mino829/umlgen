@@ -34,6 +34,8 @@ type sourcePackage struct {
 	info               *types.Info
 	checked            *types.Package
 	state              int
+	// pending holds the type errors to classify once every package is checked.
+	pending []types.Error
 }
 type declaration struct {
 	callable sequence.Callable
@@ -55,6 +57,33 @@ type analyzer struct {
 	functions    map[*types.Func]*declaration
 	literals     map[*ast.FuncLit]*declaration
 	candidates   candidateIndex
+	// initializers counts the package variable initializers collected;
+	// firstInitializer locates their one shared diagnostic.
+	initializers     int
+	firstInitializer ast.Node
+	// unloadedSpecs maps the path position of each import spec that the
+	// selection cannot satisfy to its import path; unloaded keeps the first
+	// such position of every path whose import go/types reported.
+	unloadedSpecs map[token.Pos]string
+	unloaded      map[string]token.Pos
+	// unnamed holds the unloaded non-standard imports without a declared
+	// name, whose real package name may differ from any path-derived one;
+	// blank marks those bound to "_" because the path-derived name collides
+	// with a declaration of the importing package. foreign maps each
+	// undefined identifier accepted as a reference into unloaded imports to
+	// the import paths it may come from.
+	unnamed map[*ast.ImportSpec]bool
+	blank   map[*ast.ImportSpec]bool
+	foreign map[*ast.Ident]foreignName
+}
+
+// foreignName is an undefined identifier accepted as a reference into the
+// unloaded imports at paths: the package qualifier of an import whose real
+// name is unknown, or (dot) a name declared by a dot import.
+type foreignName struct {
+	ident *ast.Ident
+	paths []string
+	dot   bool
 }
 
 // Analyze performs fresh, in-process semantic analysis of the selected snapshots.
@@ -95,11 +124,13 @@ func Analyze(ctx context.Context, sources []sequence.Source) (sequence.Program, 
 // loadAnalyzer captures, parses, checks and indexes each supplied snapshot once.
 // Both projections consume this same source-backed semantic representation.
 func loadAnalyzer(ctx context.Context, sources []sequence.Source) (*analyzer, error) {
-	a := &analyzer{ctx: ctx, fset: token.NewFileSet(), program: sequence.Program{Language: "go", Backend: "go/parser + go/types (selected sources only)"}, packages: map[string]*sourcePackage{}, imports: map[string][]*sourcePackage{}, functions: map[*types.Func]*declaration{}, literals: map[*ast.FuncLit]*declaration{}}
+	a := &analyzer{ctx: ctx, fset: token.NewFileSet(), program: sequence.Program{Language: "go", Backend: "go/parser + go/types (selected sources only)"}, packages: map[string]*sourcePackage{}, imports: map[string][]*sourcePackage{}, functions: map[*types.Func]*declaration{}, literals: map[*ast.FuncLit]*declaration{}, unloadedSpecs: map[token.Pos]string{}, unloaded: map[string]token.Pos{}, unnamed: map[*ast.ImportSpec]bool{}, blank: map[*ast.ImportSpec]bool{}, foreign: map[*ast.Ident]foreignName{}}
 	a.sourceByPath = make(map[string]sequence.Source, len(sources))
 	ordered := append([]sequence.Source(nil), sources...)
 	sort.Slice(ordered, func(i, j int) bool { return ordered[i].Path < ordered[j].Path })
 	seen := map[string]bool{}
+	build := newBuildContext()
+	var excluded []sequence.Source
 	for _, source := range ordered {
 		if err := ctx.Err(); err != nil {
 			return a, err
@@ -109,10 +140,18 @@ func loadAnalyzer(ctx context.Context, sources []sequence.Source) (*analyzer, er
 			continue
 		}
 		seen[source.Path] = true
+		if !build.matches(source) {
+			excluded = append(excluded, source)
+			continue
+		}
+		file, err := parser.ParseFile(a.fset, source.Path, source.Content, parser.AllErrors|parser.ParseComments|parser.SkipObjectResolution)
+		if file != nil && !source.Named && usesCgo(file) {
+			excluded = append(excluded, source)
+			continue
+		}
 		a.sourceByPath[source.Path] = source
 		hash := sha256.Sum256(source.Content)
 		a.program.Files = append(a.program.Files, sequence.File{Path: source.Path, Hash: fmt.Sprintf("%x", hash)})
-		file, err := parser.ParseFile(a.fset, source.Path, source.Content, parser.AllErrors|parser.ParseComments|parser.SkipObjectResolution)
 		if err != nil {
 			a.parseErrors(err, source)
 		}
@@ -124,12 +163,13 @@ func loadAnalyzer(ctx context.Context, sources []sequence.Source) (*analyzer, er
 		key := filepath.Dir(source.Path) + "\x00" + file.Name.Name
 		pkg := a.packages[key]
 		if pkg == nil {
-			pkg = &sourcePackage{key: key, path: unit.PackagePath, context: unit.PackageContext, info: &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}, Selections: map[*ast.SelectorExpr]*types.Selection{}, Instances: map[*ast.Ident]types.Instance{}, Scopes: map[ast.Node]*types.Scope{}}}
+			pkg = &sourcePackage{key: key, path: unit.PackagePath, context: unit.PackageContext, info: &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}, Selections: map[*ast.SelectorExpr]*types.Selection{}, Instances: map[*ast.Ident]types.Instance{}, Implicits: map[ast.Node]types.Object{}, Scopes: map[ast.Node]*types.Scope{}}}
 			a.packages[key] = pkg
-			// A main package (e.g. a `//go:build ignore` generator beside a
-			// library) is never importable, so it must not shadow its directory.
-			// It shares the directory's import path, so its context carries the
-			// package name to keep callable and state IDs distinct.
+			// A main package (e.g. a `//go:build ignore` generator named as a
+			// target beside a library) is never importable, so it must not
+			// shadow its directory. It shares the directory's import path, so
+			// its context carries the package name to keep callable and state
+			// IDs distinct.
 			if file.Name.Name == "main" {
 				pkg.context += "#main"
 			} else {
@@ -140,6 +180,8 @@ func loadAnalyzer(ctx context.Context, sources []sequence.Source) (*analyzer, er
 		pkg.files = append(pkg.files, sf)
 		a.files = append(a.files, sf)
 	}
+	a.reportExcluded(excluded)
+	a.nameUnloadedImports()
 	keys := make([]string, 0, len(a.packages))
 	for key := range a.packages {
 		keys = append(keys, key)
@@ -151,8 +193,13 @@ func loadAnalyzer(ctx context.Context, sources []sequence.Source) (*analyzer, er
 		}
 		a.check(a.packages[key])
 	}
+	a.reportUnloaded()
+	a.classifyErrors(keys)
 	for _, sf := range a.files {
 		a.collect(sf)
+	}
+	if a.initializers != 0 {
+		a.diagnostic("implicit-initialization", fmt.Sprintf("Package variable initializers are separate source regions (%d); implicit package initialization order is not projected.", a.initializers), a.firstInitializer, false)
 	}
 	sort.Slice(a.declarations, func(i, j int) bool { return a.declarations[i].callable.ID < a.declarations[j].callable.ID })
 	ids := map[string]bool{}
@@ -228,7 +275,13 @@ func (a *analyzer) check(p *sourcePackage) {
 	}
 	config := types.Config{Importer: a, Error: func(err error) {
 		if e, ok := err.(types.Error); ok {
-			a.diagnosticAt("type-error", e.Msg, e.Pos, true)
+			if path, ok := a.unloadedSpecs[e.Pos]; ok && strings.HasPrefix(e.Msg, "could not import ") {
+				if pos, seen := a.unloaded[path]; !seen || e.Pos < pos {
+					a.unloaded[path] = e.Pos
+				}
+				return
+			}
+			p.pending = append(p.pending, e)
 		} else {
 			a.program.Diagnostics = append(a.program.Diagnostics, sequence.Diagnostic{Code: "type-error", Message: err.Error(), Error: true})
 		}
@@ -384,7 +437,9 @@ func (a *analyzer) collect(sf *sourceFile) {
 			for _, spec := range gen.Specs {
 				if v, ok := spec.(*ast.ValueSpec); ok && len(v.Values) > 0 && !a.parserDamaged(sf, v) {
 					a.declare(sf, v, nil, v.Values, "<initializer>", sf.pkg.path+".<initializer>@"+a.suffix(v), sf.pkg.path, "()", "", nil)
-					a.diagnostic("implicit-initialization", "Package variable initializer is a separate source region; implicit package initialization order is not projected.", v, false)
+					if a.initializers++; a.firstInitializer == nil {
+						a.firstInitializer = v
+					}
 				}
 			}
 		}

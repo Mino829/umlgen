@@ -165,7 +165,21 @@ func (b *activityBuilder) action(n ast.Node, in []activityPending) []activityPen
 }
 
 func (b *activityBuilder) unsupported(n ast.Node, in []activityPending, reason string) []activityPending {
-	id := b.node("unsupported", reason+": "+b.text(n), n)
+	return b.unsupportedLabel(n, in, reason, b.text(n))
+}
+
+// launch keeps a defer or go statement unsupported, marking a call into an
+// import outside the selection as external.
+func (b *activityBuilder) launch(s ast.Stmt, call *ast.CallExpr, in []activityPending, reason string) []activityPending {
+	label := b.text(s)
+	if _, ok := b.a.unloadedCall(b.pkg, call); ok {
+		label = "external: " + label
+	}
+	return b.unsupportedLabel(s, in, reason, label)
+}
+
+func (b *activityBuilder) unsupportedLabel(n ast.Node, in []activityPending, reason, label string) []activityPending {
+	id := b.node("unsupported", reason+": "+label, n)
 	b.connect(in, id)
 	file, span := b.a.location(n)
 	b.graph.Diagnostics = append(b.graph.Diagnostics, sequence.Diagnostic{Code: "activity-unsupported", Message: reason, File: file, Span: span})
@@ -248,9 +262,9 @@ func (b *activityBuilder) statement(stmt ast.Stmt, in []activityPending, scope a
 		}
 		return b.action(s, in)
 	case *ast.DeferStmt:
-		return b.unsupported(s, in, "defer/recover transfer is not modeled")
+		return b.launch(s, s.Call, in, "defer/recover transfer is not modeled")
 	case *ast.GoStmt:
-		return b.unsupported(s, in, "goroutine execution is not modeled")
+		return b.launch(s, s.Call, in, "goroutine execution is not modeled")
 	case *ast.SelectStmt:
 		return b.unsupported(s, in, "select communication is not modeled")
 	case *ast.SendStmt:
@@ -592,6 +606,11 @@ func (b *activityBuilder) expression(expr ast.Expr, in []activityPending) []acti
 			return nil
 		case "recover":
 			return b.unsupported(e, in, "defer/recover transfer is not modeled")
+		}
+		if _, ok := b.a.unloadedCall(b.pkg, e); ok {
+			id := b.node("action", "external: "+b.text(e), e)
+			b.connect(in, id)
+			return []activityPending{{from: id}}
 		}
 		return b.action(e, in)
 	case *ast.SelectorExpr:

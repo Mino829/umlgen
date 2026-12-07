@@ -41,7 +41,7 @@ func FormatSequence(report SequenceReport) string {
 		fmt.Fprintln(&out, "Python binding uses selected sources with Tree-sitter; nothing is imported or run, and no interpreter, mypy or pyright is used. A call expands only when the precision gate proves one body: stable module, nested and imported functions, exact construction, an exact class qualifier, typing.final contracts and name-mangled private members. Annotations are contracts that admit subclasses, so self, cls and annotated receivers give candidates; decorators, getattr, dynamic imports, rebound names and lookup hooks stay unexpanded with a \"precision gate\" reason. An await marks a possible suspension; calling an async def creates a coroutine without running it, and create_task/gather schedule work that is joined only where awaited.")
 	}
 	if view.Program.Language == "go" {
-		fmt.Fprintln(&out, "Go ordering covers lexical calls/receives only, not non-call operand evaluation order.")
+		fmt.Fprintln(&out, "Go ordering covers lexical calls/receives only, not non-call operand evaluation order. Imports outside the selected sources (standard library, external modules) are not loaded; calls into them are external. Files are selected by build constraints for the host GOOS/GOARCH with cgo disabled and no extra tags; files named as targets are always selected.")
 	}
 	renderer := sequenceExplainer{
 		out:       &out,

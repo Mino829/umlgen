@@ -431,10 +431,10 @@ func F(c *Connection, xs []int) {
 }
 
 func TestStateMainPackageBesideLibraryKeepsDistinctTargets(t *testing.T) {
-	sources := selected(t, map[string]string{
+	sources := namedTargets(selected(t, map[string]string{
 		"lib/lib.go": "package lib\ntype Job struct{ State string }\nconst LibBusy = \"lib\"\nfunc Use(j *Job) { j.State = LibBusy }\n",
 		"lib/gen.go": "//go:build ignore\n\npackage main\ntype Job struct{ State string }\nconst GenBusy = \"gen\"\nfunc main() { j := &Job{}; j.State = GenBusy }\n",
-	})
+	}), "lib/gen.go")
 	root := sources[0].Root
 	for context, constant := range map[string]string{root: "LibBusy", root + "#main": "GenBusy"} {
 		id := context + "::example.test/app/lib.Job"
