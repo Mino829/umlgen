@@ -438,6 +438,9 @@ jobs:
       - name: Test accuracy baseline comparison
         if: runner.os == 'Linux'
         run: python3 -m unittest discover -s scripts -p test_measure_accuracy.py
+      - name: Test repository stats collection
+        if: runner.os == 'Linux'
+        run: python3 -m unittest discover -s scripts -p test_repo_stats.py
       - name: Verify self-generated package diagram
         if: runner.os == 'Linux'
         shell: bash
