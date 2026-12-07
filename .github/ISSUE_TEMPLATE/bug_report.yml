@@ -1,0 +1,96 @@
+name: Bug report / 不具合報告
+description: umlgen crashes, fails, or behaves differently from the documentation. / 異常終了・エラー・ドキュメントと異なる動作
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! If the diagram is produced but its content is wrong or incomplete, please use **Diagram accuracy** instead.
+        報告ありがとうございます。図は出力されるが内容が誤っている・足りない場合は **Diagram accuracy / 図の誤り** を使ってください。
+
+        Do not paste secrets or confidential source code. Security issues: use a [private security advisory](https://github.com/Mino829/umlgen/security/advisories/new).
+        秘密情報や公開できないソースは貼らないでください。脆弱性は非公開の security advisory で報告してください。
+  - type: input
+    id: version
+    attributes:
+      label: umlgen version / バージョン
+      description: Output of `umlgen version`
+      placeholder: umlgen version 0.11.0
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: Installation / 導入方法
+      options:
+        - Homebrew
+        - Scoop
+        - go install
+        - Release archive / 配布アーカイブ
+        - GitHub Actions reusable workflow
+        - Built from source / ソースからビルド
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: OS
+      options:
+        - macOS (Apple silicon)
+        - macOS (Intel)
+        - Windows
+        - Linux
+    validations:
+      required: true
+  - type: dropdown
+    id: language
+    attributes:
+      label: Source language / 解析した言語
+      multiple: true
+      options:
+        - Java
+        - Go
+        - C#
+        - TypeScript
+        - Kotlin
+        - Python
+        - jvm (Java + Kotlin)
+        - Not language-specific / 言語に依存しない
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Command / 実行したコマンド
+      description: The full command line and the `.umlgen.yaml` if one was used. / コマンドライン全体と、使った場合は `.umlgen.yaml`
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened / 起きたこと
+      description: Error message, exit code, and relevant output. / エラーメッセージ・終了コード・関係する出力
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior / 期待した動作
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal reproduction / 最小の再現手順
+      description: A small source file or public repository and commit that reproduces the problem. / 再現できる小さなソース、または公開リポジトリとコミット
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks / 確認
+      options:
+        - label: I am using the latest release, or the problem also happens with it. / 最新版を使っている、または最新版でも起きる
+          required: true
+        - label: The report contains no secrets or confidential code. / 秘密情報や公開できないコードを含まない
+          required: true

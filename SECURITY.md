@@ -2,12 +2,12 @@
 
 ## Supported Versions
 
-We release security updates only for the latest minor version of `umlgen`. Older minor lines are not supported; please upgrade to the latest 0.8.x release.
+We release security updates only for the latest minor version of `umlgen`. Older minor lines are not supported; please upgrade to the latest 0.11.x release.
 
-| Version | Supported          |
-| ------- | ------------------ |
-| 0.8.x   | :white_check_mark: |
-| < 0.8.0 | :x:                |
+| Version  | Supported          |
+| -------- | ------------------ |
+| 0.11.x   | :white_check_mark: |
+| < 0.11.0 | :x:                |
 
 ## Reporting a Vulnerability
 

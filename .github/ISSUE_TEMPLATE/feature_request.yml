@@ -1,0 +1,41 @@
+name: Feature request / 機能要望
+description: A new diagram, language feature, option or integration. / 新しい図・言語機能・オプション・連携の要望
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / 困っていること
+      description: What are you trying to understand or review, and what gets in the way today? / 何を理解・レビューしたくて、今は何が妨げになっているか
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal / 提案
+      description: The command, option or output you would like. An example diagram helps. / 欲しいコマンド・オプション・出力。図の例があると助かります
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area / 対象
+      multiple: true
+      options:
+        - Java
+        - Go
+        - C#
+        - TypeScript
+        - Kotlin
+        - Python
+        - New language / 新しい言語
+        - Diagram output / 図の表示
+        - CLI / configuration
+        - GitHub Actions / PR diff
+        - Installation / 導入
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives / 代わりに使っている方法
+      description: Other tools or workarounds you use today. / 今使っている他のツールや回避策

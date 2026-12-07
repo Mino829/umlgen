@@ -2,9 +2,26 @@
 
 更新日: 2026-12-07
 
-## 次の作業
+## 運用方針（v0.11.0以降）
 
-- Windowsのネイティブ配布検証（Scoop）で、ローカルPlantUMLの描画がまれに時間切れになる（再実行で成功）。継続して起きる場合は描画期限を見直す。
+v0.11.0で、ロードマップ（#16・#194）の対象とした全6言語のclass／package／component／sequence図、Java・Goのactivity／state図、配置図、差分、watch、PR差分workflow、配布（Homebrew／Scoop）がそろったため、機能の追加は一区切りとします。今後は利用者のフィードバックをもとに改善します。
+
+- **受付窓口**：Issueフォーム（不具合・図の誤り・機能要望・感想）と[Discussions](https://github.com/Mino829/umlgen/discussions)。脆弱性は非公開のsecurity advisoryで受け付ける。
+- **優先順位**：
+  1. 脆弱性
+  2. 異常終了・誤った出力（`bug`）
+  3. 図の誤り（`accuracy`）
+  4. 導入・ドキュメントの問題
+  5. 機能要望（`enhancement`）。要望の数と、製品方針（[開発の方向性](development-direction.md)）への合い方で判断する。
+- **図の誤りの報告**：受けた例は、該当言語のfixtureか回帰テストに加える。実在のOSSで起きた場合は、`scripts/measure-accuracy.py`の計測で後退していないことも確かめる。
+- **リリース**：修正がたまったらパッチ版（v0.11.x）を出す。脆弱性の修正は単独でも出す。手順は[v0.11.0公開安定版](#v0110公開安定版)の記録と同じ（タグ、Release workflow、SHA-256とprovenanceの照合、Homebrew／Scoopと版表記の更新）。
+- **既知の注意点**：Windowsのネイティブ配布検証（Scoop）で、ローカルPlantUMLの描画がまれに時間切れになる（再実行で成功）。継続して起きる場合は描画期限を見直す。
+
+## 未着手の候補（要望があれば着手）
+
+- C#・TypeScript・Kotlin・Pythonのactivity／state図
+- `--language jvm`でのsequence／activity／state（JavaとKotlinをまたぐ呼び出し）
+- Python・Kotlinのsequenceでの閉世界の仮定（選択範囲外にサブクラスがないとみなす）。現在は他の言語と同じく、上書きできる呼び出しを候補として表示する。
 
 ## v0.11.0公開安定版
 
@@ -259,6 +276,6 @@ PR #80の初回Windows CIでは、通常file配下のchildに対するnot-exist�
 
 ## 進め方
 
-- `--explain` とレイアウト設定は別 PR にする
-- 各 PR では Java と Go の代表的な fixture、CLI ヘルプ、README、PlantUML 出力の回帰テストを更新し、macOS・Linux・Windows の CI を通す
-- 新機能ごとにロードマップ #16 のチェック欄を更新する
+- 1つの修正は1つのIssueとPRで扱い、PRの本文に`Closes #N`を書く
+- 各PRでは、該当言語のfixtureと回帰テスト、CLIヘルプ、README（日英）、PlantUML出力のgoldenを更新し、macOS・Linux・Windows のCIを通す
+- 解析結果が変わる修正では、`scripts/measure-accuracy.py --check-baseline`で精度の後退がないことを確かめる
