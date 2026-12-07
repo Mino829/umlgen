@@ -14,7 +14,7 @@ body:
     id: version
     attributes:
       label: umlgen version / バージョン
-      placeholder: umlgen version 0.11.0
+      placeholder: umlgen version 1.0.0
     validations:
       required: true
   - type: dropdown
