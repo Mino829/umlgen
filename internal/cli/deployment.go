@@ -111,24 +111,26 @@ func deploymentError(err error) (int, error) {
 
 func printDeploymentHelp(w io.Writer) {
 	fmt.Fprintln(w, `Usage:
-  umlgen deployment --manifest FILE [options]
+  umlgen deployment [options]
+
+Specify the manifest with --manifest or set diagrams.deployment.manifest in .umlgen.yaml.
 
 Draw declared Compose or Kubernetes topology, never observed runtime state.
 No source scan, environment expansion, build or runtime tools are used.
 
 Options:
-  --manifest FILE                 Explicit manifest (required unless configured)
-  --manifest-format FORMAT        auto, compose or kubernetes
-  --boundary-config FILE          Explicit component boundaries
-  --mapping-config FILE           Explicit bindings (requires boundaries)
-  --output, -o FILE               Output (default deployment-diagram.puml)
-  --format, -f FORMAT             plantuml, svg or png
+  --manifest FILE                Explicit manifest (YAML: diagrams.deployment.manifest)
+  --manifest-format FORMAT       auto, compose or kubernetes (YAML: diagrams.deployment.manifest_format)
+  --boundary-config FILE         Explicit component boundaries (YAML: diagrams.deployment.boundary_config)
+  --mapping-config FILE          Explicit bindings (requires boundaries) (YAML: diagrams.deployment.mapping_config)
+  --output, -o FILE              Output (default deployment-diagram.puml) (YAML: output.file)
+  --format, -f FORMAT             plantuml, svg or png (YAML: output.format)
   --title TEXT                   Diagram title
   --explain                      Explain declared evidence and limitations
-  --renderer TYPE                auto, local, jar or server
-  --server-url URL               PlantUML server
-  --render-timeout DURATION      Rendering timeout (default 30s; 0 disables timeout)
-  --config FILE                  Shared configuration
+  --renderer TYPE                auto, local, jar or server (YAML: renderer.type)
+  --server-url URL               PlantUML server (YAML: renderer.server_url)
+  --render-timeout DURATION      Rendering timeout (default 30s; 0 disables timeout) (YAML: renderer.timeout)
+  --config FILE                  Shared YAML configuration file
   --quiet, -q                    Suppress progress
   --verbose, -v                  Verbose output
 

@@ -374,24 +374,26 @@ func printSequenceHelp(w io.Writer) {
 	fmt.Fprint(w, `Project source-backed static calls and control regions, not an execution trace.
 
 Usage:
-  umlgen sequence [target] --entry <callable-selector> [flags]
+  umlgen sequence [target] [flags]
+
+Specify the entry with --entry or set diagrams.sequence.entry in .umlgen.yaml.
 
 Flags:
-      --entry string              unique simple name, qualified name/signature, or context::selector
-      --language string           `+semanticLanguageChoices("sequence")+`
-      --max-call-depth int        direct-call expansion depth; 0 keeps entry calls only (default 3)
-      --max-participants int      participant cap including entry (default 30)
-      --max-messages int          call/async/defer/channel message cap (default 200)
-      --java-release int          Java source release >=17 (default 17); Java only
-      --analysis-timeout duration  analysis deadline (default 30s; cooperative for Go, C#, TypeScript, Kotlin and Python)
-      --exclude string            replace configured path excludes (repeatable)
+      --entry string              unique simple name, qualified name/signature, or context::selector (YAML: diagrams.sequence.entry)
+      --language string           `+semanticLanguageChoices("sequence")+` (YAML: language)
+      --max-call-depth int        direct-call expansion depth; 0 keeps entry calls only (default 3) (YAML: diagrams.sequence.max_call_depth)
+      --max-participants int      participant cap including entry (default 30) (YAML: diagrams.sequence.max_participants)
+      --max-messages int          call/async/defer/channel message cap (default 200) (YAML: diagrams.sequence.max_messages)
+      --java-release int          Java source release >=17 (default 17); Java only (YAML: diagrams.sequence.java_release)
+      --analysis-timeout duration analysis deadline (default 30s; cooperative for Go, C#, TypeScript, Kotlin and Python) (YAML: diagrams.sequence.analysis_timeout)
+      --exclude string            replace configured path excludes (repeatable) (YAML: exclude)
       --explain                   source positions/snippets, candidates, diagnostics and omissions
-  -o, --output string             output file (default sequence-diagram.puml)
-  -f, --format string             plantuml, svg, or png
+  -o, --output string             output file (default sequence-diagram.puml) (YAML: output.file)
+  -f, --format string             plantuml, svg, or png (YAML: output.format)
       --title string              safe diagram title
-      --renderer string           auto, local, jar, or server
-      --server-url string         URL only for explicitly selected server renderer
-      --render-timeout duration   rendering timeout (default 30s; 0 disables timeout)
+      --renderer string           auto, local, jar, or server (YAML: renderer.type)
+      --server-url string         URL only for explicitly selected server renderer (YAML: renderer.server_url)
+      --render-timeout duration   rendering timeout (default 30s; 0 disables timeout) (YAML: renderer.timeout)
       --config string             YAML configuration file
   -q, --quiet                     suppress progress, not requested explanations
   -v, --verbose                   verbose source progress

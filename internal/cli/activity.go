@@ -125,22 +125,24 @@ func printActivityHelp(w io.Writer) {
 	fmt.Fprint(w, `Draw source-backed control-flow possibilities inside one selected function.
 
 Usage:
-  umlgen activity [target] --function <callable-selector> [flags]
+  umlgen activity [target] [flags]
+
+Specify the function with --function or set diagrams.activity.function in .umlgen.yaml.
 
 Flags:
-      --function string           unique name, qualified name/signature, or context::selector
-      --language string           `+semanticLanguageChoices("activity")+`
-      --max-nodes int             hard CFG node cap including entry/exit (default 500)
-      --java-release int          Java source release >=17 (default 17); Java only
-      --analysis-timeout duration analysis deadline (default 30s; cooperative for Go)
-      --exclude string            replace configured excludes (repeatable)
+      --function string           unique name, qualified name/signature, or context::selector (YAML: diagrams.activity.function)
+      --language string           `+semanticLanguageChoices("activity")+` (YAML: language)
+      --max-nodes int             hard CFG node cap including entry/exit (default 500) (YAML: diagrams.activity.max_nodes)
+      --java-release int          Java source release >=17 (default 17); Java only (YAML: diagrams.activity.java_release)
+      --analysis-timeout duration analysis deadline (default 30s; cooperative for Go) (YAML: diagrams.activity.analysis_timeout)
+      --exclude string            replace configured excludes (repeatable) (YAML: exclude)
       --explain                   nodes, edges, captured source snippets and limitations
-  -o, --output string             output file (default activity-diagram.puml)
-  -f, --format string             plantuml, svg, or png
+  -o, --output string             output file (default activity-diagram.puml) (YAML: output.file)
+  -f, --format string             plantuml, svg, or png (YAML: output.format)
       --title string              safe diagram title
-      --renderer string           auto, local, jar, or server
-      --server-url string         URL only for explicitly selected server renderer
-      --render-timeout duration   rendering timeout (default 30s; 0 disables timeout)
+      --renderer string           auto, local, jar, or server (YAML: renderer.type)
+      --server-url string         URL only for explicitly selected server renderer (YAML: renderer.server_url)
+      --render-timeout duration   rendering timeout (default 30s; 0 disables timeout) (YAML: renderer.timeout)
       --config string             YAML configuration file
   -q, --quiet                     suppress progress, not requested explanations
   -v, --verbose                   verbose source progress

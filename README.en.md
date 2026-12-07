@@ -453,6 +453,8 @@ diagrams:
 
 Precedence is **CLI flags > configuration file > built-in defaults**. The configuration file is `.umlgen.yaml` in the current directory, or only the file given with `--config` (which replaces `.umlgen.yaml` and must exist). An explicitly passed CLI value wins even when empty (`--language ""` means `auto`). Paths in YAML are relative to the configuration file; CLI paths are relative to the current directory. Unknown keys under `diagrams` are configuration errors (exit 2).
 
+For `sequence`, `activity`, `state`, `component`, and `deployment`, you can supply the required inputs in the configuration file instead of passing flags. Each command's `--help` lists the corresponding YAML keys.
+
 A `.umlgen.yaml` that is picked up automatically may come from a checkout you have not reviewed, so it is restricted; a file named with `--config` (including `--config .umlgen.yaml`) is not.
 
 The automatically loaded file must be a regular file no larger than 16 MiB. If it is a symbolic link, it must point inside the same Git repository (the working directory outside Git).

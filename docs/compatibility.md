@@ -93,6 +93,8 @@ umlgenが書く`.puml`は、`@startuml`の次の行に次のコメントを持�
 
 `.umlgen.yaml`のキーです。優先順位はコマンドライン、設定ファイル、既定値の順です。`diagrams`の下の未知のキーは設定エラー（終了コード2）です。
 
+`sequence`・`activity`・`state`・`component`・`deployment`の必須入力は、フラグの代わりに設定ファイルでも指定できます。フラグとキーの対応は各コマンドの`--help`に表示します。
+
 | キー | 値 |
 | --- | --- |
 | `language` | `auto`、`java`、`go`、`csharp`、`typescript`、`kotlin`、`python`、`jvm` |

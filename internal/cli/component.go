@@ -230,22 +230,25 @@ func printComponentHelp(w io.Writer) {
 	fmt.Fprint(w, `Aggregate package dependencies into explicitly configured architecture boundaries.
 
 Usage:
-  umlgen component [target] --boundary-config <architecture.yaml> [flags]
+  umlgen component [target] [flags]
+
+Specify the boundary definition with --boundary-config or set
+diagrams.component.boundary_config in .umlgen.yaml.
 
 Flags:
-      --boundary-config string   strict version: 1 boundary YAML (required)
-      --dependency-source string declared-types, imports, or both (default both)
-      --external string          hide or show external package identities (default hide)
-      --language string          `+languageChoices()+languageGroupNote()+`
-      --exclude string           replace configured file/path excludes (repeatable)
+      --boundary-config string   strict version: 1 boundary YAML (YAML: diagrams.component.boundary_config)
+      --dependency-source string declared-types, imports, or both (default both) (YAML: diagrams.component.dependency_source)
+      --external string          hide or show external package identities (default hide) (YAML: diagrams.component.external)
+      --language string          `+languageChoices()+languageGroupNote()+` (YAML: language)
+      --exclude string           replace configured file/path excludes (repeatable) (YAML: exclude)
       --no-cache                 disable syntax cache, not boundary validation
       --explain                  boundary ownership, original package/type/import evidence
-  -o, --output string            output file (default component-diagram.puml)
-  -f, --format string            plantuml, svg, or png
+  -o, --output string            output file (default component-diagram.puml) (YAML: output.file)
+  -f, --format string            plantuml, svg, or png (YAML: output.format)
       --title string             safe diagram title
-      --renderer string          auto, local, jar, or server
-      --server-url string        URL only for explicitly selected server renderer
-      --render-timeout duration  rendering timeout (default 30s; 0 disables timeout)
+      --renderer string          auto, local, jar, or server (YAML: renderer.type)
+      --server-url string        URL only for explicitly selected server renderer (YAML: renderer.server_url)
+      --render-timeout duration  rendering timeout (default 30s; 0 disables timeout) (YAML: renderer.timeout)
       --config string            shared YAML configuration file
   -q, --quiet                    suppress progress, not requested explanations
   -v, --verbose                  verbose source/cache progress
