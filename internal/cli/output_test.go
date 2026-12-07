@@ -71,7 +71,7 @@ func TestWriteDiagramReplacesExistingFileWithoutStagingResidue(t *testing.T) {
 	if err := writeDiagram(path, "@startuml\n@enduml\n"); err != nil {
 		t.Fatal(err)
 	}
-	if got := packageCLIRead(t, path); got != "@startuml\n@enduml\n" {
+	if got := packageCLIRead(t, path); got != "@startuml\n"+generatedMarker+"\n@enduml\n" {
 		t.Fatalf("content = %q", got)
 	}
 	if info, err := os.Stat(path); err != nil {

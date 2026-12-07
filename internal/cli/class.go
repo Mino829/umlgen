@@ -211,14 +211,14 @@ func runClassMode(
 	} else {
 		analysis.Project.Types = types
 	}
-	pumlPath := diagramOutputPath(cfg.Output.File)
 	var content string
 	if noChanges {
 		content = plantuml.Placeholder(o.title, opts)
 	} else {
 		content = plantuml.Generate(analysis, opts)
 	}
-	if err := writeDiagram(pumlPath, content); err != nil {
+	pumlPath, err := writeOutput(cfg, content)
+	if err != nil {
 		return exitOutput, err
 	}
 	classes, interfaces := countKinds(types)

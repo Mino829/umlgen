@@ -214,8 +214,8 @@ func runPackageMode(args []string, inherited commonOptions, stdout, stderr io.Wr
 	if err != nil {
 		return exitError, err
 	}
-	path := diagramOutputPath(cfg.Output.File)
-	if err := writeDiagram(path, content); err != nil {
+	path, err := writeOutput(cfg, content)
+	if err != nil {
 		return exitOutput, err
 	}
 	if !o.quiet {
