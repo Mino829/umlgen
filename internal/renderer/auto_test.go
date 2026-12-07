@@ -59,23 +59,11 @@ func TestMain(m *testing.M) {
 			os.Exit(7)
 		case "missing":
 			os.Exit(0)
-		case "syntax":
-			// PlantUML writes an error image and exits 200 on syntax errors.
-			format := "svg"
-			if os.Args[len(os.Args)-2] == "-tpng" {
-				format = "png"
-			}
-			if err := os.WriteFile(outputPath(os.Args[len(os.Args)-1], format), []byte("error image"), 0o644); err != nil {
-				fmt.Fprintln(os.Stderr, err)
-				os.Exit(11)
-			}
-			fmt.Fprintln(os.Stderr, "Syntax Error?")
-			os.Exit(200)
 		case "timeout":
 			fmt.Fprintln(os.Stderr, "renderer started")
 			time.Sleep(time.Minute)
 			os.Exit(0)
-		case "success", "empty", "lingering":
+		case "success", "empty", "invalid", "syntax", "lingering":
 			if mode == "lingering" {
 				// The descendant runs the test binary itself from outside the
 				// test's directories: Windows cannot remove a running
@@ -89,17 +77,32 @@ func TestMain(m *testing.M) {
 					os.Exit(14)
 				}
 			}
-			format := "svg"
+			format, image := "svg", helperSVG
 			if os.Args[len(os.Args)-2] == "-tpng" {
-				format = "png"
+				format, image = "png", helperPNG
 			}
-			var image []byte
-			if mode != "empty" {
-				image = []byte("mock image")
+			switch mode {
+			case "empty":
+				image = ""
+			case "invalid":
+				image = helperPNG
+				if format == "png" {
+					image = helperSVG
+				}
 			}
-			if err := os.WriteFile(outputPath(os.Args[len(os.Args)-1], format), image, 0o644); err != nil {
+			input := os.Args[len(os.Args)-1]
+			out := outputPath(input, format)
+			if len(os.Args) >= 5 && os.Args[len(os.Args)-4] == "-o" {
+				out = filepath.Join(os.Args[len(os.Args)-3], filepath.Base(out))
+			}
+			if err := os.WriteFile(out, []byte(image), 0o644); err != nil {
 				fmt.Fprintln(os.Stderr, err)
 				os.Exit(11)
+			}
+			if mode == "syntax" {
+				// PlantUML writes an error image and exits 200 on syntax errors.
+				fmt.Fprintln(os.Stderr, "Syntax Error?")
+				os.Exit(200)
 			}
 			os.Exit(0)
 		default:
@@ -109,6 +112,11 @@ func TestMain(m *testing.M) {
 	}
 	os.Exit(m.Run())
 }
+
+const (
+	helperSVG = `<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"/>`
+	helperPNG = "\x89PNG\r\n\x1a\nmock PNG data"
+)
 
 func installRendererHelpers(t *testing.T, names ...string) string {
 	t.Helper()
@@ -263,7 +271,7 @@ func TestRenderAutoJarFallback(t *testing.T) {
 						t.Fatal(err)
 					}
 					data, readErr := os.ReadFile(out)
-					if readErr != nil || string(data) != "mock image" {
+					if readErr != nil || string(data) != helperPNG {
 						t.Fatalf("unexpected fallback output: data=%q err=%v", data, readErr)
 					}
 					return

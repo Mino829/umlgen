@@ -456,7 +456,7 @@ The automatically loaded file must be a regular file no larger than 16 MiB. If i
 - Its `renderer.type: server` requires `--renderer server`, which can use the file's `server_url`. Setting only `--server-url` does not opt in. To trust the file's renderer choice, name the file with `--config`. Otherwise umlgen exits with 2 and sends nothing.
 - An output you did not name (a default such as `class-diagram.puml`, or the automatic file's `output.file`) is not written through a symbolic link that leaves the repository; `--output` and `--config` outputs keep following links.
 
-Rendering: the local `plantuml` command and `PLANTUML_JAR` run with `PLANTUML_SECURITY_PROFILE=SANDBOX` unless you set that variable yourself (generated diagrams need no includes or URLs). The server renderer requires an `http`/`https` `server_url`, does not follow redirects, and stores a response only if it is PNG or SVG data.
+Rendering: the local `plantuml` command and `PLANTUML_JAR` run with `PLANTUML_SECURITY_PROFILE=SANDBOX` unless you set that variable yourself (generated diagrams need no includes or URLs). The server renderer requires an `http`/`https` `server_url`, does not follow redirects, and stores a response only if it is PNG or SVG data. If rendering fails, the `.puml` and any previous image are kept. Replacing an image preserves its existing file permissions.
 
 ## Exit codes
 

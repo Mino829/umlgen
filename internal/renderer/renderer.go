@@ -32,8 +32,9 @@ const (
 const (
 	maxServerImageBytes = 32 << 20
 	maxServerErrorBytes = 8 << 10
-	// serverSniffBytes is how much of a response is inspected to recognise an image.
-	serverSniffBytes = 1024
+	// imageSniffBytes is how much output is inspected to recognise an image.
+	imageSniffBytes  = 1024
+	imageStagePrefix = ".umlgen-render-"
 )
 
 // Config controls rendering behaviour.
@@ -189,11 +190,23 @@ func runPlantUML(ctx context.Context, format, pumlPath, name string, args ...str
 	if err != nil {
 		return "", err
 	}
-	cmd := exec.CommandContext(ctx, name, append(args, typeFlag(format), input)...)
+	// Stage on the destination filesystem so publishing needs only a rename.
+	parent, base := filepath.Split(input)
+	parent, err = fsidentity.Resolve(parent)
+	if err != nil {
+		return "", fmt.Errorf("failed to resolve output directory: %w", err)
+	}
+	stage, err := os.MkdirTemp(parent, imageStagePrefix)
+	if err != nil {
+		return "", fmt.Errorf("failed to create rendering output directory: %w", err)
+	}
+	defer os.RemoveAll(stage)
+
+	cmd := exec.CommandContext(ctx, name, append(args, "-o", stage, typeFlag(format), input)...)
 	// The launcher starts in an empty private directory, never the working
 	// directory, which may be an untrusted checkout: a relative path in the
 	// user's JVM environment (a JAVA_TOOL_OPTIONS agent, CLASSPATH) cannot
-	// load code from it. PlantUML writes the image beside the absolute input.
+	// load code from it.
 	work, err := os.MkdirTemp("", "umlgen-render-")
 	if err != nil {
 		return "", fmt.Errorf("failed to create rendering directory: %w", err)
@@ -205,7 +218,7 @@ func runPlantUML(ctx context.Context, format, pumlPath, name string, args ...str
 	if _, chosen := os.LookupEnv("PLANTUML_SECURITY_PROFILE"); !chosen {
 		cmd.Env = append(os.Environ(), "PLANTUML_SECURITY_PROFILE=SANDBOX")
 	}
-	return runCommand(ctx, cmd, format, pumlPath)
+	return runCommand(ctx, cmd, format, filepath.Join(stage, outputPath(base, format)), outputPath(pumlPath, format))
 }
 
 func typeFlag(format string) string {
@@ -215,24 +228,7 @@ func typeFlag(format string) string {
 	return "-tsvg"
 }
 
-func runCommand(ctx context.Context, cmd *exec.Cmd, format, pumlPath string) (string, error) {
-	outPath := outputPath(pumlPath, format)
-	// Remove a stale output file so that a previous successful render is not
-	// mistaken for the result of this invocation.
-	_ = os.Remove(outPath)
-	path, err := runRenderer(ctx, cmd, outPath)
-	if err != nil {
-		// PlantUML writes an error image before exiting non-zero; never leave
-		// it behind as if it were the rendered diagram.
-		if info, statErr := os.Lstat(outPath); statErr == nil && !info.IsDir() {
-			_ = os.Remove(outPath)
-		}
-		return "", err
-	}
-	return path, nil
-}
-
-func runRenderer(ctx context.Context, cmd *exec.Cmd, outPath string) (string, error) {
+func runCommand(ctx context.Context, cmd *exec.Cmd, format, stagedPath, outPath string) (string, error) {
 	// A wrapper's descendants can keep the output pipes open after it exits or
 	// is killed. Bound that drain so CombinedOutput cannot defeat the deadline.
 	cmd.WaitDelay = 100 * time.Millisecond
@@ -247,17 +243,31 @@ func runRenderer(ctx context.Context, cmd *exec.Cmd, outPath string) (string, er
 		}
 		return "", fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
 	}
-	info, err := os.Stat(outPath)
+	info, err := os.Lstat(stagedPath)
 	if err != nil {
 		return "", fmt.Errorf("renderer did not produce output file %q: %w", outPath, err)
 	}
-	if info.IsDir() {
-		return "", fmt.Errorf("renderer output path %q is a directory", outPath)
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("renderer output path %q is not a regular file", outPath)
 	}
-	if info.Size() == 0 {
+	file, err := os.Open(stagedPath)
+	if err != nil {
+		return "", fmt.Errorf("failed to open rendered image: %w", err)
+	}
+	defer file.Close()
+
+	var head [imageSniffBytes]byte
+	n, err := io.ReadFull(file, head[:])
+	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+		return "", fmt.Errorf("failed to read rendered image: %w", err)
+	}
+	if n == 0 {
 		return "", fmt.Errorf("renderer produced empty output file %q", outPath)
 	}
-	return outPath, nil
+	if !isImage(format, head[:n]) {
+		return "", fmt.Errorf("renderer output is not %s data; nothing was written", strings.ToUpper(format))
+	}
+	return publishImage(ctx, file, outPath)
 }
 
 func outputPath(pumlPath, format string) string {
@@ -317,7 +327,7 @@ func renderServer(ctx context.Context, format, pumlPath, serverURL string) (stri
 	}
 
 	outPath := outputPath(pumlPath, format)
-	head := make([]byte, serverSniffBytes)
+	head := make([]byte, imageSniffBytes)
 	n, err := io.ReadFull(resp.Body, head)
 	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
 		return "", fmt.Errorf("failed to read output file response: %w", withoutDiagram(err, encoded))
@@ -335,7 +345,8 @@ func renderServer(ctx context.Context, format, pumlPath, serverURL string) (stri
 	if parent == "" {
 		parent = "."
 	}
-	outFile, err := os.CreateTemp(parent, ".umlgen-render-*")
+	// A new server image keeps CreateTemp's private mode, subject to umask.
+	outFile, err := os.CreateTemp(parent, imageStagePrefix+"*")
 	if err != nil {
 		return "", fmt.Errorf("failed to create output file: %w", err)
 	}
@@ -356,6 +367,12 @@ func renderServer(ctx context.Context, format, pumlPath, serverURL string) (stri
 			return "", fmt.Errorf("failed to read output file response: %w", withoutDiagram(err, encoded))
 		}
 	}
+	return publishImage(ctx, outFile, outPath)
+}
+
+// publishImage replaces the destination only after the image has been staged
+// and validated. Callers clean up the staged file if publication fails.
+func publishImage(ctx context.Context, outFile *os.File, outPath string) (string, error) {
 	if info, err := os.Stat(outPath); err == nil {
 		if err := outFile.Chmod(info.Mode().Perm()); err != nil {
 			return "", fmt.Errorf("failed to set output file permissions: %w", err)
@@ -363,8 +380,6 @@ func renderServer(ctx context.Context, format, pumlPath, serverURL string) (stri
 	} else if !os.IsNotExist(err) {
 		return "", fmt.Errorf("failed to inspect output file: %w", err)
 	}
-	// A new image keeps CreateTemp's private mode rather than widening a
-	// restrictive umask. Replacements retain the existing image's mode above.
 	if err := outFile.Close(); err != nil {
 		return "", fmt.Errorf("failed to close output file: %w", err)
 	}
