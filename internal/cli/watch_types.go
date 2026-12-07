@@ -19,6 +19,7 @@ type watchPlan struct {
 	args                  []string // Execution flags/target; original output removed so staging can prepend its override.
 	common                commonOptions
 	output, format, title string
+	implicit              string // An output the user did not name (see implicitOutput); empty otherwise.
 	renderer              renderer.Config
 	snapshot              watch.Snapshot
 	targets, excludes     []string

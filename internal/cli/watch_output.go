@@ -86,6 +86,12 @@ func generateWatch(ctx context.Context, plan watchPlan, observe func() (watch.Sn
 		flush()
 		return errors.New("inputs changed during generation; unfinished result discarded")
 	}
+	// The child wrote to the stage under --output, so an output the user did
+	// not name is checked here, before publication.
+	if err := checkImplicitOutput(plan.implicit, plan.output, plan.format); err != nil {
+		flush()
+		return &watchAttemptError{exitOutput, err}
+	}
 	outputs := []watchOutput{{staged: staged, final: plan.output}}
 	if plan.format == "svg" || plan.format == "png" {
 		outputs = append(outputs, watchOutput{staged: watchImagePath(staged, plan.format), final: watchImagePath(plan.output, plan.format)})

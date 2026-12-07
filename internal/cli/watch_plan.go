@@ -246,7 +246,7 @@ func resolveWatchPlanInputs(req watchRequest) (watchPlan, error) {
 	// Execution-ready arguments omit original output flags so the runner can
 	// prepend its staged --output safely, including before a user's -- delimiter.
 	plan := watchPlan{diagram: req.diagram, args: watchWithoutFlags(req.args, o.fs, "output", "o"), common: common,
-		output: diagramOutputPath(cfg.Output.File), format: cfg.Output.Format, title: title, renderer: render, snapshot: make(watch.Snapshot)}
+		output: diagramOutputPath(cfg.Output.File), format: cfg.Output.Format, implicit: implicitOutput(cfg), title: title, renderer: render, snapshot: make(watch.Snapshot)}
 	plan.explain = o.fs.Lookup("explain").Value.String() == "true"
 	outputs := []string{plan.output}
 	if plan.format != "plantuml" {
