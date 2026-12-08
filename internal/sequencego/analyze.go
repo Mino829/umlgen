@@ -331,223 +331,27 @@ func typeName(t types.Type) string {
 	}
 	return types.TypeString(t, func(p *types.Package) string { return p.Path() })
 }
-
-// sourceTypeName renders t like typeName, but when go/types could not fully
-// resolve it (types or array lengths from unloaded imports) it spells the
-// whole source type expression, keeping the qualifiers written in the source.
-func sourceTypeName(t types.Type, expr ast.Expr) string {
-	if expr == nil || !unresolved(t) {
-		return typeName(t)
-	}
-	return exprTypeName(expr)
-}
-
-// unresolved reports whether t contains an invalid type or an array whose
-// length go/types could not evaluate.
-func unresolved(t types.Type) bool {
-	switch t := t.(type) {
-	case nil:
-		return false
-	case *types.Basic:
-		return t.Kind() == types.Invalid
-	case *types.Array:
-		return t.Len() < 0 || unresolved(t.Elem())
-	case *types.Slice:
-		return unresolved(t.Elem())
-	case *types.Pointer:
-		return unresolved(t.Elem())
-	case *types.Map:
-		return unresolved(t.Key()) || unresolved(t.Elem())
-	case *types.Chan:
-		return unresolved(t.Elem())
-	case *types.Tuple:
-		for v := range t.Variables() {
-			if unresolved(v.Type()) {
-				return true
-			}
-		}
-	case *types.Signature:
-		return unresolved(t.Params()) || unresolved(t.Results())
-	case *types.Struct:
-		for f := range t.Fields() {
-			if unresolved(f.Type()) {
-				return true
-			}
-		}
-	case *types.Interface:
-		for m := range t.ExplicitMethods() {
-			if unresolved(m.Type()) {
-				return true
-			}
-		}
-		for e := range t.EmbeddedTypes() {
-			if unresolved(e) {
-				return true
-			}
-		}
-	case *types.Named:
-		return unresolvedArgs(t.TypeArgs())
-	case *types.Alias:
-		return unresolvedArgs(t.TypeArgs())
-	}
-	return false
-}
-func unresolvedArgs(args *types.TypeList) bool {
-	for t := range args.Types() {
-		if unresolved(t) {
-			return true
-		}
-	}
-	return false
-}
-
-// exprTypeName spells a type expression as written in the source.
-func exprTypeName(expr ast.Expr) string {
-	switch e := expr.(type) {
-	case *ast.ParenExpr:
-		// Keep the parentheses: chan (<-chan T) differs from chan <-chan T.
-		return "(" + exprTypeName(e.X) + ")"
-	case *ast.StarExpr:
-		return "*" + exprTypeName(e.X)
-	case *ast.Ellipsis:
-		return "..." + exprTypeName(e.Elt)
-	case *ast.ArrayType:
-		if e.Len == nil {
-			return "[]" + exprTypeName(e.Elt)
-		}
-		return "[" + types.ExprString(e.Len) + "]" + exprTypeName(e.Elt)
-	case *ast.MapType:
-		return "map[" + exprTypeName(e.Key) + "]" + exprTypeName(e.Value)
-	case *ast.ChanType:
-		prefix := "chan "
-		switch e.Dir {
-		case ast.SEND:
-			prefix = "chan<- "
-		case ast.RECV:
-			prefix = "<-chan "
-		}
-		return prefix + exprTypeName(e.Value)
-	case *ast.FuncType:
-		return "func" + funcTypeName(e)
-	case *ast.StructType:
-		fields := make([]string, 0, len(e.Fields.List))
-		for _, f := range e.Fields.List {
-			field := fieldName(f)
-			if f.Tag != nil {
-				field += " " + f.Tag.Value
-			}
-			fields = append(fields, field)
-		}
-		return "struct{" + strings.Join(fields, "; ") + "}"
-	case *ast.InterfaceType:
-		elems := make([]string, 0, len(e.Methods.List))
-		for _, f := range e.Methods.List {
-			if ft, ok := f.Type.(*ast.FuncType); ok && len(f.Names) == 1 {
-				elems = append(elems, f.Names[0].Name+funcTypeName(ft))
-				continue
-			}
-			elems = append(elems, exprTypeName(f.Type))
-		}
-		return "interface{" + strings.Join(elems, "; ") + "}"
-	case *ast.IndexExpr:
-		return exprTypeName(e.X) + "[" + exprTypeName(e.Index) + "]"
-	case *ast.IndexListExpr:
-		args := make([]string, len(e.Indices))
-		for i, index := range e.Indices {
-			args[i] = exprTypeName(index)
-		}
-		return exprTypeName(e.X) + "[" + strings.Join(args, ", ") + "]"
-	}
-	return types.ExprString(expr)
-}
-
-// fieldName renders a struct field or parameter group as "a, b T" or "T".
-func fieldName(f *ast.Field) string {
-	typ := exprTypeName(f.Type)
-	if len(f.Names) == 0 {
-		return typ
-	}
-	names := make([]string, len(f.Names))
-	for i, n := range f.Names {
-		names[i] = n.Name
-	}
-	return strings.Join(names, ", ") + " " + typ
-}
-
-// funcTypeName renders the parameters and results of a function type.
-func funcTypeName(ft *ast.FuncType) string {
-	group := func(list *ast.FieldList) []string {
-		if list == nil {
-			return nil
-		}
-		parts := make([]string, len(list.List))
-		for i, f := range list.List {
-			parts[i] = fieldName(f)
-		}
-		return parts
-	}
-	out := "(" + strings.Join(group(ft.Params), ", ") + ")"
-	results := group(ft.Results)
-	if len(results) == 1 && len(ft.Results.List[0].Names) == 0 {
-		return out + " " + results[0]
-	}
-	if len(results) > 0 {
-		out += " (" + strings.Join(results, ", ") + ")"
-	}
-	return out
-}
-
-// fieldTypes returns the source type expression of each parameter or result
-// in list, or nil when the list does not match the n checked variables.
-func fieldTypes(list *ast.FieldList, n int) []ast.Expr {
-	if list == nil {
-		return nil
-	}
-	exprs := make([]ast.Expr, 0, n)
-	for _, f := range list.List {
-		for range max(len(f.Names), 1) {
-			exprs = append(exprs, f.Type)
-		}
-	}
-	if len(exprs) != n {
-		return nil
-	}
-	return exprs
-}
-func signatureName(ftype *ast.FuncType, sig *types.Signature) string {
+func signatureName(sig *types.Signature) string {
 	parts := make([]string, sig.Params().Len())
-	exprs := fieldTypes(ftype.Params, len(parts))
 	for i := range parts {
 		t := sig.Params().At(i).Type()
-		var expr ast.Expr
-		if exprs != nil {
-			expr = exprs[i]
-		}
 		if sig.Variadic() && i == len(parts)-1 {
 			if s, ok := t.(*types.Slice); ok {
-				if ellipsis, ok := expr.(*ast.Ellipsis); ok {
-					expr = ellipsis.Elt
-				}
-				parts[i] = "..." + sourceTypeName(s.Elem(), expr)
+				parts[i] = "..." + typeName(s.Elem())
 				continue
 			}
 		}
-		parts[i] = sourceTypeName(t, expr)
+		parts[i] = typeName(t)
 	}
 	return "(" + strings.Join(parts, ",") + ")"
 }
-func returnsName(ftype *ast.FuncType, sig *types.Signature) string {
+func returnsName(sig *types.Signature) string {
 	if sig.Results().Len() == 0 {
 		return ""
 	}
 	parts := make([]string, sig.Results().Len())
-	exprs := fieldTypes(ftype.Results, len(parts))
 	for i := range parts {
-		var expr ast.Expr
-		if exprs != nil {
-			expr = exprs[i]
-		}
-		parts[i] = sourceTypeName(sig.Results().At(i).Type(), expr)
+		parts[i] = typeName(sig.Results().At(i).Type())
 	}
 	return strings.Join(parts, ", ")
 }
@@ -609,8 +413,8 @@ func (a *analyzer) collect(sf *sourceFile) {
 			participant := sf.pkg.path
 			if obj != nil {
 				sig := obj.Type().(*types.Signature)
-				params = signatureName(fn.Type, sig)
-				returns = returnsName(fn.Type, sig)
+				params = signatureName(sig)
+				returns = returnsName(sig)
 				if sig.Recv() != nil {
 					recv := typeName(sig.Recv().Type())
 					short := strings.TrimPrefix(recv, sf.pkg.path+".")
@@ -651,8 +455,8 @@ func (a *analyzer) collect(sf *sourceFile) {
 			sig, _ := sf.pkg.info.TypeOf(lit).(*types.Signature)
 			params, returns := "(?)", ""
 			if sig != nil {
-				params = signatureName(lit.Type, sig)
-				returns = returnsName(lit.Type, sig)
+				params = signatureName(sig)
+				returns = returnsName(sig)
 			}
 			d := a.declare(sf, lit, lit.Body, nil, "func", sf.pkg.path+".func@"+a.suffix(lit), sf.pkg.path, params, returns, nil)
 			a.literals[lit] = d
