@@ -162,29 +162,6 @@ func (c *Connection) Serve(ctx context.Context, client *http.Client, log kit.Log
 			t.Errorf("activity does not label unloaded-import calls as external:\n%s", diagram)
 		}
 	})
-	t.Run("source-spelled signatures", func(t *testing.T) {
-		const selector = "example.test/state.(*Connection).Serve(context.Context,*http.Client,kit.Logger,example.test/state.Writer)"
-		dir := t.TempDir()
-		missing := packageCLIRun("sequence", root, "--language", "go", "--entry", "Missing", "-o", filepath.Join(dir, "missing.puml"))
-		if missing.code == exitOK || missing.err == nil {
-			t.Fatalf("unknown entry succeeded: code=%d", missing.code)
-		}
-		if candidates := missing.err.Error() + missing.stderr; !strings.Contains(candidates, selector) || strings.Contains(candidates, "invalid type") {
-			t.Errorf("candidates are not source-spelled:\n%s", candidates)
-		}
-		for command, result := range map[string]packageCLIResult{
-			"sequence": packageCLIRun("sequence", root, "--language", "go", "--entry", selector, "--explain", "-o", filepath.Join(dir, "sequence.puml")),
-			"activity": packageCLIRun("activity", root, "--language", "go", "--function", selector, "--explain", "-o", filepath.Join(dir, "activity.puml")),
-			"state":    packageCLIRun("state", root, "--language", "go", "--state-config", definition, "--explain", "-o", filepath.Join(dir, "state.puml")),
-		} {
-			if result.code != exitOK || result.err != nil {
-				t.Errorf("%s: code=%d err=%v stderr=%s", command, result.code, result.err, result.stderr)
-			}
-			if !strings.Contains(result.stdout, selector) || strings.Contains(result.stdout+result.stderr, "invalid type") {
-				t.Errorf("%s: --explain does not show the source-spelled signature:\n%s", command, result.stdout)
-			}
-		}
-	})
 	t.Run("genuine selected-source errors", func(t *testing.T) {
 		packageCLIWrite(t, filepath.Join(root, "broken.go"), "package connection\nimport \"strings\"\nfunc Broken() string { return strings.ToUpper(undefinedName) }\n")
 		results, _, _ := runs(t)

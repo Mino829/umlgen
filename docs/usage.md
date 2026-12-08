@@ -369,7 +369,7 @@ umlgen sequence ./src --entry 'sample.Checkout.PlaceOrder(boolean,sample.Reposit
   --max-call-depth 0 --max-participants 15 --max-messages 50
 ```
 
-- entryは一意な単純名・完全名・引数型を含むsignature・`context::signature`。曖昧なら候補を表示して終了コード2にします。Goの`package main`（ライブラリのディレクトリと一緒に対象として直接指定した`//go:build ignore`の生成スクリプト等）はcontextに`#main`が付き、同名の関数・型もsequence／activity／stateで区別されます。
+- entryは一意な単純名・完全名・引数型を含むsignature・`context::signature`、または完全名の末尾。末尾は区切り（`.`、Goのパッケージパスの`/`、入れ子関数の`/`）にそろえ、全言語で同じ規則です（C#の`Base.Hook`、Pythonの`app.main`、Goの`Engine.Run`・`gin.Engine.Run`）。Goのレシーバーは`T.M`・`(*T).M`・`(T).M`のどれで書いてもよく、ポインターかどうかを区別せず照合します。末尾の照合は単純名・完全名で決まらないときだけ行い、signatureと`context::`の指定には適用しません。曖昧なら候補を表示して終了コード2にします。Goの`package main`（ライブラリのディレクトリと一緒に対象として直接指定した`//go:build ignore`の生成スクリプト等）はcontextに`#main`が付き、同名の関数・型もsequence／activity／stateで区別されます。
 - 既定上限は展開深さ3・参加者30・メッセージ200。再帰・上限・非対応の位置と省略を残します。設定によらず、1回の解析で読むソースは50,000ファイル・合計128 MiBまで、図に投影するイベント・分岐は合計20,000個・制御構造の入れ子は64段まで、1メッセージに表示するdispatch候補は20個までです。動的dispatchは代替候補で、全候補の本体を直列に展開しません。Goの`go`／`defer`も同期呼び出しとして展開しません。
 - Goは選択済みローカルpackageと`unsafe`だけを解決し、goコマンド・driver・download・cgo・外部ソース読み込みを行いません。標準ライブラリも`unsafe`以外はロードしません。選択範囲の外にあるimport先（標準ライブラリ・外部module）への呼び出しは`external`として描き（package名はgoimportsと同じくimport pathから推定し、異なる場合は明示した名前を使います。他から参照されない外部moduleのimportとpathの異なる修飾子、dot importした公開名、埋め込んだimport先の型から昇格した公開メソッドも`external`です）、解析の失敗（終了コード3）にはしません。読み込んでいないimportは1件の診断にまとめ、`--explain`に表示します。選択したソースの構文エラーや未定義の名前、読み込んでいないimportだけでは説明しきれない型エラー（1つのimport pathに2つの修飾子がある場合など）は、今までどおり終了コード3です。
 - Goのsequence／activity／stateは、goコマンドを実行せずに、umlgenを実行するマシンの`GOOS`／`GOARCH`・cgo無効・追加build tagなしでgoコマンドと同じようにファイルを選びます。`//go:build`（旧形式の`// +build`）行や`_GOOS`／`_GOARCH`のファイル名suffixが合わないファイル、`"C"`をimportするファイル、名前が`_`か`.`で始まるファイルは除外し、`--explain`の`build-constraints`診断1件に一覧を表示します。対象として直接指定したファイルは`go run file.go`と同じく常に選びます。追加のbuild tagを指定するフラグはありません。class図・package図は従来どおり全ファイルを読みます。
@@ -406,7 +406,7 @@ umlgen activity testdata/activity/java --language java \
   --function processOrder --format svg --renderer local -o java-activity.svg
 ```
 
-- `--function`は一意な単純名・完全名・signature・`context::signature`。曖昧な指定では候補を表示して終了コード2にし、以前の図を保持します。
+- `--function`はsequenceのentryと同じ規則で、一意な単純名・完全名・signature・`context::signature`・完全名の末尾（Goの`Engine.Run`・`(*Engine).Run`等）。曖昧な指定では候補を表示して終了コード2にし、以前の図を保持します。
 - if／else、式内の`&&`／`||`、ループのゼロ回・back edge・update、switch、fallthrough、break／continue、早期returnを扱います。Goのgoto／ラベルと組込みpanic、Javaのdo／while・ラベル・明示throw・三項演算にも対応します。呼び出しは単一関数内のactionで、呼び出し先へ展開しません。
 - **未対応ノードは実行の終了ではなく、解析の境界です。** Goのdefer／recover・go・select・channel／iterator、Javaのtry／catch／finally／resource・synchronized・assert・switch式等は位置付きのterminal barrierと警告にし、そこから架空の正常継続辺を出しません。後続の構文ノードが非接続で残る場合もあります。
 - 暗黙の例外／panic、初期化処理、スケジューリング、callee内部の実行は推定しません。関数リテラル／lambda／匿名classの本体を宣言位置で実行扱いにしません。

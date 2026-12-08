@@ -111,7 +111,7 @@ func TestActivityProcessOrderPathsAndStableSelection(t *testing.T) {
 	if !activityReachable(g, audit.ID, notify.ID) {
 		t.Fatal("colon switch lost fallthrough")
 	}
-	for _, selector := range []string{g.Function.Qualified, g.Function.Selector, g.Function.ID} {
+	for _, selector := range []string{g.Function.Qualified, g.Function.Selector, g.Function.ID, "ProcessOrder.processOrder"} {
 		again := javaActivity(t, sources, selector)
 		if !reflect.DeepEqual(g, again) {
 			t.Fatalf("non-deterministic graph for selector %q", selector)

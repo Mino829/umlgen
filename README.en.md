@@ -334,7 +334,7 @@ umlgen state testdata/state/go --language go \
 - `--analysis-timeout` (default 30s) ends the Java helper at the deadline; Go, C#, TypeScript, Kotlin, and Python check it cooperatively and do not interrupt a single parse. The selection limits (50,000 files, 128 MiB in total, 16 MiB per file) apply to every language.
 - `activity` caps the graph at `--max-nodes 500`; unsupported constructs become located analysis barriers, not normal exits.
 - `state` never infers a machine from enums: solid edges come from the YAML, and source assignments appear only as dashed "unknown previous state" candidates.
-- An ambiguous `--entry`/`--function` lists candidates and exits with 2. Both accept a simple name, qualified name, signature, or `context::selector`. A Go `package main` (e.g. a `//go:build ignore` generator named as a target beside its library directory) uses the context `<context>#main`, so same-named declarations stay distinct.
+- An ambiguous `--entry`/`--function` lists candidates and exits with 2. Both accept a simple name, qualified name, signature, `context::selector`, or a unique tail of the qualified name aligned to separators (`.`, `/` of a Go package path, a Go receiver `(*T)`), the same in every language: `Base.Hook`, `app.main`, and for Go `Engine.Run`, `(*Engine).Run`, or `gin.Engine.Run` (pointer and value receivers match alike). A Go `package main` (e.g. a `//go:build ignore` generator named as a target beside its library directory) uses the context `<context>#main`, so same-named declarations stay distinct.
 
 See the [sequence examples](examples/sequence/README.md) (Japanese). Japanese details: [sequence](docs/usage.md#静的シーケンス図), [activity](docs/usage.md#単一関数アクティビティ図), and [state](docs/usage.md#明示状態遷移図) diagrams.
 
