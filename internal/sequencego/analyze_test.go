@@ -137,6 +137,65 @@ func Value() int { return 1 }
 	}
 }
 
+func TestUnloadedImportTypesKeepSourceSpelling(t *testing.T) {
+	sources := selected(t, map[string]string{
+		"engine.go": `package app
+import (
+	"net"
+	"net/http"
+	mp "mime/multipart"
+	"github.com/ext/render"
+)
+type Engine struct{}
+func (*Engine) RunListener(listener net.Listener) error { return nil }
+func (*Engine) Save(file *mp.FileHeader, dst string, rest ...render.Render) (map[string][]*net.TCPConn, error) { return nil, nil }
+func Serve(w http.ResponseWriter, n int) { _ = func(c chan<- net.Conn, xs [2]render.Render) {} }
+func Wrap(s struct{ Listener net.Listener; render.Render }, i interface{ Accept(c net.Conn) error; render.Render }, c chan (<-chan net.Conn), f func(net.Conn, int) (net.Addr, error)) {}
+`,
+		"mixed.go": `package app
+import (
+	"crypto/sha256"
+	"net"
+	k "example.test/app/keys"
+)
+func Mixed(v map[k.ID]net.Listener, id k.ID) {}
+func Digest(digest [sha256.Size]byte) {}
+`,
+		"keys/keys.go": "package keys\ntype ID string\n",
+	})
+	p := analyze(t, sources)
+	want := map[string]string{
+		"RunListener": "example.test/app.(*Engine).RunListener(net.Listener)",
+		"Save":        "example.test/app.(*Engine).Save(*mp.FileHeader,string,...render.Render)",
+		"Serve":       "example.test/app.Serve(http.ResponseWriter,int)",
+		"Wrap":        "example.test/app.Wrap(struct{Listener net.Listener; render.Render},interface{Accept(c net.Conn) error; render.Render},chan (<-chan net.Conn),func(net.Conn, int) (net.Addr, error))",
+		"Mixed":       "example.test/app.Mixed(map[k.ID]net.Listener,example.test/app/keys.ID)",
+		"Digest":      "example.test/app.Digest([sha256.Size]byte)",
+	}
+	for name, selector := range want {
+		if got := named(t, p, name).Selector; got != selector {
+			t.Errorf("%s selector = %s, want %s", name, got, selector)
+		}
+		if entry, err := sequence.Select(p, selector); err != nil || entry.Name != name {
+			t.Errorf("select %s by source signature: %v %v", name, entry.ID, err)
+		}
+	}
+	if got := named(t, p, "Save").Returns; got != "map[string][]*net.TCPConn, error" {
+		t.Errorf("Save returns = %s", got)
+	}
+	if got := named(t, p, "func").Selector; !strings.HasSuffix(got, "(chan<- net.Conn,[2]render.Render)") {
+		t.Errorf("literal selector = %s", got)
+	}
+	for _, c := range p.Callables {
+		if strings.Contains(c.ID+c.Returns, "invalid type") {
+			t.Errorf("unresolved type leaked: %s -> %s", c.ID, c.Returns)
+		}
+	}
+	if _, err := AnalyzeActivity(context.Background(), sources, "example.test/app.(*Engine).Save(*mp.FileHeader,string,...render.Render)", 500); err != nil {
+		t.Fatalf("activity function by source signature: %v", err)
+	}
+}
+
 func TestReceiverArgumentsAndLiteralBodies(t *testing.T) {
 	p := analyze(t, selected(t, map[string]string{"a.go": `package app
 type S struct{}
