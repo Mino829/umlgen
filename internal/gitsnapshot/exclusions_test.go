@@ -31,6 +31,43 @@ func TestDottedExclusionsApplyToBothPinnedSnapshots(t *testing.T) {
 	}
 }
 
+func TestCSharpMSBuildOutputsMatchScanner(t *testing.T) {
+	root := repository(t)
+	const bin = "src/MyApp/bin/Generated.cs"
+	const obj = "src/MyApp/obj/Generated.cs"
+	reviewedAndOtherLanguages := []string{"src/MyApp/Reviewed.cs", "src/MyApp/bin/Tool.java", "src/MyApp/obj/Tool.java"}
+	for _, path := range append([]string{bin, obj}, reviewedAndOtherLanguages...) {
+		put(t, root, path, "")
+	}
+	revision := commit(t, root, "C# build outputs and reviewed sources")
+
+	for _, test := range []struct {
+		name          string
+		targets, want []string
+	}{
+		{"directory", []string{"."}, reviewedAndOtherLanguages},
+		{"explicit files", []string{bin, obj}, []string{bin, obj}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			want := make([]string, 0, len(test.want))
+			for _, path := range test.want {
+				want = append(want, filepath.Join(root, filepath.FromSlash(path)))
+			}
+			var snapshot []string
+			for _, file := range load(t, revision, test.targets, nil).Before.Files {
+				snapshot = append(snapshot, file.Path)
+			}
+			scanned, err := scanner.SourceFiles(test.targets, nil, ".cs", ".java")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(snapshot, want) || !reflect.DeepEqual(scanned, want) {
+				t.Errorf("Git selected %q, scanner selected %q, want %q", snapshot, scanned, want)
+			}
+		})
+	}
+}
+
 func TestBuildOutputAndTargetSpelledExclusionsMatchScanner(t *testing.T) {
 	root := repository(t)
 	for _, path := range []string{
