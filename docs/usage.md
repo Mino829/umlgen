@@ -934,7 +934,7 @@ make build
 
 Tree-sitterを使用するため、ビルドにはCGoとCコンパイラが必要です。リリース用バイナリは各OSのGitHub Actionsランナー上でネイティブビルドされます。
 
-CI・CodeQL・リリースビルドではGo 1.26.11を使用します。`crypto/x509`の脆弱性[GO-2026-6809](https://pkg.go.dev/vuln/GO-2026-6809)の修正版で、CIの`govulncheck`による検査を継続します。
+CI・CodeQL・リリースビルドではGo 1.26.12を使用します。`net/http`の脆弱性[GO-2026-7049](https://pkg.go.dev/vuln/GO-2026-7049)・[GO-2026-7051](https://pkg.go.dev/vuln/GO-2026-7051)・[GO-2026-7052](https://pkg.go.dev/vuln/GO-2026-7052)の修正版で、CIの`govulncheck`による検査を継続します。
 
 ベンチマークの構成と参考結果は[パフォーマンス](performance.md)に記録しています。
 
