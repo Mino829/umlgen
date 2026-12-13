@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/Mino829/umlgen/internal/gitsnapshot"
 	"github.com/Mino829/umlgen/internal/language"
@@ -251,7 +252,8 @@ func relationshipFailureOutside(snapshot gitsnapshot.Snapshot, file gitsnapshot.
 		return false
 	}
 	name := parser.RecoverDeclaredPackage(file.Path, file.Content)
-	if name == "" {
+	// A package name with invalid bytes cannot be matched reliably; block on it.
+	if name == "" || !utf8.ValidString(name) {
 		return false
 	}
 	unit := model.SourceUnit{Language: language.ForPath(parser, file.Path).Name(), Path: file.Path, Package: model.PackageDeclaration{Name: name}}

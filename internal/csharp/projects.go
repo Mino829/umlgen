@@ -96,10 +96,15 @@ func (w *WorkingProjects) Index(root string) {
 	w.load(scanner.Boundary(root, root))
 }
 
+// MSBuild XML metadata can also be UTF-16; leave decoding to the XML reader.
+func readProjectMetadata(path string) ([]byte, error) {
+	return scanner.ReadRegular(path, scanner.MaxSourceBytes)
+}
+
 func (w *WorkingProjects) load(boundary string) *Projects {
 	projects := w.boundaries[boundary]
 	if projects == nil {
-		projects = NewProjects(boundary, ProjectMetadataPaths(boundary), scanner.ReadSource)
+		projects = NewProjects(boundary, ProjectMetadataPaths(boundary), readProjectMetadata)
 		if w.boundaries == nil {
 			w.boundaries = make(map[string]*Projects)
 		}
@@ -158,7 +163,7 @@ func (w *WorkingProjects) unindexed(path string) *Projects {
 	if p == nil {
 		p = &Projects{}
 		if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() {
-			p = NewProjects(filepath.Dir(path), []string{path}, scanner.ReadSource)
+			p = NewProjects(filepath.Dir(path), []string{path}, readProjectMetadata)
 		}
 		if w.outside == nil {
 			w.outside = make(map[string]*Projects)

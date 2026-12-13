@@ -30,9 +30,12 @@ func TestProjectSDKImplicitNamespaces(t *testing.T) {
 			for _, word := range utf16.Encode([]rune(text)) {
 				content = binary.LittleEndian.AppendUint16(content, word)
 			}
-			projects := NewProjects(root, []string{path}, func(string) ([]byte, error) { return content, nil })
+			if err := os.WriteFile(path, content, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			var projects WorkingProjects
 			unit := parse(t, filepath.Join(root, "App.cs"), "namespace App; class Consumer {}")
-			projects.Bind(unit)
+			projects.Bind(unit, root)
 			Link([]*model.SourceUnit{unit})
 			var got []string
 			for _, imported := range unit.Types[0].Imports {

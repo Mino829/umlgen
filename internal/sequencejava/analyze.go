@@ -19,6 +19,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Mino829/umlgen/internal/scanner"
 	"github.com/Mino829/umlgen/internal/sequence"
 )
 
@@ -64,7 +65,10 @@ func analyze(ctx context.Context, sources []sequence.Source, opts Options, reque
 			return program, fmt.Errorf("duplicate Java source path: %q", source.Path)
 		}
 		seen[source.Path] = true
-		if !utf8.Valid(source.Content) || !utf8.ValidString(source.Path) || !utf8.ValidString(source.Root) {
+		if err := scanner.ValidateSourceEncoding(source.Content); err != nil {
+			return program, fmt.Errorf("%q: %w", source.Path, err)
+		}
+		if !utf8.ValidString(source.Path) || !utf8.ValidString(source.Root) {
 			return program, fmt.Errorf("Java source must be UTF-8: %q", source.Path)
 		}
 		hash := sha256.Sum256(source.Content)

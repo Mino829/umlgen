@@ -20,6 +20,7 @@
 - `--exclude`の値はglobではなくリテラルなパス成分です。対象より下のsymlinkはたどりません。
 - `.git`・`.idea`・`.vscode`・`node_modules`・`vendor`はどの深さでも既定で解析対象から除外します。ビルド出力の`build`・`out`・`target`も、`src`より下にある場合を除いて除外します。Pythonでは`__pycache__`・`.venv`・`venv`・`site-packages`の下のファイルを除外します。除外されたディレクトリ（Goの`internal/out`など）を解析するには、そのディレクトリを対象に指定します。
 - ソースとして読むのは通常ファイルだけで、1ファイル16 MiBを超えるものは警告して除外します。`package.json`・`tsconfig.json`・`go.mod`は1 MiB以下のものだけを読みます。
+- 作業ツリー・Gitコミットのどちらでも、ソースファイルはUTF-8で保存してください。CP932／Shift_JISなどからの自動変換は行いません。UTF-8ではないと診断された場合は、元の文字コードを指定して開き、UTF-8に変換してから再実行してください。コミットを比較する場合は、変換済みのソースを含むコミットを指定してください。
 - `--explain`の出力は人が読むためのテキストで、機械向けの安定した出力スキーマはありません。
 - 解析キャッシュを使うのはclass／package／componentだけです。sequence／activity／stateは毎回意味解析します。
 - Gitの呼び出しでは、filesystem monitor・hook・外部diff・textconv・clean filterを実行せず、partial cloneの不足オブジェクトも取得しません。Git LFSなどのfilterを適用したファイルは、内容が同じでも変更として扱われる場合があります。
