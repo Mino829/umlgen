@@ -139,7 +139,7 @@
 - partial型の各部分のusingは統合後の型全体に適用する
 - 属性の意味、source generatorの出力、リフレクション、メソッド本体からの依存関係推論
 - 型パラメーターの制約は表示しない
-- 生成コードの`*.g.cs`・`*.g.i.cs`・`*.Designer.cs`・`*.AssemblyInfo.cs`・`*.AssemblyAttributes.cs`は既定で解析対象から除外する。`bin`・`obj`は既定の除外ディレクトリではないため、対象に含まれる場合は`--exclude bin --exclude obj`を指定する
+- ディレクトリを対象にすると、生成コードの`*.g.cs`・`*.g.i.cs`・`*.Designer.cs`・`*.AssemblyInfo.cs`・`*.AssemblyAttributes.cs`に加え、対象より下の`bin`・`obj`にある`.cs`ファイルを既定で除外する。`src/MyApp/obj/Generated.cs`のように`src`の下にあり、生成コード固有の接尾辞がないファイルも除外する。`bin`・`obj`内の`.cs`ファイルを解析するには、そのファイルを直接指定する
 
 ### TypeScript
 

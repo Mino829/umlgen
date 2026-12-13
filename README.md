@@ -185,6 +185,8 @@ umlgen licenses
 
 `deployment`はソースを解析せず、言語に依存しません（Compose／Kubernetesのmanifest）。未対応（—）の組み合わせは図を書き出さずに終了コード2で止まり、`<図> diagrams do not support <言語> sources; supported languages: <対応言語>`を表示します。`<言語>`は`C#`・`TypeScript`・`Kotlin`・`Python`・`Java and Kotlin`などの表示名、`<対応言語>`はその図に対応する言語を表の列順に並べたもの（`java and go`など）です。
 
+C#では、ディレクトリを対象にすると`bin`・`obj`内の`.cs`ファイルを`src`配下でも除外します。解析したい`.cs`ファイルは直接指定できます。詳しくは[C#の解析範囲](docs/usage.md#c)を参照してください。
+
 ## フィードバック・不具合の報告
 
 umlgenは全6言語のクラス図・シーケンス図などに対応した状態で、利用者のフィードバックをもとに改善を続けています。感想やレビューは短いものでも歓迎します。

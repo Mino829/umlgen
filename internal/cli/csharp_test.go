@@ -39,6 +39,29 @@ func TestCSharpFixtureGoldenDiagrams(t *testing.T) {
 	csharpGolden(t, packageCLIRead(t, packageOutput), "package-diagram.puml")
 }
 
+func TestCSharpClassSkipsMSBuildOutput(t *testing.T) {
+	root := t.TempDir()
+	app := filepath.Join(root, "src", "MyApp")
+	bin := filepath.Join(app, "bin", "Generated.cs")
+	obj := filepath.Join(app, "obj", "Generated.cs")
+	packageCLIWrite(t, filepath.Join(app, "Reviewed.cs"), "namespace App; public class Reviewed { }")
+	packageCLIWrite(t, bin, "namespace App; public class FromBin { }")
+	packageCLIWrite(t, obj, "namespace App; public class FromObj { }")
+
+	output := filepath.Join(t.TempDir(), "class.puml")
+	packageCLISuccess(t, "class", root, "--no-cache", "-o", output)
+	if diagram := packageCLIRead(t, output); !strings.Contains(diagram, `class "Reviewed"`) ||
+		strings.Contains(diagram, `class "FromBin"`) || strings.Contains(diagram, `class "FromObj"`) {
+		t.Fatalf("directory scan should include only reviewed source:\n%s", diagram)
+	}
+	for file, name := range map[string]string{bin: "FromBin", obj: "FromObj"} {
+		packageCLISuccess(t, "class", file, "--no-cache", "-o", output)
+		if diagram := packageCLIRead(t, output); !strings.Contains(diagram, `class "`+name+`"`) {
+			t.Errorf("explicit target %q omitted %s:\n%s", file, name, diagram)
+		}
+	}
+}
+
 func TestCSharpParameterModifiersInClassDiagram(t *testing.T) {
 	root := t.TempDir()
 	packageCLIWrite(t, filepath.Join(root, "Items.cs"), `namespace Shop;
