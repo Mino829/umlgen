@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"unicode/utf8"
 )
 
 const (
@@ -24,19 +25,34 @@ var (
 	ErrNotRegular = errors.New("skipped: not a regular file (symbolic links and special files are not read)")
 	// ErrTooLarge reports a file above the size limit of its kind.
 	ErrTooLarge = errors.New("skipped: file is too large")
+	// ErrInvalidSourceEncoding reports source bytes that are not valid UTF-8.
+	ErrInvalidSourceEncoding = errors.New("invalid UTF-8 source encoding; convert the source file to UTF-8 and try again")
 )
 
-// ReadSource returns the content of the source file path. Every working-tree
-// source read shares its rule: path itself must be a regular file, never a
-// symbolic link or special file, of at most MaxSourceBytes.
-func ReadSource(path string) ([]byte, error) {
-	return readRegular(path, MaxSourceBytes)
+// ValidateSourceEncoding checks source content from any input, including Git blobs.
+func ValidateSourceEncoding(content []byte) error {
+	if !utf8.Valid(content) {
+		return ErrInvalidSourceEncoding
+	}
+	return nil
 }
 
-// ReadConfig is ReadSource for project markers and configuration files, with
-// the MaxConfigBytes limit.
+// ReadSource reads a regular UTF-8 source file of at most MaxSourceBytes.
+func ReadSource(path string) ([]byte, error) {
+	content, err := ReadRegular(path, MaxSourceBytes)
+	if err != nil {
+		return nil, err
+	}
+	if err := ValidateSourceEncoding(content); err != nil {
+		return nil, err
+	}
+	return content, nil
+}
+
+// ReadConfig reads a regular project marker or configuration file of at most
+// MaxConfigBytes, leaving decoding to its format-specific reader.
 func ReadConfig(path string) ([]byte, error) {
-	return readRegular(path, MaxConfigBytes)
+	return ReadRegular(path, MaxConfigBytes)
 }
 
 // ReadManifest reads a manifest or definition file the user named. A symbolic
@@ -65,7 +81,9 @@ func IsRegularFile(path string) bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
-func readRegular(path string, limit int64) ([]byte, error) {
+// ReadRegular reads bounded bytes without applying an encoding or format.
+// The path itself must be a regular file, not a symbolic link.
+func ReadRegular(path string, limit int64) ([]byte, error) {
 	return readFile(path, limit, os.Lstat)
 }
 

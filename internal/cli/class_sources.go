@@ -100,7 +100,6 @@ func collectClassSources(targets, files []string, snapshots *gitsnapshot.Pair, r
 			}
 			result.files++
 			parsed := analysis.parseSnapshotSource(file.Path, file.Content)
-			parsed.Content, parsed.Captured = file.Content, o.explain
 			_, changedFile := diffSelection.ChangeFor(file.Path)
 			if unit := accept(file.Path, file.Path+" ("+origin+")", origin, changedFile, parsed); unit != nil {
 				analysis.bindSnapshot(unit, snapshots.After)
@@ -170,7 +169,6 @@ func collectClassSources(targets, files []string, snapshots *gitsnapshot.Pair, r
 			}
 			result.removed++
 			parsed := analysis.parseSnapshotSource(path, content)
-			parsed.Content, parsed.Captured = content, o.explain
 			unit := accept(path, label, origin, true, parsed)
 			if unit == nil {
 				continue

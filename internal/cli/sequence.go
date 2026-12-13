@@ -259,10 +259,15 @@ func readSelectedSources(ctx context.Context, kind string, cfg config.Config, po
 		}
 		var content []byte
 		if readErr == nil {
-			content, readErr = scanner.ReadSource(path)
+			content, readErr = scanner.ReadRegular(path, scanner.MaxSourceBytes)
 		}
 		if total += int64(len(content)); total > maxSelectedSourceBytes {
 			return selectedSources{}, exitError, selectionTooLarge(kind)
+		}
+		// Java validates content in the bridge preflight, preserving its fatal
+		// input error without scanning valid source twice.
+		if readErr == nil && backend.Name() != langspec.Java.Name {
+			readErr = scanner.ValidateSourceEncoding(content)
 		}
 		if readErr != nil {
 			s.failures = append(s.failures, sequence.Diagnostic{Code: "source-read-error", File: path, Message: readErr.Error(), Error: true})

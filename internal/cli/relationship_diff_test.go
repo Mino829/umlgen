@@ -288,13 +288,14 @@ func TestRelationshipDiffScopesParseFailuresByDeclaredPackage(t *testing.T) {
 				source = "chosen/Owner.java"
 				oldDeclaration = "package chosen;\nclass Target {}\nclass Owner {}\n"
 				newDeclaration = "package chosen;\nclass Target {}\nclass Owner {\n    Target added;\n}\n"
-				beforeOutside = failure{"chosen/Before.java", "/* package chosen; */\npackage chosenSuffix;\nclass Broken {\n"}
+				beforeOutside = failure{"chosen/Before.java", "/* package chosen; */\npackage chosenSuffix;\nclass Broken \x93\xfa {\n"}
 				afterOutside = failure{"chosen/After.java", "@Marker package outside /* comment */ . qualified;\nclass Broken {\n"}
 				blocking = []failure{
 					{"outside/Selected.java", "package chosen;\nclass Broken {\n"},
 					{"outside/Missing.java", "// package outside;\nclass Broken {\n"},
 					{"outside/Malformed.java", "package outside\nclass Broken {\n"},
 					{"outside/Ambiguous.java", "package outside;\npackage chosen;\nclass Broken {\n"},
+					{"outside/InvalidEncoding.java", "package outside\x93\xfa;\nclass Broken {}\n"},
 				}
 			} else {
 				source = "chosen/owner.go"

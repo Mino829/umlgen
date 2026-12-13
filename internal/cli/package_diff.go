@@ -15,6 +15,7 @@ import (
 	"github.com/Mino829/umlgen/internal/packagediff"
 	"github.com/Mino829/umlgen/internal/packagegraph"
 	"github.com/Mino829/umlgen/internal/plantuml"
+	"github.com/Mino829/umlgen/internal/scanner"
 	"github.com/Mino829/umlgen/internal/textsafe"
 )
 
@@ -182,8 +183,8 @@ func analyzePackageSnapshot(snapshot gitsnapshot.Snapshot, targets []string, o p
 		result.files++
 		parsed := analysis.parseSnapshotSource(file.Path, file.Content)
 		origin := "Git " + snapshot.Revision
-		if o.explain {
-			result.report.Sources[file.Path] = explain.Source{Content: file.Content, Origin: origin}
+		if parsed.Captured {
+			result.report.Sources[file.Path] = explain.Source{Content: parsed.Content, Origin: origin}
 		}
 		if parsed.Err != nil {
 			result.failed++
@@ -231,6 +232,12 @@ func (a *sourceAnalysis) parseSnapshotSource(path string, content []byte) (parse
 	defer parserFailure(&parsed.Unit, &parsed.Err)
 	if a.verbose {
 		textsafe.Fprintf(a.stdout, "Parsing Git source: %s\n", path)
+	}
+	if parsed.Err = scanner.ValidateSourceEncoding(content); parsed.Err != nil {
+		return parsed
+	}
+	if a.capture {
+		parsed.Content, parsed.Captured = content, true
 	}
 	cache := a.caches[language.ForPath(a.parser, path).Name()]
 	if cache == nil {
