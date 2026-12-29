@@ -70,7 +70,9 @@ package "github<U+002E>com<U+002F>Mino829<U+002F>umlgen<U+002F>internal<U+002F>t
 }
 package "github<U+002E>com<U+002F>Mino829<U+002F>umlgen<U+002F>internal<U+002F>typescript" as PKG_33 {
 }
-package "github<U+002E>com<U+002F>Mino829<U+002F>umlgen<U+002F>internal<U+002F>watch" as PKG_34 {
+package "github<U+002E>com<U+002F>Mino829<U+002F>umlgen<U+002F>internal<U+002F>update" as PKG_34 {
+}
+package "github<U+002E>com<U+002F>Mino829<U+002F>umlgen<U+002F>internal<U+002F>watch" as PKG_35 {
 }
 PKG_0 --> PKG_2 : types=0; imports=1
 PKG_0 --> PKG_32 : types=0; imports=1
@@ -106,7 +108,8 @@ PKG_2 --> PKG_30 : types=0; imports=1
 PKG_2 --> PKG_31 : types=0; imports=2
 PKG_2 --> PKG_32 : types=0; imports=15
 PKG_2 --> PKG_33 : types=0; imports=1
-PKG_2 --> PKG_34 : types=0; imports=4
+PKG_2 --> PKG_34 : types=0; imports=1
+PKG_2 --> PKG_35 : types=0; imports=4
 PKG_3 --> PKG_9 : types=0; imports=1
 PKG_3 --> PKG_18 : types=0; imports=2
 PKG_3 --> PKG_22 : types=0; imports=2
@@ -218,8 +221,8 @@ PKG_33 --> PKG_28 : types=0; imports=2
 
 legend bottom
 Dependencies: imports; types = declaration relations, imports = source declarations
-Selected analysis scope: 35 packages, 143 dependencies
-Visible: 35 packages, 143 dependencies; hidden: 0 packages, 0 dependencies
+Selected analysis scope: 36 packages, 144 dependencies
+Visible: 36 packages, 144 dependencies; hidden: 0 packages, 0 dependencies
 Type relation selection: all
 External import paths: hidden; existence/types/build compatibility unverified
 Cycles in selected analysis scope: declared=0; candidate=0

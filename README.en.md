@@ -144,6 +144,15 @@ Japanese details: [Mixed Java and Kotlin](docs/usage.md#javaとkotlinの混在--
 
 ## Installation
 
+### Updating umlgen
+
+```bash
+umlgen update --check  # compare with the latest stable GitHub release without installing
+umlgen update          # update the running installation
+```
+
+On versions that include this command, Homebrew and Scoop installations use their package manager, whose package may lag behind GitHub. Standalone release binaries (including the script installers) verify the archive against the GitHub release asset's SHA-256 and check the new binary's version before replacement. Source builds are never replaced: rerun `go install` or rebuild. For older versions, use the installation-specific steps below.
+
 ### macOS (Homebrew, recommended)
 
 ```bash

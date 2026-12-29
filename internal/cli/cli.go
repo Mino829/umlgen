@@ -21,6 +21,10 @@ import (
 // Version can be stamped by the native release build with -ldflags -X.
 var Version string
 
+// Only release archives have a linker stamp. Go also reports versions for
+// source builds, which must not be replaced with a prebuilt executable.
+var releaseBuild = Version != ""
+
 func init() {
 	if Version != "" {
 		return
@@ -118,6 +122,9 @@ func Run(args []string, stdout, stderr io.Writer) (int, error) {
 		case "version":
 			fmt.Fprintln(stdout, "Usage:\n  umlgen version")
 			return exitOK, nil
+		case "update":
+			printUpdateHelp(stdout)
+			return exitOK, nil
 		case "licenses":
 			printLicensesHelp(stdout)
 			return exitOK, nil
@@ -142,6 +149,8 @@ func Run(args []string, stdout, stderr io.Writer) (int, error) {
 			return exitError, err
 		}
 		return exitOK, nil
+	case "update":
+		return runUpdate(rest, common, stdout, stderr)
 	case "init":
 		return runInit(rest, common, stdout)
 	case "cache":
@@ -421,6 +430,7 @@ Available Commands:
   diff        Generate a diagram for Git changes
   init        Create a configuration file
   version     Print version information
+  update      Update umlgen or check for a newer stable release
   licenses    Print the licenses of umlgen and the components built into it
   help        Help about any command
 

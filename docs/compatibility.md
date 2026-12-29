@@ -33,6 +33,7 @@ v1.0.0で安定させる範囲（互換性を約束する範囲）と、マイ�
 | `cache` | `--config`、`-h`／`--help`、`-q`／`--quiet`、`-v`／`--verbose`。サブコマンドは`clean`だけです |
 | `init` | `--config`、`-h`／`--help`、`-q`／`--quiet`、`-v`／`--verbose`。`--config`は作成するファイルのパスです |
 | `version` | `-h`／`--help`。付けても使い方ではなくバージョンを表示します（使い方は`umlgen help version`）。ほかの引数は終了コード2です |
+| `update` | `--check`、`--config`、`-h`／`--help`、`-q`／`--quiet`、`-v`／`--verbose`。設定ファイルは読みません。`--check`は更新の有無にかかわらず確認が成功すれば終了コード0です |
 | `licenses` | `-h`／`--help`。ほかの引数は終了コード2です |
 | `help` | —（`umlgen help [<command>]`）。フラグは受け付けず、`umlgen help --help`は未知のトピックとして終了コード2です |
 

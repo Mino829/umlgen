@@ -22,6 +22,21 @@
 
 ## インストール
 
+### umlgen本体の更新
+
+```bash
+umlgen update --check  # インストールせず、現在の版とGitHub Releasesの最新安定版を確認
+umlgen update          # 実行中のumlgenを更新
+```
+
+`--check`は更新の有無にかかわらず、確認に成功すれば終了コード0です。更新の確認は自動では行いません。`update`がない旧版では、以下の導入方法別の手順で一度更新してください。
+
+- Homebrew／Scoop版では`brew upgrade mino829/umlgen/umlgen`／`scoop update umlgen`を実行します。配布定義の反映まで、`--check`で表示される版より古い場合があります。
+- インストーラーまたはReleasesから入れた単体配布版では、より新しい安定版があるときだけ、対応するアーカイブをダウンロードします。GitHub Release APIのSHA-256と展開した実行ファイルのバージョンを確認し、実行ファイルだけを置き換えます。インストール先への書き込み権限が必要です。PlantUMLや設定ファイルは変更しません。
+- `go install`版や開発ビルドでも`--check`は使えますが、自動で置き換えません。`go install`を再実行するか、ソースからビルドし直してください。
+
+Windowsで使用中の旧版を削除できなかった場合は、そのパスを表示します。`umlgen`の終了後に表示された旧版を削除してください。
+
 ### macOS（Homebrew推奨、Apple Silicon／Intel）
 
 [Homebrew](https://brew.sh/)を導入済みの場合：
