@@ -86,6 +86,8 @@ umlgen version
 
 Homebrew／Scoopは公開安定版のバイナリーを固定SHA-256で導入し、Go・JDK・PlantUMLは一緒にインストールしません。更新・アンインストール、パッケージマネージャーを使わないインストーラー、`go install`、[Releases](https://github.com/Mino829/umlgen/releases)からの手動導入は[インストール](docs/usage.md#インストール)を参照してください。OSごとの手順は[Macセットアップガイド](docs/macos-setup.md)・[Windowsセットアップガイド](docs/windows-setup.md)にあります。
 
+**本体の更新**（`update`対応版から）: `umlgen update --check` で最新安定版を確認し、`umlgen update` で更新します。Homebrew／Scoop版は各マネージャー経由、単体配布版は検証後に実行ファイルだけを置き換えます。`go install` 版は[同じコマンドで再インストール](docs/usage.md#goからインストール)してください。
+
 ## 主なコマンド
 
 ```bash

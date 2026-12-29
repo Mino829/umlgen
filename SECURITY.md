@@ -37,6 +37,8 @@ The [release workflow](.github/workflows/release.yml) requires the tagged commit
 
 The online Windows installer checks the `umlgen` archive against the Release API's asset digest. Its optional native PlantUML download is pinned to a version and digest in the script; selecting a different version requires its SHA-256. The macOS installer checks the archive against the release's checksum file and follows only HTTPS download redirects.
 
+`umlgen update --check` explicitly queries the latest stable GitHub Release. `umlgen update` delegates to Homebrew or Scoop for their installations. For standalone release binaries it downloads the platform archive over HTTPS, verifies the Release API's SHA-256 digest, and checks the staged executable's version before replacing the running installation. This digest is not an independent signature or an attestation check. Diagram commands do not check for updates.
+
 ## Disclosure Policy
 
 We follow a coordinated disclosure approach:
