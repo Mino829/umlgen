@@ -2,6 +2,14 @@
 
 公開した各版の記録と、開発当時の実装・検証の記録です。ここに書いた「未リリース」「レビュー待ち」などは当時の状態で、現在の状態ではありません。今後の運用方針と候補は[次にやること](next-steps.md)、現在の機能は[README](../README.md)と[詳細リファレンス](usage.md)を参照してください。
 
+## v1.1.0公開安定版
+
+[v1.1.0 Release](https://github.com/Mino829/umlgen/releases/tag/v1.1.0)、公開ソース `61475e840ba10384a4730538bb1091ab7bc32686`。[タグのRelease workflow](https://github.com/Mino829/umlgen/actions/runs/52644296031)で4環境のネイティブ配布物を検証し、公開後に全アーカイブのSHA-256とbuild provenanceを照合しました。
+
+- **本体の更新（#408）**：`umlgen update --check`で最新安定版を確認し、`umlgen update`で更新できます。v1.0.0以前からの初回更新には[従来の導入方法](usage.md#インストール)を使ってください。
+- **解析と診断（#401・#402・#403・#404）**：Goの読み込まないimportに由来する型をソースの表記で表示し、`--entry`と`--function`に一意な修飾名の末尾を指定できるようにしました。C#では`src`配下でも`bin`・`obj`をディレクトリ走査から除外し、UTF-8でないソースは構文エラーと区別して報告します。
+- **配布環境（#405）**：`net/http`の脆弱性を修正したGo 1.26.12で配布バイナリーをビルドしました。
+
 ## v1.0.0公開安定版
 
 [v1.0.0 Release](https://github.com/Mino829/umlgen/releases/tag/v1.0.0)、公開ソース `94d87fbd1fc49a31f2bdc82ad92087f81c8830c6`。[タグのRelease workflow](https://github.com/Mino829/umlgen/actions/runs/47881908057)で4環境のネイティブ配布物を検証し、公開後に全アーカイブのSHA-256とbuild provenanceを照合しました。最初の安定版です。ロードマップ #389 の Phase 1 を完了しました。
