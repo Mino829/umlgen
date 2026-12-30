@@ -2,19 +2,19 @@
 class Umlgen < Formula
   desc "Generate PlantUML diagrams from source code"
   homepage "https://github.com/Mino829/umlgen"
-  version "1.0.0"
+  version "1.1.0"
   license "MIT"
 
   depends_on :macos
 
   on_arm do
-    url "https://github.com/Mino829/umlgen/releases/download/v1.0.0/umlgen-darwin-arm64.tar.gz"
-    sha256 "acc6bc18c3556d84994eb9cd8690b216e06cadd0b701f312bb39c4c724f6ded5"
+    url "https://github.com/Mino829/umlgen/releases/download/v1.1.0/umlgen-darwin-arm64.tar.gz"
+    sha256 "09ebc1cb42c77876a4dc5af764fe8f342ba9cd9da38da125e8aa396b050b33c7"
   end
 
   on_intel do
-    url "https://github.com/Mino829/umlgen/releases/download/v1.0.0/umlgen-darwin-amd64.tar.gz"
-    sha256 "57b7bb82ddc56e4515301f9a107b38307d09fd01d4c046a255563735d7f7db83"
+    url "https://github.com/Mino829/umlgen/releases/download/v1.1.0/umlgen-darwin-amd64.tar.gz"
+    sha256 "e8524c08f406ca667d45862451e42840a3a473f55b216fa2167b2b5f42b9e331"
   end
 
   def install

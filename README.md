@@ -6,7 +6,7 @@
 
 umlgenは、Java・Go・C#・TypeScript・Kotlin・Pythonのソースコードや対応する配置manifestを解析して、編集可能なPlantUMLを生成します。クラス図・パッケージ依存図・コンポーネント図は全6言語と`--language jvm`（JavaとKotlinの混在）に対応します。シーケンス図は全6言語（Java・Go・C#・TypeScript・Kotlin・Python）、アクティビティ図・状態遷移図はJava・Goに対応します。解析はローカルで行い、対象コードをimport・ビルド・実行しません。明示的にserverレンダラーを選んだ場合のみ、生成済みPlantUMLを外部送信します。配置図は環境変数・Secret／ConfigMapの値を取り込みません。
 
-最新安定版は[v1.0.0](https://github.com/Mino829/umlgen/releases/tag/v1.0.0)です。最初の安定版で、コマンド・フラグ・設定キー・終了コードなどの互換性を1.xの間保ちます（[互換性ポリシー](docs/compatibility.md)）。全6言語のクラス図・シーケンス図などに対応し、Goのsequence／activity／stateは標準ライブラリを使う実際のコードでも完了するようになりました。出力先を明示していない場合（`--output`も、`--config`で指定した設定ファイルの`output.file`も使わない場合）は、umlgenが生成した図だけを置換します。v0.10.0以前で生成した図は、一度`--output`を付けて再生成してください。
+最新安定版は[v1.1.0](https://github.com/Mino829/umlgen/releases/tag/v1.1.0)です。`umlgen update --check` で最新版を確認し、`umlgen update` で本体を更新できるようになりました。1.xの間はコマンド・フラグ・設定キー・終了コードなどの互換性を保ちます（[互換性ポリシー](docs/compatibility.md)）。出力先を明示していない場合（`--output`も、`--config`で指定した設定ファイルの`output.file`も使わない場合）は、umlgenが生成した図だけを置換します。v0.10.0以前で生成した図は、一度`--output`を付けて再生成してください。
 
 このREADMEは概要と索引です。各機能の詳しい使い方と言語ごとの解析範囲は[詳細リファレンス](docs/usage.md)にあります。
 
@@ -64,7 +64,7 @@ umlgen class . --focus UserService --depth 2 --explain
 - **Git差分**には`git`がPATHに必要です。
 - 配布バイナリー: Linux amd64（glibc 2.35以上）、macOS arm64／amd64、Windows amd64。
 
-詳細は[サポートする版と動作環境](docs/compatibility.md#サポートする版と動作環境)と[動作環境の表](docs/usage.md#v100の動作環境)を参照してください。
+詳細は[サポートする版と動作環境](docs/compatibility.md#サポートする版と動作環境)と[動作環境の表](docs/usage.md#v110の動作環境)を参照してください。
 
 ## インストール
 
@@ -86,7 +86,7 @@ umlgen version
 
 Homebrew／Scoopは公開安定版のバイナリーを固定SHA-256で導入し、Go・JDK・PlantUMLは一緒にインストールしません。更新・アンインストール、パッケージマネージャーを使わないインストーラー、`go install`、[Releases](https://github.com/Mino829/umlgen/releases)からの手動導入は[インストール](docs/usage.md#インストール)を参照してください。OSごとの手順は[Macセットアップガイド](docs/macos-setup.md)・[Windowsセットアップガイド](docs/windows-setup.md)にあります。
 
-**本体の更新**（`update`対応版から）: `umlgen update --check` で最新安定版を確認し、`umlgen update` で更新します。Homebrew／Scoop版は各マネージャー経由、単体配布版は検証後に実行ファイルだけを置き換えます。`go install` 版は[同じコマンドで再インストール](docs/usage.md#goからインストール)してください。
+**本体の更新**（v1.1.0以降）: `umlgen update --check` で最新安定版を確認し、`umlgen update` で更新します。Homebrew／Scoop版は各マネージャー経由、単体配布版は検証後に実行ファイルだけを置き換えます。`go install` 版は[同じコマンドで再インストール](docs/usage.md#goからインストール)してください。
 
 ## 主なコマンド
 
@@ -161,12 +161,12 @@ umlgen licenses
 
 ## 互換性と既知の制約
 
-[互換性ポリシーとCLI仕様](docs/compatibility.md)に、v1.0.0で安定させる範囲をまとめています。
+[互換性ポリシーとCLI仕様](docs/compatibility.md)に、1.xで安定させる範囲をまとめています。
 
 - **安定させる範囲**: コマンドとサブコマンド、フラグ、`.umlgen.yaml`のキー、終了コード0〜5、既定の出力ファイル名と`.puml`／画像の名前の規則、生成物の目印の行、再利用workflowの入力
 - **マイナー版で変わり得るもの**: 解析の改善による図の内容（関係線・多重度・解決できる呼び出し先）、`--explain`の文言、診断メッセージ、目印の行以外のPlantUMLの表記
 - **互換性を壊す変更**は安定させる範囲に対してメジャー版でだけ行い、機能の削除は警告を出すマイナー版を少なくとも1つ挟みます
-- **サポートする版**は[SECURITY.md](SECURITY.md)のとおり、最新のマイナー版（現在は1.0.x）だけがセキュリティ修正の対象です
+- **サポートする版**は[SECURITY.md](SECURITY.md)のとおり、最新のマイナー版（現在は1.1.x）だけがセキュリティ修正の対象です
 
 言語ごと・図ごとの未対応と制約は[既知の制約](docs/limitations.md)にまとめています。
 

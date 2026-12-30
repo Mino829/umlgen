@@ -6,7 +6,7 @@ English | [日本語](README.md)
 
 umlgen is a command-line tool that analyzes source code and deployment manifests locally and writes PlantUML diagrams, optionally rendered to SVG or PNG. Class, package, and component diagrams support all six languages and `--language jvm` (mixed Java and Kotlin). Sequence diagrams support all six languages (Java, Go, C#, TypeScript, Kotlin, and Python); activity and state diagrams support Java and Go. Analysis never executes, imports, builds, or downloads your code. Generated PlantUML leaves your machine only if you explicitly select the `server` renderer, and deployment diagrams never read environment, Secret, or ConfigMap values. It can also diff diagrams between Git commits and publish them from a reusable GitHub Actions workflow.
 
-The latest stable release is [v1.0.0](https://github.com/Mino829/umlgen/releases/tag/v1.0.0), the first stable release: commands, flags, configuration keys and exit codes stay compatible throughout 1.x ([compatibility policy](docs/compatibility.md), Japanese). It covers class, sequence and the other diagrams in all six languages, and Go sequence, activity and state diagrams now complete on real code that imports the standard library. When the output path is not explicitly selected (neither `--output` nor `output.file` in a configuration file passed with `--config`), umlgen replaces only diagrams it generated: regenerate diagrams created by v0.10.0 or earlier once with `--output`. This English README is a concise overview. Each section links to the matching part of the Japanese [detailed reference](docs/usage.md), which is the complete reference; the [Japanese README](README.md) is the same overview and index in Japanese.
+The latest stable release is [v1.1.0](https://github.com/Mino829/umlgen/releases/tag/v1.1.0). It adds `umlgen update --check` to check for new releases and `umlgen update` to install them. Commands, flags, configuration keys and exit codes stay compatible throughout 1.x ([compatibility policy](docs/compatibility.md), Japanese). When the output path is not explicitly selected (neither `--output` nor `output.file` in a configuration file passed with `--config`), umlgen replaces only diagrams it generated: regenerate diagrams created by v0.10.0 or earlier once with `--output`. This English README is a concise overview. Each section links to the matching part of the Japanese [detailed reference](docs/usage.md), which is the complete reference; the [Japanese README](README.md) is the same overview and index in Japanese.
 
 ```bash
 # Class diagram of a Java project
@@ -72,7 +72,7 @@ Requirements beyond the umlgen binary:
 - **Git diffs** need `git` on `PATH`.
 - Prebuilt binaries: Linux amd64 (glibc 2.35+), macOS arm64/amd64, Windows amd64.
 
-Japanese details: [supported versions and requirements](docs/compatibility.md#サポートする版と動作環境), [requirements table](docs/usage.md#v100の動作環境), and [analysis scope per language](docs/usage.md#現在の解析範囲).
+Japanese details: [supported versions and requirements](docs/compatibility.md#サポートする版と動作環境), [requirements table](docs/usage.md#v110の動作環境), and [analysis scope per language](docs/usage.md#現在の解析範囲).
 
 ### C# notes
 
@@ -151,7 +151,7 @@ umlgen update --check  # compare with the latest stable GitHub release without i
 umlgen update          # update the running installation
 ```
 
-On versions that include this command, Homebrew and Scoop installations use their package manager, whose package may lag behind GitHub. Standalone release binaries (including the script installers) verify the archive against the GitHub release asset's SHA-256 and check the new binary's version before replacement. Source builds are never replaced: rerun `go install` or rebuild. For older versions, use the installation-specific steps below.
+Starting with v1.1.0, Homebrew and Scoop installations use their package manager, whose package may lag behind GitHub. Standalone release binaries (including the script installers) verify the archive against the GitHub release asset's SHA-256 and check the new binary's version before replacement. Source builds are never replaced: rerun `go install` or rebuild. For older versions, use the installation-specific steps below.
 
 ### macOS (Homebrew, recommended)
 
@@ -455,7 +455,7 @@ jobs:
       source: src/main/java
 ```
 
-The default CLI on `main` is v1.0.0 and supports `java` (default), `go`, `csharp`, `typescript`, `kotlin`, and `python`, and accepts `jvm` for Java and Kotlin together, which needs v0.10.0 or later. If you pin the workflow to `@v1.0.0`, also set `umlgen-version: v1.0.0`, because the workflow at that tag still defaults to the older CLI. Set `umlgen-sha256` to pin the Linux archive when using a non-default CLI version, and prefer a full commit SHA over `@main` for the workflow itself.
+The default CLI on `main` is v1.1.0 and supports `java` (default), `go`, `csharp`, `typescript`, `kotlin`, and `python`, and accepts `jvm` for Java and Kotlin together, which needs v0.10.0 or later. If you pin the workflow to `@v1.1.0`, also set `umlgen-version: v1.1.0`, because the workflow at that tag still defaults to the older CLI. Set `umlgen-sha256` to pin the Linux archive when using a non-default CLI version, and prefer a full commit SHA over `@main` for the workflow itself.
 
 A fenced `umlgen` block in the PR description can narrow the diff with `--include`, `--relations`, `--depth`, and `--direction`. Set `body-filters: false` to ignore PR-body filters. Both diagrams use the comparison merge-base's `.umlgen.yaml`, not the PR head's. See the [GitHub Actions guide](docs/github-actions.md) (Japanese) for all inputs, outputs, and fork security notes, and the [Japanese summary](docs/usage.md#pull-requestで自動生成).
 
@@ -509,12 +509,12 @@ Japanese details: [configuration file](docs/usage.md#設定ファイル), [autom
 
 ## Compatibility and known limitations
 
-The [compatibility policy and CLI specification](docs/compatibility.md) (Japanese) lists what v1.0.0 keeps stable:
+The [compatibility policy and CLI specification](docs/compatibility.md) (Japanese) lists what stays stable throughout 1.x:
 
 - **Stable**: commands and subcommands, flags, `.umlgen.yaml` keys, exit codes 0–5, default output file names and the `.puml`/image naming rule, the generated-file marker line, and the inputs of the reusable workflow.
 - **May change in minor releases**: diagram content as analysis improves (relationships, multiplicity, resolved call targets), `--explain` wording, diagnostic messages, and the PlantUML text apart from the marker line.
 - **Breaking changes** to the stable scope happen only in major releases; a feature is removed only after at least one minor release that warns about it.
-- **Supported versions** follow [SECURITY.md](SECURITY.md): only the latest minor release (currently 1.0.x) receives security fixes. Requirements are listed under [Supported languages and diagrams](#supported-languages-and-diagrams) and [Go](#go).
+- **Supported versions** follow [SECURITY.md](SECURITY.md): only the latest minor release (currently 1.1.x) receives security fixes. Requirements are listed under [Supported languages and diagrams](#supported-languages-and-diagrams) and [Go](#go).
 
 Unsupported constructs and known limitations per language and diagram are collected in [known limitations](docs/limitations.md) (Japanese).
 
